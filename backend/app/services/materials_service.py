@@ -1,6 +1,7 @@
 """Faculty setup: create assessment, ingest question paper / model answers / rubric /
 reference docs, review-edit, approve (which triggers RAG indexing)."""
 import hashlib
+import logging
 import os
 import re
 import uuid
@@ -15,7 +16,10 @@ from backend.app.services.ingestion_service import (
 )
 from backend.app.services.segmentation_service import segment_answers
 
+logger = logging.getLogger(__name__)
+
 KINDS = {"question_paper", "model_answer", "rubric", "reference", "notes", "lecture_notes", "pyq"}
+REFERENCE_KINDS = ("reference", "notes", "lecture_notes", "pyq")  # whole-document grounding material
 _QID = re.compile(r"^(Q\d+)([a-z]?)$")
 _CRIT_MARKS = re.compile(r"[\[\(]\s*(\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*[\]\)]|(\d+(?:\.\d+)?)\s*(?:marks?|m)\b|[-–:]\s*(\d+(?:\.\d+)?)\s*$", re.I)
 
@@ -224,6 +228,19 @@ def review_status(db, assessment_id) -> List[Dict]:
 def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dict:
     """Faculty approval. Items with a missing question/model answer are NOT approved (and so can't be
     graded); a missing rubric is reported, never invented. Then approved material is RAG-indexed."""
+    # Read every reference document BEFORE changing anything: a failure must approve nothing (the caller
+    # never commits) and must not leave entries in the non-transactional in-memory knowledge repository.
+    ref_texts: Dict[uuid.UUID, str] = {}
+    for d in db.query(m.Document).filter(m.Document.assessment_id == assessment.id, m.Document.kind.in_(REFERENCE_KINDS)):
+        try:
+            ref_texts[d.id] = extract_material_text(d.filename, storage.read(d.storage_path))
+        except Exception as exc:
+            logger.exception("Could not read reference document %s for approval", d.id)
+            raise MaterialError(
+                f"Reference document '{d.filename}' could not be read ({type(exc).__name__}). Nothing was approved; "
+                "check that the file is still in storage (and OCR is available for scanned PDFs), then try again."
+            ) from exc
+
     rows = review_status(db, assessment.id)
     approved, blocked = 0, []
     for row in rows:
@@ -276,23 +293,16 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
             )
 
     for d in db.query(m.Document).filter_by(assessment_id=assessment.id):
-        if d.kind in ("reference", "notes", "lecture_notes", "pyq") and d.approved:
-            try:
-                raw_bytes = storage.read(d.storage_path)
-                doc_text = extract_material_text(d.filename, raw_bytes)
-                register_approved_reference_material(
-                    assessment_id=str(assessment.id),
-                    content=doc_text,
-                    source_file=d.filename,
-                    document_type=d.kind,
-                    subject=subj_code,
-                )
-            except Exception:
-                pass
+        if d.id in ref_texts and d.approved:
+            register_approved_reference_material(
+                assessment_id=str(assessment.id),
+                content=ref_texts[d.id],
+                source_file=d.filename,
+                document_type=d.kind,
+                subject=subj_code,
+            )
 
-    index = rag_service.index_assessment(
-        db, assessment, rag_service.get_rag(), lambda d: extract_material_text(d.filename, storage.read(d.storage_path))
-    )
+    index = rag_service.index_assessment(db, assessment, rag_service.get_rag(), lambda d: ref_texts[d.id])
     for d in db.query(m.Document).filter_by(assessment_id=assessment.id):
         d.index_status = index["status"]
     audit.log(db, actor, "assessment.approved", "assessment", assessment.id, {"approved": approved, "rag": index["status"]})
