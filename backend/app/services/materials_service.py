@@ -1,6 +1,7 @@
 """Faculty setup: create assessment, ingest question paper / model answers / rubric /
 reference docs, review-edit, approve (which triggers RAG indexing)."""
 import hashlib
+import logging
 import os
 import re
 import uuid
@@ -14,6 +15,8 @@ from backend.app.services.ingestion_service import (
     UnsupportedDocumentError, _extract_marks, _extension, extract_text_from_document,
 )
 from backend.app.services.segmentation_service import segment_answers
+
+logger = logging.getLogger(__name__)
 
 KINDS = {"question_paper", "model_answer", "rubric", "reference", "notes", "lecture_notes", "pyq"}
 _QID = re.compile(r"^(Q\d+)([a-z]?)$")
@@ -115,7 +118,16 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
     sha = hashlib.sha256(content).hexdigest()
     existing = db.query(m.Document).filter_by(assessment_id=assessment.id, kind=kind, sha256=sha).first()
     if existing:  # duplicate upload: idempotent, nothing re-parsed
-        return {"document_id": str(existing.id), "duplicate": True, "items": 0}
+        restored = not storage.exists(existing.storage_path)
+        if restored:  # same SHA-256 => identical bytes: put the lost file back at its recorded path
+            try:
+                storage.restore(existing.storage_path, content)
+            except (OSError, ValueError) as exc:
+                logger.exception("Could not restore stored file for document %s", existing.id)
+                raise MaterialError(f"The stored copy of '{existing.filename}' is missing and could not be restored "
+                                    f"({type(exc).__name__}). Nothing was changed; try again.") from exc
+            audit.log(db, actor, "document.file_restored", "document", existing.id, {"filename": existing.filename})
+        return {"document_id": str(existing.id), "duplicate": True, "items": 0, "restored": restored}
     try:
         text = extract_material_text(filename, content)
     except UnsupportedDocumentError as exc:
