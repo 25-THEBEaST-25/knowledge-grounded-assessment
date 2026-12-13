@@ -1,10 +1,14 @@
 """API-level tests for POST /materials/ingest."""
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
+from backend.tests.auth_helpers import FACULTY_HEADERS, role_keys  # noqa: F401 (fixture)
 
-client = TestClient(app)
+pytestmark = pytest.mark.usefixtures("role_keys")
+
+client = TestClient(app, headers=FACULTY_HEADERS)
 
 
 def test_materials_route_registered():

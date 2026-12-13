@@ -16,10 +16,13 @@ from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
 
 from backend.app.main import app
+from backend.tests.auth_helpers import FACULTY_HEADERS, role_keys  # noqa: F401 (fixture)
 from backend.app.services import evaluation_service
 
 
-client = TestClient(app)
+pytestmark = pytest.mark.usefixtures("role_keys")
+
+client = TestClient(app, headers=FACULTY_HEADERS)
 
 
 @pytest.fixture(autouse=True)

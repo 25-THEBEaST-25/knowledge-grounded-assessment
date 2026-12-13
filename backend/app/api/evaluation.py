@@ -1,8 +1,9 @@
 
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from backend.app.api import auth
 from backend.app.schemas.evaluation import (
     EvaluationRequest,
     EvaluationResponse,
@@ -18,6 +19,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/evaluation",
     tags=["Evaluation"],
+    dependencies=[Depends(auth.faculty)],
 )
 
 
