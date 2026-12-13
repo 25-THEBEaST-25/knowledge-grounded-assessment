@@ -65,3 +65,7 @@ evaluator failure each force review; student/document text is delimited as untru
   that assessment's audit view. Fix later with an `assessment_id` column plus a backfill migration.
 - Tests use fakes for Gemini/OCR/embeddings and SQLite; the CI `migrations` job exercises real PostgreSQL DDL,
   but there is no automated test against a live Gemini, Qdrant server or PaddleOCR on real handwriting.
+- Rubrics are not versioned: once any answer has been graded against a rubric, replacing it (edit or rubric
+  re-upload) is refused with 409 so grading history is preserved. Changing it would need rubric versioning.
+- Minor technical debt: a rejected document upload rolls back its database rows, but the file already written under
+  `STORAGE_DIR` is left behind as an unreferenced orphan. Harmless; clean up later.

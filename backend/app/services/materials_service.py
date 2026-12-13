@@ -24,6 +24,10 @@ class MaterialError(ValueError):
     pass
 
 
+class RubricInUseError(MaterialError):
+    """The rubric's criteria are referenced by graded evidence/scores, so it cannot be replaced."""
+
+
 def max_upload_bytes() -> int:
     return int(float(os.getenv("MAX_UPLOAD_MB", "15")) * 1024 * 1024)
 
@@ -156,11 +160,24 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
     return {"document_id": str(doc.id), "duplicate": False, "items": items}
 
 
+def _rubric_in_use(db, rubric: m.Rubric) -> bool:
+    """True if any evidence or criterion score points at this rubric's criteria (FK is RESTRICT)."""
+    ids = [c.id for c in rubric.criteria]
+    if not ids:
+        return False
+    return (db.query(m.CriterionScore.id).filter(m.CriterionScore.criterion_id.in_(ids)).first() is not None
+            or db.query(m.Evidence.id).filter(m.Evidence.criterion_id.in_(ids)).first() is not None)
+
+
 def _replace_rubric(db, sq: m.SubQuestion, crits: List[Dict], source_doc_id=None) -> m.Rubric:
     codes = set()
     for c in crits:
         if c["max_marks"] <= 0:
             raise MaterialError("criterion marks must be positive")
+    if sq.rubric is not None and _rubric_in_use(db, sq.rubric):
+        raise RubricInUseError(
+            f"The rubric for {sq.full_id} is already used by graded answers and cannot be replaced; "
+            "existing grades and reviews are kept. Adjust marks through faculty review instead.")
     if sq.rubric is not None:
         db.delete(sq.rubric)
         db.flush()
