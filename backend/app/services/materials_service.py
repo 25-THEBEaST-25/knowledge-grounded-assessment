@@ -123,7 +123,18 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
     sha = hashlib.sha256(content).hexdigest()
     existing = db.query(m.Document).filter_by(assessment_id=assessment.id, kind=kind, sha256=sha).first()
     if existing:  # duplicate upload: idempotent, nothing re-parsed
-        return {"document_id": str(existing.id), "duplicate": True, "items": 0}
+        restored = False
+        try:
+            if not storage.exists(existing.storage_path):  # same SHA-256 => identical bytes: put the lost file back
+                storage.restore(existing.storage_path, content)
+                restored = True
+        except (OSError, ValueError) as exc:
+            logger.exception("Could not restore stored file for document %s", existing.id)
+            raise MaterialError(f"The stored copy of '{existing.filename}' is missing and could not be restored "
+                                f"({type(exc).__name__}). Nothing was changed; try again.") from exc
+        if restored:
+            audit.log(db, actor, "document.file_restored", "document", existing.id, {"filename": existing.filename})
+        return {"document_id": str(existing.id), "duplicate": True, "items": 0, "restored": restored}
     try:
         text = extract_material_text(filename, content)
     except UnsupportedDocumentError as exc:
