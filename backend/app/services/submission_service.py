@@ -73,8 +73,11 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
     return {"submission_id": str(sub.id), "duplicate": False, "status": sub.status}
 
 
-def _pages(sub: m.Submission) -> List[bytes]:
-    content = storage.read(sub.storage_path)
+MISSING_FILE_ERROR = ("Answer sheet file is missing from storage. Re-upload the same file for this roll number "
+                      "to restore it, then process again.")
+
+
+def _pages(sub: m.Submission, content: bytes) -> List[bytes]:
     return render_pdf_pages(content) if _ext(sub.filename) == ".pdf" else [content]
 
 
@@ -86,9 +89,22 @@ def process_submission(db: Session, submission_id, *, ocr_fn: Callable[[bytes], 
     if sub.status not in ("UPLOADED", "FAILED") and not force:
         return {"status": sub.status, "skipped": True}
     existing = db.query(m.StudentResponse).filter_by(submission_id=sub.id)
-    if existing.count():
+    has_existing = existing.count() > 0
+    if has_existing:
         if db.query(m.HumanReview).join(m.StudentResponse).filter(m.StudentResponse.submission_id == sub.id).count():
             raise SubmissionError("Cannot reprocess: faculty review already exists for this submission.")
+
+    try:  # read the stored sheet before any existing responses are deleted
+        content = storage.read(sub.storage_path)
+    except (FileNotFoundError, ValueError) as exc:
+        reason = "file_missing" if isinstance(exc, FileNotFoundError) else "invalid_storage_path"
+        sub.status = "FAILED"
+        sub.error = MISSING_FILE_ERROR if reason == "file_missing" else "Answer sheet storage path is invalid."
+        audit.log(db, actor, "submission.failed", "submission", sub.id, {"error": sub.error, "reason": reason})
+        db.flush()
+        return {"status": "FAILED", "error": sub.error}
+
+    if has_existing:
         for r in existing.all():
             db.delete(r)
         db.flush()
@@ -99,7 +115,7 @@ def process_submission(db: Session, submission_id, *, ocr_fn: Callable[[bytes], 
     agg: Dict[str, Dict] = {}
     page_confs: List[float] = []
     try:
-        for page_no, img in enumerate(_pages(sub), start=1):
+        for page_no, img in enumerate(_pages(sub, content), start=1):
             ocr = ocr_fn(img)
             page_confs.append(ocr.mean_confidence)
             seg_result = segment_answers(ocr.text, expected_question_ids=expected)
