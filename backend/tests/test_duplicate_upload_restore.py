@@ -75,3 +75,19 @@ def test_restore_refuses_paths_outside_storage(env):
     import pytest
     with pytest.raises(ValueError):
         storage.restore("../escape.txt", b"x")
+
+
+def test_stored_path_outside_storage_is_refused(env):
+    aid = setup_assessment(env, approve=False)
+    with new_session() as db:  # simulate a tampered/corrupt storage_path
+        db.query(m.Document).filter_by(assessment_id=uuid.UUID(aid), kind="reference").one().storage_path = "../escaped.txt"
+        db.commit()
+    before, docs = _doc(aid), _count(m.Document)
+
+    r = _upload(env, aid)
+
+    assert r.status_code == 422  # controlled error, not a 500
+    assert "could not be restored" in r.json()["detail"]
+    assert not (storage.root().parent / "escaped.txt").exists()  # nothing written outside storage
+    assert _doc(aid) == before and _count(m.Document) == docs
+    assert _count(m.AuditLog, action="document.file_restored") == 0
