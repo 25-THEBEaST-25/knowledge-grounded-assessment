@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend.app.main import app
+from backend.tests.auth_helpers import FACULTY_HEADERS, role_keys  # noqa: F401 (fixture)
 from backend.app.services import ocr_service, pipeline_service
 from backend.app.services.ocr_service import OCRLine, OCRResult
 
@@ -73,7 +74,9 @@ def fakes(monkeypatch):
     ocr_service.clear_ocr_cache()
 
 
-client = TestClient(app)
+pytestmark = pytest.mark.usefixtures("role_keys")
+
+client = TestClient(app, headers=FACULTY_HEADERS)
 
 QUESTIONS = [
     {"question_id": "Q1", "question": "Define photosynthesis", "model_answer": "...", "rubric": {"max_score": 10}},

@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from backend.app.api import auth
 from backend.app.db.session import get_db
 from backend.app.schemas.materials import (
     IngestedQuestionOut,
@@ -28,7 +29,7 @@ from backend.app.services.retrieval_service import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/materials", tags=["Materials"])
+router = APIRouter(prefix="/materials", tags=["Materials"], dependencies=[Depends(auth.faculty)])
 
 
 @router.get("/types")

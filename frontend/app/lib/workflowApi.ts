@@ -48,6 +48,9 @@ function headers(role: Role): Record<string, string> {
     : { Authorization: `Bearer ${c.studentKey}`, "X-Student-Roll": c.roll };
 }
 
+/** Faculty auth headers for the older /handwritten and /materials calls in api.ts. */
+export const facultyHeaders = (): Record<string, string> => headers("faculty");
+
 async function call<T>(role: Role, path: string, init: RequestInit = {}): Promise<T> {
   let res: Response;
   try {

@@ -3,10 +3,11 @@ import json
 import logging
 from typing import List
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from backend.app.api import auth
 from backend.app.schemas.handwritten import (
     HandwrittenEvaluationResponse,
     OCRLineOut,
@@ -30,6 +31,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/handwritten",
     tags=["Handwritten"],
+    dependencies=[Depends(auth.faculty)],
 )
 
 _questions_adapter = TypeAdapter(List[QuestionSpec])

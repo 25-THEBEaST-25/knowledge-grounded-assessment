@@ -10,8 +10,12 @@
  */
 
 import type { Question } from "./domain";
+import { facultyHeaders } from "./workflowApi";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+const NOT_AUTHORISED =
+  "Not authorised: enter the faculty API key in the connection bar on the Assessment Workflow page (/faculty/workflow).";
 
 export interface CriterionScoreResult {
   criterion_name: string;
@@ -94,6 +98,10 @@ export class ApiError extends Error {
 
 /** Maps a raw backend failure into safe, user-facing copy. */
 function friendlyMessage(status: number, detail: string): string {
+  if (status === 401) {
+    return NOT_AUTHORISED;
+  }
+
   if (status === 503) {
     return detail.toLowerCase().includes("ocr") ||
       detail.toLowerCase().includes("paddle")
@@ -176,6 +184,7 @@ export async function evaluateHandwrittenAnswerSheet(
   try {
     res = await fetch(`${API_URL}/handwritten/evaluate`, {
       method: "POST",
+      headers: facultyHeaders(),
       body: form,
     });
   } catch {
@@ -300,6 +309,10 @@ function friendlyIngestionMessage(
   status: number,
   detail: string,
 ): string {
+  if (status === 401) {
+    return NOT_AUTHORISED;
+  }
+
   if (status === 400) {
     return (
       detail ||
@@ -335,6 +348,7 @@ export async function ingestMaterialDocument(
   try {
     res = await fetch(`${API_URL}/materials/ingest`, {
       method: "POST",
+      headers: facultyHeaders(),
       body: form,
     });
   } catch {
@@ -374,7 +388,7 @@ export async function approveMaterial(
   try {
     res = await fetch(`${API_URL}/materials/approve`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...facultyHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
   } catch {
@@ -389,7 +403,7 @@ export async function approveMaterial(
     } catch {
       detail = res.statusText;
     }
-    throw new ApiError(res.status, detail || "Approval failed.");
+    throw new ApiError(res.status, res.status === 401 ? NOT_AUTHORISED : detail || "Approval failed.");
   }
 
   return (await res.json()) as MaterialApprovalResponse;
@@ -400,12 +414,12 @@ export async function getAssessmentMaterialsStatus(
 ): Promise<MaterialStatusResponse> {
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/materials/status/${assessmentId}`);
+    res = await fetch(`${API_URL}/materials/status/${assessmentId}`, { headers: facultyHeaders() });
   } catch {
     throw new ApiError(0, "Could not reach the backend API.");
   }
   if (!res.ok) {
-    throw new ApiError(res.status, "Failed to load materials status.");
+    throw new ApiError(res.status, res.status === 401 ? NOT_AUTHORISED : "Failed to load materials status.");
   }
   return (await res.json()) as MaterialStatusResponse;
 }
@@ -413,12 +427,12 @@ export async function getAssessmentMaterialsStatus(
 export async function getMaterialTypes(): Promise<MaterialTypesResponse> {
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/materials/types`);
+    res = await fetch(`${API_URL}/materials/types`, { headers: facultyHeaders() });
   } catch {
     throw new ApiError(0, "Could not reach the backend API.");
   }
   if (!res.ok) {
-    throw new ApiError(res.status, "Failed to load supported material types.");
+    throw new ApiError(res.status, res.status === 401 ? NOT_AUTHORISED : "Failed to load supported material types.");
   }
   return (await res.json()) as MaterialTypesResponse;
 }
