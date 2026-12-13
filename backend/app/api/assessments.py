@@ -10,7 +10,7 @@ from backend.app.api import auth
 from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
 from backend.app.services import materials_service as mat
-from backend.app.services import read_models, review_service, storage, submission_service as subs
+from backend.app.services import audit, read_models, review_service, storage, submission_service as subs
 from backend.app.services.pdf_utils import render_pdf_pages
 
 logger = logging.getLogger(__name__)
@@ -260,8 +260,7 @@ def get_dashboard(assessment_id: str, db: Session = Depends(get_db), who=Depends
 
 @router.get("/assessments/{assessment_id}/audit")
 def get_audit(assessment_id: str, limit: int = Query(200, le=1000), db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    _a(db, assessment_id)
-    rows = db.query(m.AuditLog).order_by(m.AuditLog.created_at.desc()).limit(limit).all()
+    rows = audit.for_assessment(db, _a(db, assessment_id).id, limit)
     return [{"at": r.created_at, "actor": r.actor, "action": r.action, "entity": r.entity, "entity_id": r.entity_id, "payload": r.payload} for r in rows]
 
 

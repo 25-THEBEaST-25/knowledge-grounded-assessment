@@ -1,4 +1,32 @@
+from typing import Dict, List
+
+from sqlalchemy import and_, or_
+
 from backend.app.db import models as m
+
+
+def _entity_ids(db, assessment_id) -> Dict[str, List[str]]:
+    """Every audited entity that belongs to one assessment, as {entity: [str(id), ...]}."""
+    subs = m.Submission.assessment_id == assessment_id
+    return {
+        "assessment": [str(assessment_id)],
+        "document": [str(i) for (i,) in db.query(m.Document.id).filter_by(assessment_id=assessment_id)],
+        "subquestion": [str(i) for (i,) in db.query(m.SubQuestion.id).join(m.Question)
+                        .filter(m.Question.assessment_id == assessment_id)],
+        "submission": [str(i) for (i,) in db.query(m.Submission.id).filter(subs)],
+        "student_response": [str(i) for (i,) in db.query(m.StudentResponse.id).join(m.Submission).filter(subs)],
+        "evaluation_plan": [str(i) for (i,) in db.query(m.EvaluationPlan.id).join(m.StudentResponse)
+                            .join(m.Submission).filter(subs)],
+        "assessment_result": [str(i) for (i,) in db.query(m.AssessmentResult.id).join(m.Submission).filter(subs)],
+    }
+
+
+def for_assessment(db, assessment_id, limit: int) -> List[m.AuditLog]:
+    """Audit rows for this assessment's own entities only, newest first."""
+    scope = [and_(m.AuditLog.entity == entity, m.AuditLog.entity_id.in_(ids))
+             for entity, ids in _entity_ids(db, assessment_id).items() if ids]
+    return (db.query(m.AuditLog).filter(or_(*scope))
+            .order_by(m.AuditLog.created_at.desc()).limit(limit).all())
 
 
 def log(db, actor: str, action: str, entity: str, entity_id, payload: dict | None = None) -> None:
