@@ -59,5 +59,9 @@ evaluator failure each force review; student/document text is delimited as untru
 - Handwriting accuracy is unvalidated: no genuine handwriting sample has been tested.
 - Auth is shared per-role API keys with self-declared reviewer/roll, not per-user accounts or SSO.
 - Page images are shown unannotated; bbox regions are stored but not overlaid.
+- Technical debt: `GET /assessments/{id}/audit` scopes rows by resolving the assessment's current entities, because
+  `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission deletes its old
+  `student_responses` (and their evaluation plans); their audit rows stay in the database but no longer appear in
+  that assessment's audit view. Fix later with an `assessment_id` column plus a backfill migration.
 - Tests use fakes for Gemini/OCR/embeddings and SQLite; the CI `migrations` job exercises real PostgreSQL DDL,
   but there is no automated test against a live Gemini, Qdrant server or PaddleOCR on real handwriting.
