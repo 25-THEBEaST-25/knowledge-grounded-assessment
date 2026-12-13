@@ -41,6 +41,8 @@ def _sub(db: Session, submission_id: str) -> m.Submission:
 def _wrap(fn, *a, **kw):
     try:
         return fn(*a, **kw)
+    except mat.RubricInUseError as exc:
+        raise HTTPException(409, str(exc))
     except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError) as exc:
         raise HTTPException(422, str(exc))
 
