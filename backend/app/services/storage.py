@@ -18,8 +18,29 @@ def save(namespace: str, sha256: str, filename: str, content: bytes) -> str:
     return str(rel)
 
 
-def read(rel_path: str) -> bytes:
+def _resolve(rel_path: str) -> Path:
     full = (root() / rel_path).resolve()
     if root() not in full.parents:  # no path traversal out of the storage root
         raise ValueError("invalid storage path")
-    return full.read_bytes()
+    return full
+
+
+def read(rel_path: str) -> bytes:
+    return _resolve(rel_path).read_bytes()
+
+
+def exists(rel_path: str) -> bool:
+    return _resolve(rel_path).is_file()
+
+
+def restore(rel_path: str, content: bytes) -> None:
+    """Rewrite a lost file at its recorded path. Written to a temp file and renamed into place
+    (atomic), so a failure never leaves a partial file behind."""
+    full = _resolve(rel_path)
+    full.parent.mkdir(parents=True, exist_ok=True)
+    tmp = full.with_name(full.name + ".tmp")
+    try:
+        tmp.write_bytes(content)
+        os.replace(tmp, full)
+    finally:
+        tmp.unlink(missing_ok=True)
