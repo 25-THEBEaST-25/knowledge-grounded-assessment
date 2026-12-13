@@ -2,6 +2,7 @@
 to the approved subquestions -> question-wise StudentResponse rows with OCR/mapping confidence,
 page+bbox references, and review flags. Uncertain extraction is never treated as reliable."""
 import hashlib
+import logging
 from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -13,6 +14,8 @@ from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUn
 from backend.app.services.pdf_utils import render_pdf_pages
 from backend.app.services.pipeline_service import build_answer_evidence
 from backend.app.services.segmentation_service import normalize_question_id, segment_answers
+
+logger = logging.getLogger(__name__)
 
 ALLOWED = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 _MAGIC = {".pdf": b"%PDF", ".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".jpeg": b"\xff\xd8"}
@@ -50,7 +53,18 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
     sha = hashlib.sha256(content).hexdigest()
     dup = db.query(m.Submission).filter_by(assessment_id=assessment.id, student_id=student.id, file_sha256=sha).first()
     if dup:  # same student re-uploading the same file: idempotent
-        return {"submission_id": str(dup.id), "duplicate": True, "status": dup.status}
+        restored = False
+        try:
+            if not storage.exists(dup.storage_path):  # same SHA-256 => identical bytes: put the lost file back
+                storage.restore(dup.storage_path, content)
+                restored = True
+        except (OSError, ValueError) as exc:
+            logger.exception("Could not restore stored answer sheet for submission %s", dup.id)
+            raise SubmissionError(f"The stored copy of this answer sheet is missing and could not be restored "
+                                  f"({type(exc).__name__}). Nothing was changed; try again.") from exc
+        if restored:
+            audit.log(db, actor, "submission.file_restored", "submission", dup.id, {"roll_no": roll_no, "filename": dup.filename})
+        return {"submission_id": str(dup.id), "duplicate": True, "status": dup.status, "restored": restored}
     sub = m.Submission(assessment_id=assessment.id, student_id=student.id, filename=filename, file_sha256=sha,
                        storage_path=storage.save(f"submissions/{assessment.id}", sha, filename, content))
     db.add(sub)
