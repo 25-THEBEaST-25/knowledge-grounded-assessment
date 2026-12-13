@@ -217,7 +217,12 @@ def get_submission(submission_id: str, db: Session = Depends(get_db), who=Depend
 @router.get("/submissions/{submission_id}/page/{page}")
 def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who=Depends(auth.faculty)):
     sub = _sub(db, submission_id)
-    content = storage.read(sub.storage_path)
+    try:
+        content = storage.read(sub.storage_path)
+    except FileNotFoundError:
+        raise HTTPException(404, subs.MISSING_FILE_ERROR)
+    except ValueError:
+        raise HTTPException(422, "Answer sheet storage path is invalid.")
     if sub.filename.lower().endswith(".pdf"):
         pages = render_pdf_pages(content, scale=1.5)
         if not 1 <= page <= len(pages):
