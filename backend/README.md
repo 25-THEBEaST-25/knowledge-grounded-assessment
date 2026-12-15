@@ -1,132 +1,287 @@
-# Backend (FastAPI)
+# SNAPTIX Backend (FastAPI)
 
-## Setup
+The backend serves the database-backed assessment workflow and the earlier standalone OCR/evaluation tools.
+For the design, see [docs/architecture.md](../docs/architecture.md); for the workflow, see
+[docs/assessment-workflow.md](../docs/assessment-workflow.md).
+
+> **Run every command from the repository root.** The app is imported as `backend.app...`, and
+> `backend/alembic.ini` uses paths relative to the root.
+
+---
+
+## 1. Requirements
+
+| Requirement | Notes |
+| --- | --- |
+| Python 3.10–3.13 | CI uses 3.13; PaddlePaddle 3.3.1 supports 3.10–3.13 |
+| Docker with Compose | Optional: for local PostgreSQL and Qdrant |
+| A Gemini API key | Required for evaluation and embeddings |
+
+## 2. Virtual environment and dependencies
 
 ```bash
-cd backend
-python -m venv .venv && source .venv/bin/activate   # Python 3.10 - 3.13
-pip install -r requirements.txt
-cp .env.example .env                                  # set GEMINI_API_KEY
+python3 -m venv backend/.venv
+source backend/.venv/bin/activate          # Windows: backend\.venv\Scripts\activate
+pip install -r backend/requirements.txt
+pip install -r backend/requirements-dev.txt   # adds pytest and httpx for the test suite
 ```
 
-Run from the **repository root** (imports are `backend.app...`):
+`requirements.txt` includes PaddlePaddle and PaddleOCR (about 1 GB). If they are not installed the API still
+starts, and OCR returns HTTP 503 or marks the submission `FAILED` with an explanation. PaddleOCR downloads its
+models to `~/.paddlex/official_models` on first use, so the first OCR request is slow.
+
+`requirements.txt` also pins some packages the application does not import (`mlx`, `openvino`, `bcrypt`). They
+install on macOS and on the Linux CI runner, but have not been checked on Windows.
+
+## 3. Environment configuration
+
+The API loads **`<repository root>/.env`** at startup (`backend/app/main.py`). Variables already set in the
+shell take precedence. Start from the template:
 
 ```bash
-set -a; source backend/.env; set +a
+cp backend/.env.example .env
+```
+
+Then set at least `GEMINI_API_KEY`, `FACULTY_API_KEY` and `STUDENT_API_KEY`. Generate long random keys, for example:
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+**Alembic and `backend/scripts/demo_seed.py` do not read `.env`.** Export it into your shell before running them:
+
+```bash
+set -a; source .env; set +a
+```
+
+*Alternative:* keep the file at `backend/.env` instead and always export it before starting anything
+(`set -a; source backend/.env; set +a`). The API does not load `backend/.env` by itself.
+
+Never commit `.env`; it is ignored by `.gitignore`. Only `backend/.env.example` is tracked, with placeholders.
+
+### Key variables
+
+`backend/.env.example` is the authoritative list, with comments for each setting.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | — | Gemini generation and embeddings |
+| `GEMINI_MODEL` | `gemini-3.6-flash` | Generation model; override if unavailable for your project |
+| `GEMINI_TIMEOUT_MS` | `60000` | Per-request timeout |
+| `GEMINI_MAX_RETRIES` | `2` | Extra attempts for transient 429/5xx/timeout errors only |
+| `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model for RAG |
+| `DATABASE_URL` | SQLite fallback | `postgresql+psycopg://user:pass@host:5432/db` |
+| `QDRANT_URL` | unset | Unset means retrieval is reported `UNAVAILABLE` |
+| `QDRANT_API_KEY` | empty | Only for secured Qdrant deployments |
+| `QDRANT_COLLECTION` | `snaptix_approved_material` | Collection for approved-material vectors |
+| `FACULTY_API_KEY`, `STUDENT_API_KEY` | — | Role keys; protected endpoints return 503 if either is unset |
+| `STORAGE_DIR` | `./storage` | Root for uploaded files (relative to the working directory) |
+| `MAX_UPLOAD_MB` | `15` | Upload size limit |
+| `CONF_HIGH`, `CONF_REVIEW_RECOMMENDED`, `CONF_OCR_FLAG` | `0.90`, `0.75`, `0.80` | Provisional workflow confidence thresholds |
+| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed frontend origins |
+| `OCR_*`, `PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK` | see template | PaddleOCR engine and preprocessing |
+| `REVIEW_CONFIDENCE_THRESHOLD`, `OCR_UNCERTAINTY_*`, `VISUAL_FALLBACK_ENABLED`, `MAX_EVALUATION_CONCURRENCY` | see template | Standalone `/handwritten` pipeline only |
+
+## 4. Database: PostgreSQL or SQLite
+
+**PostgreSQL (supported target).** `docker-compose.yml` at the repository root starts PostgreSQL 16 and Qdrant
+with development-only credentials that match the `DATABASE_URL` in `backend/.env.example`:
+
+```bash
+docker compose up -d       # start PostgreSQL (5432) and Qdrant (6333)
+docker compose ps          # check both are running
+docker compose down        # stop; data is kept in the pgdata / qdrantdata volumes
+docker compose down -v     # stop AND delete all local data
+```
+
+**SQLite (development fallback).** If `DATABASE_URL` is unset, the backend logs a warning and uses
+`sqlite:///./snaptix_dev.db` in the current working directory. Foreign keys are enforced on SQLite to match
+PostgreSQL. SQLite is not a supported deployment target.
+
+## 5. Migrations (Alembic)
+
+```bash
+set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
+alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0002 (head))
+alembic -c backend/alembic.ini history            # 0001 initial schema -> 0002 OCR review confirmation
+alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
+```
+
+If `DATABASE_URL` is not exported, Alembic migrates the SQLite fallback file instead. CI runs
+upgrade → downgrade → upgrade against a real PostgreSQL 16 service.
+
+## 6. Start the backend
+
+```bash
 uvicorn backend.app.main:app --reload --port 8000
 ```
 
-Swagger UI: http://localhost:8000/docs
+| URL | Purpose |
+| --- | --- |
+| http://localhost:8000/health | Liveness check: `{"status": "healthy"}` |
+| http://localhost:8000/docs | Swagger UI (interactive API documentation) |
+| http://localhost:8000/redoc | ReDoc |
+| http://localhost:8000/openapi.json | OpenAPI schema |
 
-PaddleOCR downloads its models (~/.paddlex/official_models) on the first OCR
-request; the first call takes a few seconds longer.
+Swagger UI lists every endpoint and schema, but it cannot send the `Authorization` header to the protected
+routes (OpenAPI ignores header parameters named `Authorization`). Use the curl examples below or the frontend
+connection bar to call them.
 
-## Endpoints
+### Optional: demo data
+
+```bash
+set -a; source .env; set +a
+python -m backend.scripts.demo_seed     # prints a [DEMO] assessment id; writes demo_assets/demo_answer_sheet.png
+```
+
+The demo assessment is created in `DRAFT` and must be approved. The answer sheet is synthetic **printed** text,
+not handwriting. Re-running reuses the existing demo assessment.
+
+## 7. Gemini configuration
+
+All Gemini calls go through `backend/app/services/evaluation_service.py` (`google-genai`).
+
+- Without `GEMINI_API_KEY`, evaluation fails safely: in the workflow, the answer is scored 0 with
+  `EVALUATOR_FAILED` and mandatory review; the standalone endpoints return HTTP 503.
+- Transient errors (429, 500, 502, 503, 504, timeouts) are retried up to `GEMINI_MAX_RETRIES` times with 1 s, 2 s, ...
+  backoff. Permanent errors (bad key, malformed request, invalid model) are never retried.
+- Raw provider errors and stack traces are never returned to clients.
+- Embeddings for RAG use the same client with `EMBEDDING_MODEL`.
+
+## 8. Qdrant configuration
+
+- `QDRANT_URL=http://localhost:6333` with the Docker Compose service.
+- Leave `QDRANT_URL` unset to run **without** retrieval; approval reports `UNAVAILABLE` and evaluation proceeds
+  against the approved model answer and rubric only.
+- `QDRANT_URL=:memory:` uses an in-process, non-persistent Qdrant (development only; lost on restart).
+- Approving an assessment (re-)indexes its approved material. To re-index after starting Qdrant, approve again.
+
+## 9. Authentication: faculty and student keys
+
+This is role-level API-key authentication, not per-user accounts.
+
+| Role | Headers |
+| --- | --- |
+| Faculty | `Authorization: Bearer $FACULTY_API_KEY` and optionally `X-Reviewer: <name>` (recorded in reviews and audit rows) |
+| Student | `Authorization: Bearer $STUDENT_API_KEY` and `X-Student-Roll: <roll number>` |
+
+- Missing or wrong key → 401. Keys not configured on the server → 503 (fail closed).
+- All `/assessments`, `/submissions`, `/responses`, `/handwritten`, `/materials` and `/evaluation` routes need the
+  faculty key. `/students/me/results` needs the student key. `/` and `/health` are public.
+- The reviewer name and roll number are self-declared. Do not expose this setup to untrusted users.
+
+In the frontend, enter the keys in the connection bar on `/faculty/workflow` and `/student/workflow`.
+
+## 10. API endpoints
+
+### Assessment workflow
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/health` | liveness |
-| POST | `/evaluation/evaluate` | text answer -> Gemini evaluation (baseline evaluator) |
-| POST | `/handwritten/ocr` | image -> PaddleOCR text + per-line confidence |
-| POST | `/handwritten/segment` | text -> question-wise segments |
-| POST | `/handwritten/evaluate` | image -> OCR -> segmentation -> per-question evaluation |
-| POST | `/materials/ingest` | question paper / model-answer document (PDF/DOCX/TXT) -> structured, faculty-reviewable questions |
+| POST | `/assessments` | Create an assessment (`subject_code`, `subject_name`, `title`) |
+| GET | `/assessments` | List assessments |
+| GET | `/assessments/{id}` | Items (questions, model answers, rubrics, issues) and documents |
+| POST | `/assessments/{id}/documents` | Upload material: form fields `kind`, `file` |
+| PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria |
+| POST | `/assessments/{id}/approve` | Approve materials and index them for RAG |
+| POST | `/assessments/{id}/submissions` | Upload an answer sheet: `roll_no`, `student_name`, `file` |
+| POST | `/submissions/{id}/process` | OCR and question mapping (`?force=`, `?sync=`) |
+| POST | `/submissions/{id}/confirm-ocr` | Faculty confirms the extracted text |
+| POST | `/submissions/{id}/evaluate` | Plan, retrieve, evaluate, score (`?force=`, `?sync=`) |
+| GET | `/submissions/{id}` | Full review view |
+| GET | `/submissions/{id}/page/{n}` | Answer-sheet page image |
+| PATCH | `/responses/{rid}/text` | Correct OCR text (resets OCR confirmation) |
+| POST | `/responses/{rid}/review` | `ACCEPT` / `MODIFY` / `REJECT` with `final_marks` and `comment` |
+| POST | `/submissions/{id}/publish` | Publish a fully reviewed result |
+| GET | `/assessments/{id}/dashboard` | Per-assessment summary |
+| GET | `/assessments/{id}/audit` | Audit trail (`?limit=`, max 1000) |
+| GET | `/students/me/results` | Student: published results only |
 
-### Vertical slice
+`kind` is one of `question_paper`, `model_answer`, `rubric`, `reference`, `notes`, `lecture_notes`, `pyq`.
 
-```
-handwritten answer image -> PaddleOCR -> extracted text -> question-wise segmentation
-  -> evaluate_answer() per question -> marks + feedback + strengths + missing concepts + confidence
-```
+### Standalone tools (earlier milestones, faculty key required, nothing stored in the database)
 
-```bash
-# Step 1 only
-curl -F "image=@answer_sheet.jpg" http://localhost:8000/handwritten/ocr
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/handwritten/ocr` | Image → PaddleOCR text and per-line confidence |
+| POST | `/handwritten/segment` | Text → question-wise segments |
+| POST | `/handwritten/evaluate` | Image → OCR → segmentation → per-question Gemini evaluation |
+| POST | `/evaluation/evaluate` | Text answer → heuristic evaluators and deterministic rubric scoring |
+| GET | `/evaluation/trace/{trace_id}` | In-memory trace of a previous `/evaluation/evaluate` call |
+| GET | `/materials/types` | Supported material kinds and file types |
+| POST | `/materials/ingest` | Document → structured, reviewable questions |
+| POST | `/materials/approve` | Approve into the in-memory knowledge repository |
+| GET | `/materials/status/{assessment_id}` | Approved items by type |
 
-# Step 2 only
-curl -H 'Content-Type: application/json' -d '{"text":"Q1. ...\nQ2. ...","expected_question_ids":["Q1","Q2"]}' \
-  http://localhost:8000/handwritten/segment
+## 11. Workflow walkthrough with curl
 
-# Full pipeline
-curl -F "image=@answer_sheet.jpg" \
-  -F 'questions=[{"question_id":"Q1","question":"Define photosynthesis.","model_answer":"Photosynthesis converts light energy into chemical energy (glucose) using CO2 and water, releasing O2.","rubric":{"max_score":10,"criteria":{"concept":4,"accuracy":3,"precision":2,"terminology":1}}}]' \
-  http://localhost:8000/handwritten/evaluate
-```
-
-Response (abridged):
-
-```json
-{
-  "extracted_text": "Q1. Photosynthesis ...",
-  "ocr_confidence": 0.91,
-  "segments": [{"question_id": "Q1", "text": "Photosynthesis ...", "detected": true}],
-  "results": [{
-    "question_id": "Q1", "score": 7, "max_score": 10,
-    "strengths": ["..."], "missing_concepts": ["..."], "feedback": "...",
-    "confidence": 0.85, "ocr_confidence": 0.91, "combined_confidence": 0.81,
-    "needs_review": false
-  }],
-  "total_score": 7, "total_max_score": 10, "overall_confidence": 0.81, "needs_review": false
-}
-```
-
-- Questions listed in `questions` but not found on the sheet are returned with
-  `answer_detected: false`, `score: 0` and `needs_review: true`.
-- `combined_confidence = evaluator_confidence * (0.5 + 0.5 * ocr_confidence)`;
-  `needs_review` when below `REVIEW_CONFIDENCE_THRESHOLD` (default 0.6).
-- Segmentation recognises `Q1`, `Q.1`, `Question 1`, `Ans 1`, `1.`, `1)`, `(1)`,
-  `Q1(a)` and common OCR mis-reads (`Ql`, `0.1`).
-
-## Tests
+Uses the demo files from `demo_seed` and assumes `.env` has been exported (`set -a; source .env; set +a`).
+`?sync=true` runs processing and evaluation in the request instead of in the background.
 
 ```bash
-pip install pytest httpx
-pytest            # from repo root; PaddleOCR and Gemini are faked, no key needed
+API=http://localhost:8000
+F=(-H "Authorization: Bearer $FACULTY_API_KEY" -H "X-Reviewer: Dr Example")
+
+# 1-3. Create, upload materials, approve
+AID=$(curl -s "${F[@]}" -H 'Content-Type: application/json' \
+  -d '{"subject_code":"CN101","subject_name":"Computer Networks","title":"Quiz 1"}' \
+  $API/assessments | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+printf 'Q1(a) Explain the TCP three-way handshake. [4 marks]\n' > /tmp/qp.txt
+printf 'Q1(a) Client sends SYN, server replies SYN-ACK, client answers ACK.\n' > /tmp/ma.txt
+printf 'Q1(a)\n- Client sends SYN (1 mark)\n- Server replies SYN-ACK (2 marks) (partial credit)\n- Client sends ACK (1 mark)\n' > /tmp/rubric.txt
+curl -s "${F[@]}" -F kind=question_paper -F file=@/tmp/qp.txt $API/assessments/$AID/documents
+curl -s "${F[@]}" -F kind=model_answer   -F file=@/tmp/ma.txt $API/assessments/$AID/documents
+curl -s "${F[@]}" -F kind=rubric         -F file=@/tmp/rubric.txt $API/assessments/$AID/documents
+curl -s "${F[@]}" -X POST $API/assessments/$AID/approve
+
+# 4-6. Upload an answer sheet, run OCR, confirm the extracted text
+SID=$(curl -s "${F[@]}" -F roll_no=R001 -F student_name="Student One" -F file=@demo_assets/demo_answer_sheet.png \
+  $API/assessments/$AID/submissions | python3 -c 'import sys,json; print(json.load(sys.stdin)["submission_id"])')
+curl -s "${F[@]}" -X POST "$API/submissions/$SID/process?sync=true"
+curl -s "${F[@]}" -X POST $API/submissions/$SID/confirm-ocr
+
+# 7-9. Retrieve, evaluate and score
+curl -s "${F[@]}" -X POST "$API/submissions/$SID/evaluate?sync=true"
+
+# 10-11. Review each response, then publish
+curl -s "${F[@]}" $API/submissions/$SID | python3 -m json.tool
+RID=$(curl -s "${F[@]}" $API/submissions/$SID | python3 -c 'import sys,json; print(json.load(sys.stdin)["responses"][0]["id"])')
+curl -s "${F[@]}" -H 'Content-Type: application/json' \
+  -d '{"action":"MODIFY","final_marks":3,"comment":"Checked against the sheet."}' $API/responses/$RID/review
+curl -s "${F[@]}" -X POST $API/submissions/$SID/publish
+
+# 12. Student view
+curl -s -H "Authorization: Bearer $STUDENT_API_KEY" -H "X-Student-Roll: R001" $API/students/me/results
 ```
 
-## Notes
+## 12. Tests
+
+```bash
+python -m pytest -q                                          # whole suite (pytest.ini points at backend/tests)
+python -m pytest backend/tests/test_assessment_workflow.py -q
+```
+
+- Gemini, PaddleOCR and embeddings are faked, and database tests use a temporary SQLite file, so no keys,
+  Docker or network are needed.
+- `backend/tests/conftest.py` sets `SNAPTIX_SKIP_DOTENV=1`, so your `.env` is never loaded by tests.
+- CI (`.github/workflows/ci.yml`) runs the suite on Python 3.13 without PaddlePaddle/PaddleOCR, runs the
+  migrations against PostgreSQL 16, and runs frontend lint and build.
+
+## 13. Operational notes
 
 - `OCR_ENABLE_MKLDNN` defaults to `false`: PaddlePaddle 3.3.1 raises
-  `ConvertPirAttribute2RuntimeAttribute not support` on the default PP-OCRv6
-  models when oneDNN is enabled.
-- If `paddleocr` is not installed the API still boots; `/handwritten/*` OCR
-  endpoints return HTTP 503 with an explanatory message.
-- A missing/invalid `GEMINI_API_KEY`, a Gemini rate limit (429), a provider
-  error, or a network/timeout failure (`GEMINI_TIMEOUT_MS`, default 60s) all
-  return HTTP 503 with a safe message from both `/evaluation/evaluate` and
-  `/handwritten/evaluate` -- never a stack trace or the provider's raw error.
-- Transient provider failures (429, 500/502/503/504, DEADLINE_EXCEEDED-style
-  timeouts) are retried with exponential backoff before giving up --
-  `GEMINI_MAX_RETRIES` (default 2) retries after the initial attempt, never
-  unbounded. A permanent error (bad key, malformed request, invalid model)
-  is never retried. See `evaluation_service._call_gemini`.
-- OCR preprocessing (`OCR_UPSCALE`, `OCR_TARGET_LONG_SIDE`, `OCR_AUTOCONTRAST`,
-  `OCR_DENOISE`) is applied only to the copy of the image handed to the OCR
-  engine; see `ocr_service.preprocess_for_ocr` for what each does and why
-  `OCR_DENOISE` defaults off.
-- OCR results are cached by image-content hash (`OCR_CACHE_ENABLED`,
-  `OCR_CACHE_MAX_ENTRIES`) so a retry after a Gemini-only failure skips
-  straight to evaluation instead of re-running PaddleOCR. Keyed purely by
-  image bytes -- no student/session identity in the key.
-- Per-question OCR/mapping-confidence and answer-length uncertainty
-  detection (`OCR_UNCERTAINTY_CONFIDENCE_THRESHOLD`,
-  `OCR_UNCERTAINTY_MIN_ANSWER_CHARS`) flags an answer's evidence as
-  `ocr_uncertain` for review; it is never silently penalized. When flagged
-  and `VISUAL_FALLBACK_ENABLED=true`, the cropped answer-region image (not
-  the full sheet) is sent to Gemini alongside the OCR text to help resolve
-  corruption -- see `pipeline_service.build_answer_evidence` /
-  `is_uncertain_evidence`.
-- `MAX_EVALUATION_CONCURRENCY` bounds in-flight Gemini calls per assessment
-  (default 3). Measured, not assumed: a real 3-question evaluation was only
-  ~7% faster at concurrency=3 than fully sequential, because the Gemini API
-  appears to serialize concurrent requests from one API key rather than
-  processing them in true parallel. See the comment on
-  `pipeline_service._max_evaluation_concurrency` for the benchmark.
-- `/materials/ingest` reuses the same deterministic question-marker
-  segmentation as the handwritten pipeline against extracted document text
-  (`ingestion_service.py`; pypdf for PDF, python-docx for DOCX). It is a
-  stateless transform -- nothing is persisted server-side, and faculty must
-  review/edit the extracted questions before they become part of an
-  assessment. There is no real vector/knowledge-base storage yet; see
-  `knowledge_repository.py` for the documented, unimplemented future
-  interface (`AcademicKnowledgeRepository`).
+  `ConvertPirAttribute2RuntimeAttribute not support` on the default PP-OCRv6 models when oneDNN is enabled.
+- OCR preprocessing (`OCR_UPSCALE`, `OCR_TARGET_LONG_SIDE`, `OCR_AUTOCONTRAST`, `OCR_DENOISE`) applies only to the
+  copy of the image given to the OCR engine; see `ocr_service.preprocess_for_ocr`. `OCR_DENOISE` defaults off because
+  it has not been validated on real handwriting.
+- OCR results are cached by image-content hash (`OCR_CACHE_ENABLED`, `OCR_CACHE_MAX_ENTRIES`), with no student or
+  session identity in the key.
+- `MAX_EVALUATION_CONCURRENCY` (standalone `/handwritten/evaluate` only) bounds in-flight Gemini calls. Measured, not
+  assumed: a real 3-question evaluation was only about 7% faster at concurrency 3 than sequentially, because the
+  Gemini API appeared to serialise concurrent requests from one key. See `pipeline_service._max_evaluation_concurrency`.
+- The standalone `/handwritten/evaluate` pipeline flags uncertain OCR evidence (`OCR_UNCERTAINTY_*`) and, when
+  `VISUAL_FALLBACK_ENABLED=true`, sends the cropped answer region to Gemini. The assessment workflow does not
+  send images to Gemini.
+- `/materials/*` uses the in-memory knowledge repository (`knowledge_repository.InMemoryKnowledgeRepository`),
+  which is lost on restart. The assessment workflow uses PostgreSQL and Qdrant instead.
