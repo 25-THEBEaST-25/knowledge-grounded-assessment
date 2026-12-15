@@ -29,6 +29,8 @@ const statusVariant = (s: string) =>
         ? "neutral"
         : "danger";
 
+const planFinished = (status: string) => status === "DONE" || status === "FAILED";
+
 const fieldClass =
   "min-w-0 rounded-lg border border-slate-400 bg-white px-3 py-2 text-sm text-slate-950 placeholder:text-slate-600 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200";
 
@@ -79,15 +81,18 @@ function ResponsePanel({
   sid,
   r,
   onDone,
+  onTextSaved,
 }: {
   sid: string;
   r: ResponseView;
   onDone: () => void;
+  onTextSaved: () => void;
 }) {
   const [marks, setMarks] = useState(String(r.final_marks ?? r.ai_marks));
   const [comment, setComment] = useState("");
   const [text, setText] = useState(r.student_text);
   const [err, setErr] = useState("");
+  const [textErr, setTextErr] = useState("");
   const [busy, setBusy] = useState(false);
   const page = r.region_ref.regions?.[0]?.page ?? 1;
 
@@ -112,14 +117,15 @@ function ResponsePanel({
 
   async function saveText() {
     setBusy(true);
-    setErr("");
+    setTextErr("");
 
     try {
+      // Saving resets the submission's OCR confirmation on the server. Evaluation is NOT started here:
+      // faculty must confirm the corrected text first (banner above the answers).
       await wf.correctText(r.id, text);
-      await wf.evaluate(sid, true);
-      onDone();
+      onTextSaved();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Saving the correction failed.");
+      setTextErr(e instanceof Error ? e.message : "Saving the correction failed.");
     } finally {
       setBusy(false);
     }
@@ -176,8 +182,19 @@ function ResponsePanel({
               className={`${primaryButton} mt-3 bg-slate-800 hover:bg-slate-700`}
             >
               <RefreshCw size={14} />
-              {busy ? "Saving…" : "Save correction & re-evaluate"}
+              {busy ? "Saving…" : "Save correction"}
             </button>
+            <p className="mt-2 text-xs leading-5 text-slate-700">
+              Saving a correction resets OCR confirmation. Confirm the OCR again to re-evaluate this answer.
+            </p>
+            {textErr && (
+              <p
+                role="alert"
+                className="mt-3 rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm leading-6 text-rose-900"
+              >
+                {textErr}
+              </p>
+            )}
           </CardBody>
         </Card>
       </div>
@@ -467,6 +484,8 @@ export default function ReviewPage({
   const [sub, setSub] = useState<SubmissionView | null>(null);
   const [active, setActive] = useState(0);
   const [msg, setMsg] = useState("");
+  const [alertMsg, setAlertMsg] = useState("");
+  const [confirming, setConfirming] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -491,8 +510,69 @@ export default function ReviewPage({
     }
   }
 
+  async function confirmAndEvaluate() {
+    setConfirming(true);
+    setMsg("");
+    setAlertMsg("");
+    try {
+      await wf.confirmOcrReview(sid);
+      await wf.evaluate(sid);
+    } catch (e) {
+      setAlertMsg(
+        `Could not start evaluation: ${e instanceof Error ? e.message : "unknown error"}`
+      );
+      await load();
+      setConfirming(false);
+      return;
+    }
+
+    setMsg("OCR confirmed. Evaluation is running…");
+    // Evaluation runs in the background; wait until every answer has a finished plan.
+    let latest: SubmissionView | null = null;
+    let sawEvaluating = false;
+    for (let i = 0; i < 60; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      try {
+        latest = await wf.submission(sid);
+      } catch (e) {
+        setAlertMsg(e instanceof Error ? e.message : "Failed to reload the submission.");
+        break;
+      }
+      setSub(latest);
+      if (latest.status === "EVALUATING") {
+        sawEvaluating = true;
+        latest = null;
+        continue;
+      }
+      // Done once the run has left EVALUATING, or (if it finished between polls) every plan is final.
+      const finished = sawEvaluating || latest.responses.every((r) => !!r.plan && planFinished(r.plan.status));
+      if (finished) break;
+      latest = null;
+    }
+
+    if (!latest) {
+      setMsg("Evaluation is still running. Refresh this page in a moment to see the results.");
+    } else {
+      const failed = latest.responses.filter((r) => !r.plan || r.plan.status !== "DONE");
+      if (failed.length) {
+        setMsg("");
+        setAlertMsg(
+          `Evaluation finished, but ${failed.length} answer(s) could not be evaluated automatically ` +
+          `(${failed.map((r) => r.subquestion).join(", ")}). Check each answer's evaluation plan below for the ` +
+          "reason: if the evaluator failed, retry from the assessment page; if the answer was not found or " +
+          "the rubric is missing, set the marks with Modify."
+        );
+      } else {
+        setMsg("Re-evaluation complete. Review the updated proposed marks.");
+      }
+    }
+    setConfirming(false);
+  }
+
   const res = sub?.result;
   const cur = sub?.responses[active];
+  const needsConfirmation =
+    !!sub && sub.responses.length > 0 && !sub.ocr_review_confirmed;
 
   return (
     <AppShell
@@ -548,6 +628,47 @@ export default function ReviewPage({
         </p>
       )}
 
+      {alertMsg && (
+        <p
+          role="alert"
+          className="mb-4 rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm leading-6 text-rose-900"
+        >
+          {alertMsg}
+        </p>
+      )}
+
+      {needsConfirmation && sub?.status === "NEEDS_REVIEW" && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950"
+        >
+          <span className="flex items-center gap-2">
+            <AlertTriangle size={16} />
+            OCR confirmation required. Check the extracted text of every answer, then confirm it to
+            start evaluation.
+          </span>
+          <button
+            type="button"
+            disabled={confirming}
+            onClick={confirmAndEvaluate}
+            className={`${primaryButton} bg-indigo-700 hover:bg-indigo-800`}
+          >
+            {confirming ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+            {confirming ? "Evaluating…" : "Confirm OCR & evaluate"}
+          </button>
+        </div>
+      )}
+
+      {needsConfirmation && sub?.status === "FINAL" && (
+        <p
+          role="alert"
+          className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950"
+        >
+          The extracted text was corrected after every answer had been reviewed. Automatic re-evaluation is
+          not available for a fully reviewed submission; use Modify to adjust the marks if needed.
+        </p>
+      )}
+
       <div className="mb-5 flex flex-wrap gap-2">
         {sub?.responses.map((response, i) => (
           <button
@@ -572,6 +693,11 @@ export default function ReviewPage({
           sid={sid}
           r={cur}
           onDone={load}
+          onTextSaved={() => {
+            setAlertMsg("");
+            setMsg("Correction saved. OCR confirmation is required again before this answer is re-evaluated.");
+            void load();
+          }}
         />
       ) : sub ? (
         <div className="rounded-xl border border-slate-300 bg-white p-6 text-sm text-slate-800">

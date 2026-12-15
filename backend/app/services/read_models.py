@@ -47,6 +47,7 @@ def submission_view(db, sub: m.Submission, include_responses: bool = True) -> Di
     res = db.query(m.AssessmentResult).filter_by(submission_id=sub.id).first()
     out = {"id": str(sub.id), "assessment_id": str(sub.assessment_id), "student": {"roll_no": st.roll_no, "name": st.name},
            "filename": sub.filename, "status": sub.status, "error": sub.error, "ocr_confidence": sub.ocr_confidence,
+           "ocr_review_confirmed": bool(sub.ocr_review_confirmed),
            "result": ({"ai_total": res.ai_total, "final_total": res.final_total, "max_total": res.max_total, "status": res.status,
                        "overall_confidence": res.overall_confidence, "review_required": res.review_required,
                        "flags": res.flags, "published": res.published} if res else None)}

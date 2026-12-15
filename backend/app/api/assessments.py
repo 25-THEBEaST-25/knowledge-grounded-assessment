@@ -207,6 +207,7 @@ def evaluate(submission_id: str, bg: BackgroundTasks, force: bool = Query(False)
     sub = _sub(db, submission_id)
     if sync:
         return _wrap(subs.evaluate_submission, new_session, sub.id, force=force, actor=who.name)
+    _wrap(subs.ensure_ready_for_evaluation, sub)  # refuse now (422), not silently inside the background task
     bg.add_task(subs.evaluate_submission, new_session, sub.id, force=force, actor=who.name)
     return {"status": "ACCEPTED"}
 

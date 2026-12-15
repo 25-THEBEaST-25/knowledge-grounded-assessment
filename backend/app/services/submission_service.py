@@ -219,19 +219,25 @@ def confirm_ocr_review(db: Session, submission_id, actor: str) -> m.Submission:
     )
     return sub
 
+def ensure_ready_for_evaluation(sub: Optional[m.Submission]) -> None:
+    """Raise SubmissionError unless the submission is extracted and its OCR text is faculty-confirmed.
+    Called by the API before scheduling background evaluation, so a refusal reaches the client."""
+    if sub is None:
+        raise SubmissionError("Submission not found.")
+    if sub.status in ("UPLOADED", "PROCESSING", "FAILED"):
+        raise SubmissionError("Submission has not been extracted yet.")
+    if not sub.ocr_review_confirmed:
+        raise SubmissionError(
+            "Faculty must review and confirm the extracted answers before evaluation."
+        )
+
+
 def evaluate_submission(session_factory, submission_id, *, llm=None, force: bool = False, actor: str = "system") -> Dict:
     """Evaluate every response, committing per response so one failure never loses the rest."""
-  
+
     with session_factory() as db:
         sub = db.get(m.Submission, submission_id)
-        if sub is None:
-            raise SubmissionError("Submission not found.")
-        if sub.status in ("UPLOADED", "PROCESSING", "FAILED"):
-            raise SubmissionError("Submission has not been extracted yet.")
-        if not sub.ocr_review_confirmed:
-            raise SubmissionError(
-                "Faculty must review and confirm the extracted answers before evaluation."
-            )
+        ensure_ready_for_evaluation(sub)
         sub.status = "EVALUATING"
 
         db.commit()
