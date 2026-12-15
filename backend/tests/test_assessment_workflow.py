@@ -384,9 +384,13 @@ def test_faculty_can_correct_uncertain_ocr_text_then_reevaluate(env):
     ra = next(r for r in d["responses"] if r["subquestion"] == "Q1a")
     assert ra["needs_review"] and ra["ocr_confidence"] < 0.8
     assert env.patch(f"/responses/{ra['id']}/text", json={"text": "The client sends SYN. Server SYN-ACK. Client ACK."}, headers=F).status_code == 200
-    env.post(f"/submissions/{sid}/evaluate", params={"sync": "true", "force": "true"}, headers=F)
+    # A correction resets OCR confirmation: evaluation is refused until faculty confirm again.
+    assert env.post(f"/submissions/{sid}/evaluate", params={"sync": "true", "force": "true"}, headers=F).status_code == 422
+    assert env.post(f"/submissions/{sid}/confirm-ocr", headers=F).status_code == 200
+    assert env.post(f"/submissions/{sid}/evaluate", params={"sync": "true", "force": "true"}, headers=F).status_code == 202
     ra2 = next(r for r in env.get(f"/submissions/{sid}", headers=F).json()["responses"] if r["subquestion"] == "Q1a")
     assert ra2["extraction_edited"] and "Server SYN-ACK" in ra2["student_text"]
+    assert ra2["plan"]["status"] == "DONE" and ra2["plan"]["id"] != ra["plan"]["id"]  # re-evaluated on the corrected text
     assert any(x["action"] == "response.text_corrected" for x in env.get(f"/assessments/{aid}/audit", headers=F).json())
 
 

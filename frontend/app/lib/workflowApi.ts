@@ -116,6 +116,8 @@ export interface ResponseView {
 export interface SubmissionView {
   id: string; assessment_id: string; student: { roll_no: string; name: string }; filename: string; status: string; error: string | null;
   ocr_confidence: number | null;
+  /** False after any OCR text correction: faculty must confirm again before evaluation. */
+  ocr_review_confirmed: boolean;
   result: { ai_total: number; final_total: number | null; max_total: number; status: string; overall_confidence: number; review_required: boolean; flags: string[]; published: boolean } | null;
   responses: ResponseView[];
 }
