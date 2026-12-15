@@ -1,3 +1,9 @@
+> **Historical snapshot.** This guide predates the database-backed assessment workflow and is kept for
+> reference. Parts are out of date: the live workflow is now at `/faculty/workflow` and `/student/workflow`,
+> every backend route except `/` and `/health` needs a role API key, and the backend reads `.env` from the
+> repository root. For current instructions see [frontend/README.md](README.md), the
+> [root README](../README.md) and [backend/README.md](../backend/README.md).
+
 # 🎓 SNAPTIX Frontend - Setup Instructions
 
 ## Quick Start (Automated)

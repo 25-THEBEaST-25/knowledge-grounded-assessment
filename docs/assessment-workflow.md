@@ -1,34 +1,348 @@
 # Assessment workflow (SNAPTIX assessment module)
 
-Faculty setup → approval → student answer sheet → OCR/mapping → Orchestrator plan → RAG → TEXT evaluator
-(evidence only) → deterministic Assessment Engine → confidence checks → faculty review → stored result + audit trail.
+This document describes the database-backed assessment workflow as implemented. It covers what happens
+at each of the 12 steps, which component is responsible, what is stored, and how failures are handled.
+For the component-level design see [architecture.md](architecture.md).
+
+**Design rule:** *AI proposes evidence, rules calculate marks, faculty decide.* Gemini never assigns
+marks. A deterministic Python engine computes marks from the faculty-approved rubric. No mark reaches a
+student until faculty have reviewed every answer and published the result.
+
+```
+Faculty setup → material approval (+ RAG indexing) → answer-sheet upload → OCR / question mapping
+→ faculty OCR confirmation → evaluation plan → RAG retrieval → Gemini TEXT evaluator (evidence only)
+→ deterministic scoring + confidence policy → faculty review → publish → student result access
+```
+
+---
+
+## Contents
+
+- [Run locally](#run-locally)
+- [The 12-step workflow](#the-12-step-workflow)
+- [OCR extraction and confidence handling](#ocr-extraction-and-confidence-handling)
+- [Reference retrieval](#reference-retrieval)
+- [Evaluation plan generation](#evaluation-plan-generation)
+- [Responsibilities: Gemini vs. deterministic scoring](#responsibilities-gemini-vs-deterministic-scoring)
+- [Evidence and source tracking](#evidence-and-source-tracking)
+- [Faculty review](#faculty-review)
+- [Publishing and student result access](#publishing-and-student-result-access)
+- [Failure handling and recovery](#failure-handling-and-recovery)
+- [Gemini failure and why faculty must intervene](#gemini-failure-and-why-faculty-must-intervene)
+- [Demo script (repeatable)](#demo-script-repeatable)
+- [Data flow → tables written](#data-flow--tables-written)
+- [Safety properties (covered by tests)](#safety-properties-covered-by-tests)
+- [Known limitations and technical debt](#known-limitations-and-technical-debt)
+
+---
 
 ## Run locally
 
+All commands run from the **repository root**. Full details are in [backend/README.md](../backend/README.md).
+
 ```bash
-docker compose up -d                      # PostgreSQL + Qdrant (dev passwords, see docker-compose.yml)
-cp backend/.env.example backend/.env      # set GEMINI_API_KEY, FACULTY_API_KEY, STUDENT_API_KEY (long random values)
-set -a; source backend/.env; set +a
+docker compose up -d                          # PostgreSQL 16 + Qdrant (dev passwords, see docker-compose.yml)
+cp backend/.env.example .env                  # repository-root .env; set GEMINI_API_KEY, FACULTY_API_KEY, STUDENT_API_KEY
+python3 -m venv backend/.venv && source backend/.venv/bin/activate
 pip install -r backend/requirements.txt
+set -a; source .env; set +a                   # alembic and demo_seed read DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head
-uvicorn backend.app.main:app --reload --port 8000
-cd frontend && npm install && npm run dev  # http://localhost:3000/faculty/workflow
+uvicorn backend.app.main:app --reload --port 8000   # the API itself loads ./.env automatically
+cd frontend && npm install && npm run dev     # then open http://localhost:3000/faculty/workflow
 ```
 
-Without `DATABASE_URL` the app falls back to a local SQLite file (development only). Without `QDRANT_URL`
-retrieval is reported as `UNAVAILABLE` and evaluation says so; RAG is never pretended.
+Without `DATABASE_URL` the app falls back to a local SQLite file, `./snaptix_dev.db` (development only).
+Without `QDRANT_URL` retrieval is reported as `UNAVAILABLE` and evaluation says so; RAG is never pretended.
 
-## Monday demo (repeatable)
+---
 
-1. `python -m backend.scripts.demo_seed` → prints a **demo** assessment id and writes `demo_assets/demo_answer_sheet.png`
-   (synthetic *printed* text, not handwriting).
-2. Open `/faculty/workflow`, paste the faculty key into the connection bar, open the demo assessment.
+## The 12-step workflow
+
+| # | Step | Actor | UI | API |
+| --- | --- | --- | --- | --- |
+| 1 | Assessment creation | Faculty | `/faculty/workflow` | `POST /assessments` |
+| 2 | Question paper, model answer and rubric uploads | Faculty | `/faculty/workflow/[id]` | `POST /assessments/{id}/documents` (`kind=question_paper`, `model_answer`, `rubric`); edits via `PATCH /assessments/{id}/subquestions/{sqid}` |
+| 3 | Reference material upload and approval | Faculty | `/faculty/workflow/[id]` | `POST /assessments/{id}/documents` (`kind=reference`, `notes`, `lecture_notes`, `pyq`); `POST /assessments/{id}/approve` |
+| 4 | Answer-sheet upload | Faculty | `/faculty/workflow/[id]` | `POST /assessments/{id}/submissions` (`roll_no`, `student_name`, file) |
+| 5 | OCR extraction | System | (automatic after upload) | `POST /submissions/{id}/process` |
+| 6 | Faculty OCR confirmation | Faculty | Review page to inspect and correct text; **Confirm OCR & evaluate** in the review-page banner or on the assessment page | `PATCH /responses/{rid}/text`; `POST /submissions/{id}/confirm-ocr` |
+| 7 | RAG-based reference retrieval | System | — | inside `POST /submissions/{id}/evaluate` |
+| 8 | Gemini evaluation | System | — | inside `POST /submissions/{id}/evaluate` |
+| 9 | Rubric-based scoring | System | — | inside `POST /submissions/{id}/evaluate` |
+| 10 | Faculty review | Faculty | `/faculty/workflow/[id]/review/[sid]` | `GET /submissions/{id}`; `POST /responses/{rid}/review` |
+| 11 | Result publishing | Faculty | Review page → **Publish final marks** | `POST /submissions/{id}/publish` |
+| 12 | Student result access | Student | `/student/workflow` | `GET /students/me/results` |
+
+All faculty endpoints require `Authorization: Bearer <FACULTY_API_KEY>`. The student endpoint requires
+`Authorization: Bearer <STUDENT_API_KEY>` and `X-Student-Roll: <roll>`.
+
+### Step notes
+
+1. **Creation.** Creates or reuses a `subjects` row by code, then an `assessments` row with status `DRAFT`.
+2. **Core materials.** The question paper and model answers are split into subquestions (`Q1a`, `Q1b`, ...)
+   by the same deterministic question-marker detector used for answer sheets. The rubric is parsed one
+   criterion per line, for example `- Server replies SYN-ACK (2 marks) (partial credit)`. Lines without marks
+   are ignored, never guessed. Faculty can edit question text, maximum marks, model answer and criteria.
+   Any upload or edit returns the assessment to `DRAFT`.
+3. **Reference material and approval.** Reference documents are stored whole. Approval checks every
+   subquestion: one with missing question text or a missing model answer is **not** approved. One with no rubric is
+   approved but reported as "cannot be auto-graded". All reference documents are read **before** anything is
+   approved. If one cannot be read, nothing is approved. Approved material is then indexed into Qdrant and
+   the assessment becomes `MATERIALS_APPROVED`.
+4. **Answer-sheet upload.** Allowed only after approval. PDF, PNG and JPEG are accepted; the file's content
+   must match its extension (magic bytes), and the size must be under `MAX_UPLOAD_MB`. A student row is
+   created from the roll number if needed. Re-uploading the same file for the same student is idempotent.
+5. **OCR extraction.** Runs in the background. See [OCR extraction and confidence handling](#ocr-extraction-and-confidence-handling).
+   The submission ends in `NEEDS_REVIEW` (or `FAILED`). **Evaluation does not start automatically.**
+6. **Faculty OCR confirmation.** Faculty open the review page, compare the extracted text with the page image,
+   and correct it where needed (**Save correction**). Each correction is audited with the previous text. Saving
+   only saves: it does not start evaluation. While the OCR is unconfirmed, the review page shows an
+   **"OCR confirmation required"** banner. Faculty then click **Confirm OCR & evaluate** (in that banner, or on the
+   assessment page). Evaluation is refused until `submissions.ocr_review_confirmed` is true, and any later text
+   correction resets it to false. A refused request returns HTTP 422 with the reason, which the UI displays.
+   After a correction, only the corrected answers are re-evaluated; answers that were already evaluated are skipped.
+7. **Retrieval.** For each response, scoped approved material is retrieved from Qdrant. See [Reference retrieval](#reference-retrieval).
+8. **Gemini evaluation.** The TEXT evaluator asks Gemini for a status and quoted evidence per rubric criterion.
+   No marks are requested.
+9. **Scoring.** `assessment_engine` converts statuses into marks; `policy` decides the confidence band and
+   whether review is mandatory. The submission returns to `NEEDS_REVIEW` with AI-proposed marks.
+10. **Faculty review.** Faculty accept, modify or reject each answer. See [Faculty review](#faculty-review).
+11. **Publishing.** Allowed only when every answer has been reviewed.
+12. **Student access.** Students see only published, faculty-final marks.
+
+---
+
+## OCR extraction and confidence handling
+
+Implemented in `submission_service.process_submission`, using `ocr_service` (PaddleOCR 3.x),
+`segmentation_service` and `pipeline_service.build_answer_evidence`.
+
+1. The stored file is read first. If it is missing or its path is invalid, the submission becomes `FAILED`
+   with a recovery message **before** any existing extraction is deleted.
+2. PDF pages are rendered to images (pypdfium2); an image file is one page.
+3. Each page is OCR'd. Preprocessing (upscale, autocontrast, optional denoise) applies only to the copy given
+   to the OCR engine. Lines are sorted into reading order, and results are cached by image hash.
+4. The page text is segmented against the **approved** subquestion IDs, giving a mapping confidence per segment.
+5. Per-answer OCR confidence and the answer's bounding box are computed.
+6. One `student_responses` row is written per approved subquestion:
+
+| Field | Value |
+| --- | --- |
+| `text` | Mapped answer text (joined across pages) |
+| `ocr_confidence` | Mean OCR confidence of the answer's lines across pages |
+| `mapping_confidence` | Minimum mapping confidence across pages |
+| `region_ref` | `{"regions": [{"page": n, "bbox": [...]}]}` |
+| `needs_review`, `review_reasons` | See below |
+
+| Review reason | Trigger | Default threshold |
+| --- | --- | --- |
+| `ANSWER_NOT_FOUND` | No text mapped to the subquestion | — |
+| `LOW_OCR_CONFIDENCE` | `ocr_confidence < CONF_OCR_FLAG` | 0.80 |
+| `UNCERTAIN_QUESTION_MAPPING` | `mapping_confidence < CONF_REVIEW_RECOMMENDED` | 0.75 |
+
+Low confidence is **flagged, never penalised**: it routes the answer to review. Because OCR confirmation is
+mandatory for the whole submission, every extracted answer is seen by faculty before evaluation regardless
+of its confidence. Reprocessing is refused once any faculty review exists for the submission.
+
+---
+
+## Reference retrieval
+
+Implemented in `rag_service`. At approval, only approved material is chunked (about 900 characters, 120 overlap),
+embedded with Gemini (`EMBEDDING_MODEL`), and stored in Qdrant with payload metadata.
+
+| Material | Retrieval scope |
+| --- | --- |
+| Subquestion text, approved model answer, approved rubric | That subquestion only |
+| Approved `reference`, `notes`, `lecture_notes`, `pyq` documents | Whole assessment (`scope = "*"`) |
+
+At evaluation, the query is the subquestion text plus the student answer. The Qdrant filter requires the same
+assessment, `approved = true`, and a scope of this subquestion or `*`. **Material from another assessment can
+never be retrieved.** Up to four chunks are returned and labelled `S1`–`S4`.
+
+| `retrieval_status` | Meaning |
+| --- | --- |
+| `USED` | Chunks were retrieved and given to the evaluator |
+| `NO_MATCH` | Nothing indexed or nothing matched |
+| `UNAVAILABLE` | `QDRANT_URL` unset, Qdrant unreachable, or embedding failed |
+
+On `NO_MATCH` or `UNAVAILABLE`, evaluation still runs against the approved model answer and rubric, the prompt
+says `(no retrieved context)`, and the review page shows the status. It is never hidden.
+
+---
+
+## Evaluation plan generation
+
+Implemented in `orchestrator.create_plan`. The plan is produced by **deterministic regular-expression rules,
+not by an LLM**:
+
+| Signal | Classified as |
+| --- | --- |
+| Question lists lettered options | `MCQ` |
+| Answer contains code-like syntax | `CODE` |
+| Question asks to draw, sketch, label, plot, etc. | `VISUAL` |
+| Numerical or mathematical working | `MATH` |
+| None of the above | `TEXT` |
+| More than one signal | `MIXED` (TEXT is always attempted for the conceptual part) |
+
+Each plan is stored in `evaluation_plans`, with one `evaluation_tasks` row per evaluator, its reason, attempts,
+timestamps and error. Only the **TEXT** evaluator is implemented. Other evaluator tasks are stored as
+`NOT_IMPLEMENTED` with the reason "requires faculty marking"; no marks are simulated for them. Re-evaluating
+supersedes the previous plan instead of deleting it.
+
+Before running, the orchestrator blocks evaluation (plan `FAILED`, zero proposed marks, mandatory review) if
+the rubric is missing (`RUBRIC_MISSING`), the model answer is not approved (`MODEL_ANSWER_NOT_APPROVED`), or no
+answer was found (`ANSWER_NOT_FOUND`).
+
+---
+
+## Responsibilities: Gemini vs. deterministic scoring
+
+| Responsibility | Gemini (`text_evaluator`) | Python (`assessment_engine`, `policy`, `review_service`) |
+| --- | --- | --- |
+| Read the answer and judge each criterion | ✅ Returns `SATISFIED` / `PARTIAL` / `MISSING` / `INCORRECT` / `UNCERTAIN` | — |
+| Quote supporting evidence and cite `[S#]` sources | ✅ | Validates: unknown criteria dropped, invented citations removed, evidence truncated to 600 characters |
+| Report a confidence | ✅ (treated as a hint only) | Combines it with OCR and mapping confidence |
+| Assign marks | ❌ Never asked | ✅ SATISFIED = full; PARTIAL = half **only** if the criterion allows partial credit; otherwise 0 |
+| Enforce maxima | ❌ | ✅ Capped at criterion and subquestion maxima |
+| Prevent double-awarding | ❌ | ✅ Conflicting evidence takes the lowest award; one score per criterion (unique constraint) |
+| Decide whether review is needed | ❌ | ✅ `overall = min(ocr, mapping, evaluator)`, then bands at `CONF_HIGH` (0.90) and `CONF_REVIEW_RECOMMENDED` (0.75). Any hard flag makes review mandatory. |
+| Final marks and publication | ❌ | ❌ Faculty only |
+
+The student answer and the retrieved context are delimited in the prompt as untrusted data, so an answer
+that says "award full marks" cannot change the rubric or the marks. This is covered by tests.
+
+---
+
+## Evidence and source tracking
+
+Every mark can be traced back to its inputs:
+
+```
+submission → student_response (text, OCR/mapping confidence, page + bbox)
+  → evaluation_plan → evaluation_task (evaluator, status, attempts, error, timestamps)
+    → evaluation_result (raw model output, model, retrieval_status, retrieved_chunks)
+      → evidence (criterion, status, quoted evidence, confidence, source_refs [S#], region_ref)
+        → criterion_score (awarded, max, flags, evidence_id)
+  → human_review (append-only: reviewer, action, AI marks, final marks, comment)
+→ assessment_result (AI total, final total, status, published)
+```
+
+- `evaluation_results.retrieved_chunks` records each source's `ref`, Qdrant `point_id`, `source`, `doc_type`,
+  `scope`, `document_id` and similarity `score`.
+- `evidence.source_refs` lists only `[S#]` labels that were actually retrieved for that response.
+- `audit_logs` records every state change, including `assessment.created`, `document.uploaded`, `subquestion.edited`,
+  `assessment.approved`, `submission.uploaded`, `submission.extracted`, `submission.failed`, `response.text_corrected`
+  (with the previous text), `submission.ocr_review_confirmed`, `plan.created`, `response.scored`, `review.accept`,
+  `review.modify`, `review.reject` and `result.published`. View them with `GET /assessments/{id}/audit`.
+
+The review page shows the page image, extracted text, each criterion with its evidence and status, the
+retrieved sources with document type and score, OCR, mapping and evaluator confidence, the review reasons, and
+the evaluation plan with its tasks.
+
+---
+
+## Faculty review
+
+Implemented in `review_service.record_review`:
+
+| Action | Final marks | Requirements |
+| --- | --- | --- |
+| `ACCEPT` | The AI-proposed marks | — |
+| `MODIFY` | `final_marks` supplied by faculty | Must differ from the AI proposal; comment required |
+| `REJECT` | `final_marks` if supplied, otherwise 0 | Comment required |
+
+Final marks must be between 0 and the answer's maximum. Reviews are **append-only**: the AI result is never
+overwritten, and the latest review defines the final marks. Each review writes an audit row and recomputes the
+submission totals. When every answer has been reviewed, the result becomes `FINAL` and the submission `FINAL`.
+
+---
+
+## Publishing and student result access
+
+`POST /submissions/{id}/publish` is refused unless the result is `FINAL` (every answer reviewed). Publishing sets
+`assessment_results.published = true` and writes a `result.published` audit row.
+
+`GET /students/me/results` returns, for the roll number in `X-Student-Roll`, only published results:
+
+- Assessment title, final total and maximum total.
+- Per question: subquestion ID, question text, final marks, maximum marks, the latest faculty review comment,
+  and the rubric criteria descriptions with their maximum marks.
+
+AI-proposed marks, raw evidence and unpublished results are never returned to students.
+
+---
+
+## Failure handling and recovery
+
+| Failure | What the system does | How to recover |
+| --- | --- | --- |
+| Upload rejected (wrong type, content mismatch, empty, too large, not approved yet) | HTTP 422 with a reason; nothing stored | Fix the file or approve materials first |
+| Reference document unreadable at approval | HTTP 422; nothing approved, nothing indexed | Re-upload the document, or ensure OCR is available for scanned PDFs |
+| Rubric replacement after grading | HTTP 409; grades and reviews preserved | Adjust marks through faculty review |
+| OCR engine not installed, invalid image | Submission `FAILED` with the error | Fix the cause, then **Retry** (`POST /submissions/{id}/process?force=true`) |
+| Stored answer sheet missing from disk | Submission `FAILED`: "Answer sheet file is missing from storage..." | Re-upload the identical file for the same roll (restores it), then **Retry** |
+| Unexpected error during background processing | Logged; submission set from `PROCESSING` to `FAILED` | **Retry** |
+| Wrong OCR text | Correction saved; OCR confirmation reset; review page shows the confirmation banner | Click **Confirm OCR & evaluate**; only the corrected answers are re-evaluated |
+| Evaluation requested on unconfirmed or unextracted OCR | HTTP 422 with the reason; nothing is evaluated | Confirm the OCR (or process the sheet) first |
+| Qdrant or embeddings unavailable | Retrieval `UNAVAILABLE`; evaluation continues without context, and this is shown | Start Qdrant and approve again to re-index |
+| Gemini unavailable or invalid output | See next section | See next section |
+| One response fails unexpectedly | Its transaction is rolled back and counted as failed; other responses continue | Evaluate again |
+| Server restarted during evaluation | Submission may remain `EVALUATING` (background tasks are in-process) | Call `POST /submissions/{id}/evaluate` again |
+
+---
+
+## Gemini failure and why faculty must intervene
+
+**What happens.** `evaluation_service._call_gemini` retries transient failures (HTTP 429, 500, 502, 503,
+504, timeouts) up to `GEMINI_MAX_RETRIES` times (default 2) with exponential backoff. Permanent errors (missing
+or invalid key, malformed request, invalid model) are not retried. If the call still fails, or Gemini returns
+output that is not valid JSON in the required schema:
+
+1. The TEXT task is marked `FAILED`, with a safe error message and the attempt count.
+2. The plan is marked `FAILED`. No evidence is recorded.
+3. The deterministic engine still runs, but with no evidence: every criterion scores **0** with `MISSING_EVIDENCE`.
+4. The response is flagged `EVALUATOR_FAILED`, which forces `REVIEW_MANDATORY`.
+5. Other responses in the submission are evaluated independently and are unaffected.
+6. The submission returns to `NEEDS_REVIEW`.
+
+**Why faculty intervention is required.** The zero produced in step 3 is **not a judgment of the student's
+answer**. It only records that no evidence could be obtained. Publishing it would penalise a student for an
+infrastructure failure. The system therefore:
+
+- never guesses or fabricates marks when the evaluator fails;
+- flags the answer so it cannot be mistaken for a confident result; and
+- refuses to publish until faculty have reviewed **every** answer, so an unreviewed failure zero can never reach a student.
+
+**What faculty should do:**
+
+- **Retry evaluation**: click **Confirm OCR & evaluate** again on the assessment page (or `POST /submissions/{id}/evaluate`).
+  Without `force`, answers whose plan is already `DONE` are skipped, so only the failed answers are re-run.
+- **Or mark manually**: use **Modify** with the correct marks and a comment.
+- Do **not** use **Accept** on an `EVALUATOR_FAILED` answer unless the answer genuinely deserves zero, because
+  Accept copies the AI-proposed marks, which are 0 here.
+
+---
+
+## Demo script (repeatable)
+
+1. `set -a; source .env; set +a` then `python -m backend.scripts.demo_seed` → prints a **demo** assessment id
+   and writes `demo_assets/demo_answer_sheet.png` (synthetic *printed* text, not handwriting). The assessment is
+   created in `DRAFT`.
+2. Open `/faculty/workflow`, paste the faculty key into the connection bar, and open the demo assessment.
 3. Review the extracted Q1(a)/Q1(b), rubric criteria and marks (edit if you like) → **Approve materials**
    (this also indexes the approved material into Qdrant).
-4. Upload the sheet with a roll number → it processes in the background; the status badge updates.
-5. **Open review**: sheet page, extracted text, rubric criteria with evidence + sources, confidence, warnings.
-6. Accept / modify / reject each question (modify/reject need a comment) → **Publish final marks**.
-7. Student side: `/student/workflow` with the student key + the same roll number shows published marks only.
+4. Upload the sheet with a roll number. OCR runs in the background; the status badge moves from `PROCESSING`
+   to `NEEDS_REVIEW`.
+5. **Open review** and check the extracted text against the page image; correct it if needed (**Save correction**).
+6. Click **Confirm OCR & evaluate** in the review-page banner (or on the assessment page). The status moves through
+   `EVALUATING` to `NEEDS_REVIEW` with AI-proposed marks, and the review page reports when evaluation has finished.
+7. **Open review**: sheet page, extracted text, rubric criteria with evidence and sources, confidence, warnings,
+   evaluation plan.
+8. Accept, modify or reject each question (modify and reject need a comment) → **Publish final marks**.
+9. Student side: `/student/workflow` with the student key and the same roll number shows published marks only.
+
+---
 
 ## Data flow → tables written
 
@@ -39,19 +353,27 @@ retrieval is reported as `UNAVAILABLE` and evaluation says so; RAG is never pret
 | Approve | approval flags on the above, `documents.index_status`; vectors in Qdrant |
 | Upload sheet | `students`, `submissions` |
 | OCR + mapping | `student_responses` (text, OCR/mapping confidence, page+bbox, review reasons) |
+| Faculty OCR correction / confirmation | `student_responses.text`, `extraction_edited`; `submissions.ocr_review_confirmed`; `audit_logs` |
 | Orchestrate | `evaluation_plans`, `evaluation_tasks` |
 | Evaluate | `evaluation_results` (raw output, retrieved sources), `evidence` |
 | Score (Python engine) | `criterion_scores`, `assessment_results` |
 | Faculty review | `human_reviews` (append-only; AI result is never overwritten), `audit_logs` |
 | Publish | `assessment_results.published` |
 
+---
+
 ## Safety properties (covered by tests)
 
 LLM never computes marks; criterion/question maxima enforced; duplicate evidence can't double-award
 (plus a unique constraint); AI marks stay proposals until faculty review; missing rubric / uncertain mapping /
-evaluator failure each force review; student/document text is delimited as untrusted data.
+evaluator failure each force review; evaluator failure is recorded and a retry recovers;
+evaluation is refused (HTTP 422) until faculty confirm the OCR text, and a text correction requires
+re-confirmation before only the corrected answers are re-evaluated (`test_ocr_correction_reevaluation.py`);
+student/document text is delimited as untrusted data.
 
-## Known limitations
+---
+
+## Known limitations and technical debt
 
 - Only the TEXT evaluator exists. MATH/CODE/VISUAL/MCQ responses are routed and labelled `NOT_IMPLEMENTED`
   (no marks simulated); they require faculty marking.
@@ -69,3 +391,15 @@ evaluator failure each force review; student/document text is delimited as untru
   re-upload) is refused with 409 so grading history is preserved. Changing it would need rubric versioning.
 - Minor technical debt: a rejected document upload rolls back its database rows, but the file already written under
   `STORAGE_DIR` is left behind as an unreferenced orphan. Harmless; clean up later.
+- `POST /submissions/{id}/evaluate` checks its preconditions (extracted, OCR confirmed) before returning `202`, so
+  those refusals reach the client as HTTP 422. Failures during the evaluation itself are recorded per answer
+  (task error, `EVALUATOR_FAILED`). `POST /submissions/{id}/process` still returns `202` immediately; a refusal raised
+  inside its background task (for example, reprocessing after faculty review) is only logged on the server.
+- Background tasks are in-process. A server restart during evaluation can leave a submission in `EVALUATING` until
+  evaluation is requested again.
+- Correcting text after every answer has been reviewed resets OCR confirmation, but a `FINAL` submission cannot be
+  re-confirmed or re-evaluated; the review page says so, and marks are adjusted with **Modify**. Correcting text
+  while an evaluation is running is not blocked.
+- Workflow evaluation is text-only; the answer image is not sent to Gemini.
+- The student endpoint trusts the `X-Student-Roll` header, so anyone holding the student key can read published
+  results for any roll number. Acceptable for a demonstration, not for deployment.

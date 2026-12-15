@@ -1,3 +1,8 @@
+> **Historical snapshot.** This is a progress log from an earlier development session (starting from
+> commit `2db1804`, PR #26). It is kept for reference and is not the current project status. Test counts, file
+> lists and "next actions" below are out of date. For the current state see the [README](README.md),
+> [docs/architecture.md](docs/architecture.md) and [docs/assessment-workflow.md](docs/assessment-workflow.md).
+
 # SNAPTIX Implementation & Verification Progress
 
 ## 1. Environment & Starting Git Status

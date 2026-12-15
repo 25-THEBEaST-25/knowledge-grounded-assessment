@@ -1,249 +1,351 @@
 ![CI](https://github.com/25-THEBEaST-25/knowledge-grounded-assessment/actions/workflows/ci.yml/badge.svg)
-![Python](https://img.shields.io/badge/Python-3.13-blue)
+![Python](https://img.shields.io/badge/Python-3.10--3.13-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688)
-![Next.js](https://img.shields.io/badge/Next.js-Frontend-black)
+![Next.js](https://img.shields.io/badge/Next.js-16-black)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 # SNAPTIX — AI-Assisted Academic Assessment Platform
 
-> Handwritten answer sheets evaluated by OCR and AI, with explainable, rubric-aware feedback for faculty and students.
+> Handwritten answer sheets are read by OCR, checked against faculty-approved material, and evaluated
+> criterion by criterion. AI proposes evidence, deterministic rules calculate marks, and faculty decide.
+
+SNAPTIX is a Bachelor of Engineering major project. It is a working, tested prototype for academic
+evaluation and demonstration. **It is not production-ready**: see [Known limitations](#known-limitations).
 
 ---
 
-## What this actually is, right now
+## Contents
 
-This README describes the current state of the repository honestly. Where an earlier
-version of this document claimed features that don't exist yet (RAG, multi-agent
-evaluation, diagram/code grading, full OBE automation), those claims have been moved to
-[**Roadmap**](#roadmap--not-yet-implemented) below and to the in-app
-`/roadmap` page, which exists specifically so a demo never has to gloss over the gap
-between what's built and what's planned.
-
-### Implemented and verified
-
-- **Handwritten answer evaluation pipeline**: upload an image → PaddleOCR extracts text
-  (with reading-order line sorting and configurable preprocessing for small/low-contrast
-  scans) → deterministic regex-based question segmentation → one Gemini call per
-  question, scoring conceptual understanding, accuracy, precision and terminology
-  against the faculty's model answer and rubric.
-- **Per-question OCR evidence and uncertainty detection**: each answer's OCR confidence,
-  question-mapping confidence, and answer length are checked against configurable
-  thresholds; suspicious evidence is *flagged* (`needs_review`, `ocr_uncertain`) rather
-  than silently trusted or penalized.
-- **Visual fallback**: when an answer's evidence is uncertain, the cropped answer-region
-  image (not the whole sheet) is sent to Gemini alongside the OCR text, with explicit
-  instructions to use the image only to resolve OCR corruption, never to invent unreadable
-  content. Gated by confidence — never called for every answer by default.
-- **OCR-corruption tolerance**: the evaluation prompt tells the model OCR text may contain
-  recognition errors (e.g. "A CK" for "ACK") and not to score those as conceptual
-  mistakes, while still flagging genuinely missing content.
-- **Score integrity**: every score is hard-clamped server-side to the rubric's
-  authoritative maximum, regardless of what the model returns. The student-answer text
-  is explicitly delimited in the prompt as untrusted data — a prompt-injection attempt
-  embedded in a scanned answer cannot award itself marks.
-- **Safe failure modes**: a missing `GEMINI_API_KEY`, a Gemini rate limit, a provider
-  outage, or an unavailable OCR engine all return a clear error to the client (503/500
-  with a safe message) — never a stack trace, a provider error string, or a fabricated
-  result. Transient provider failures (429, 5xx, DEADLINE_EXCEEDED-style timeouts) get a
-  small bounded retry with exponential backoff first; permanent errors (bad key,
-  malformed request) are never retried.
-- **Bounded multi-question concurrency + OCR caching**: at most `MAX_EVALUATION_CONCURRENCY`
-  Gemini calls in flight per assessment (measured to give a modest, not proportional,
-  speedup — see `backend/.env.example`), and OCR results are cached by image hash so a
-  retry after a Gemini-only failure skips straight to evaluation.
-- **Faculty material ingestion**: upload a question paper and/or model-answer document
-  (PDF/DOCX/TXT) via `POST /materials/ingest`; the same question-detection used by the
-  handwritten pipeline extracts question-wise content, which faculty review and edit
-  before it becomes part of an assessment — nothing is auto-published.
-- **Faculty portal** (`/faculty`): dashboard, an assessment workflow (manual entry *or*
-  create-from-materials → review/edit → upload a real answer sheet → evaluate → publish),
-  the standalone Answer Evaluation tool, a student roster, analytics (score distribution,
-  weakest questions, CO/PO attainment), and reports.
-- **Student portal** (`/student`): dashboard, results with full per-question breakdowns,
-  an AI feedback feed, a learning-gaps view, and a profile page.
-- **Demo data, clearly labelled**: most numbers in both portals come from a hand-authored
-  sample dataset (`frontend/app/lib/demoData.ts`) rather than a live database, and every
-  such widget carries a visible "Demo data" badge. The one thing that is never demo data
-  is the handwritten evaluation pipeline itself — every score you get from it is a real
-  OCR + Gemini result.
-
-### Known limitations (see [Roadmap](#roadmap--not-yet-implemented) for detail)
-
-No database, no authentication, no RAG/knowledge retrieval, no multi-agent evaluation, no
-diagram or code grading, and no fully-automated OBE pipeline exist yet. Faculty-created
-assessments (including those created from ingested materials) are persisted in the
-browser's `localStorage`, not a shared server database — they are real, but private to the
-device that created them. Material ingestion is a stateless transform with no versioning
-or semantic alignment yet (see `backend/app/services/knowledge_repository.py` for the
-documented, unimplemented future storage interface). Handwriting-recognition accuracy on
-*genuine* handwriting remains unvalidated — no real handwriting sample exists in this
-repository or was available to test with; all OCR testing here uses synthetic printed-text
-images or extracted-document text.
+- [Introduction](#introduction)
+- [Problem statement](#problem-statement)
+- [Objectives](#objectives)
+- [Features](#features)
+- [Technology stack](#technology-stack)
+- [System architecture overview](#system-architecture-overview)
+- [Assessment workflow](#assessment-workflow)
+- [Installation](#installation)
+- [Environment configuration](#environment-configuration)
+- [Running the backend and frontend](#running-the-backend-and-frontend)
+- [Testing](#testing)
+- [Known limitations](#known-limitations)
+- [Future scope](#future-scope)
+- [Repository structure](#repository-structure)
+- [Documentation](#documentation)
 
 ---
 
-## Assessment workflow (live backend)
+## Introduction
 
-A database-backed, RAG-grounded, faculty-reviewed assessment flow lives under `/faculty/workflow`. See
-[docs/assessment-workflow.md](docs/assessment-workflow.md) for setup, the demo script, tables and limitations.
+SNAPTIX is an AI-assisted academic assessment and learning-analytics platform. The part built so far is the
+**assessment module**:
+
+1. Faculty set up an assessment from a question paper, model answers, a rubric and reference material.
+2. Students' handwritten answer sheets are scanned and uploaded.
+3. The system extracts each answer with OCR and maps it to its question. Faculty confirm the extracted text.
+4. Gemini then judges each rubric criterion against the approved material and quotes its evidence.
+5. A deterministic engine calculates the marks.
+6. Faculty review every answer before results are published to students.
+
+The learning-analytics part of the platform (Advanced OBE analytics) is planned for a later phase.
+
+## Problem statement
+
+Manually marking handwritten answer sheets is slow, and marks can vary between evaluators and over a long
+marking session. Students often receive a total with little explanation of where marks were lost.
+Fully automatic AI grading is not an acceptable replacement:
+
+- OCR on handwriting is imperfect.
+- Language models can be inconsistent or manipulated.
+- Responsibility for marks must stay with faculty.
+
+SNAPTIX addresses the gap between these two: it automates the repetitive parts of evaluation while keeping
+every mark explainable, traceable and faculty-approved.
+
+## Objectives
+
+1. Reduce the effort of evaluating handwritten descriptive answers.
+2. Ground evaluation in faculty-approved material (model answers, rubrics, reference notes) instead of the
+   model's general knowledge.
+3. Keep marking deterministic and rubric-based: the AI supplies evidence, never marks.
+4. Make every mark traceable to the answer text, the evidence, the sources used and the reviewer's decision.
+5. Keep faculty in control through mandatory OCR confirmation, review and publishing.
+6. Fail honestly: never fabricate OCR text, retrieval results or marks when a service is unavailable.
 
 ---
 
-## Architecture
+## Features
 
+### A. Implemented
+
+**Assessment workflow (database-backed, the main feature)**
+
+- **Assessment setup:** create an assessment; upload question paper, model answers and rubric
+  (PDF/DOCX/TXT, with OCR for scanned PDFs and images); questions and sub-questions are detected automatically.
+  Rubric criteria and marks are parsed, never guessed. Faculty can edit everything before approving.
+- **Reference material:** upload notes, lecture notes, reference documents and previous-year papers. Only
+  faculty-approved material is used.
+- **RAG retrieval:** approved material is embedded with Gemini and stored in Qdrant. Retrieval is filtered to
+  the same assessment and question, and sources are cited as `[S1]`, `[S2]`, ... If Qdrant is unavailable,
+  this is reported as `UNAVAILABLE`, never hidden.
+- **Answer-sheet processing:** PDF/PNG/JPEG upload with content validation, PaddleOCR extraction, and
+  question-wise mapping. OCR and mapping confidence, and page and bounding-box references, are stored per answer.
+- **Faculty OCR confirmation:** evaluation cannot start until faculty have reviewed (and, if needed, corrected)
+  the extracted text.
+- **Evaluation planning:** each answer is classified by deterministic rules, and a persisted plan records which
+  evaluator runs and why.
+- **Gemini evaluation (text answers):** Gemini returns a status (`SATISFIED`, `PARTIAL`, `MISSING`, `INCORRECT`,
+  `UNCERTAIN`) and quoted evidence for each rubric criterion. Student text is treated as untrusted data.
+- **Deterministic rubric scoring:** Python calculates marks from the statuses and the approved rubric. Maxima
+  are enforced, partial credit is applied only where the rubric allows it, and double-awarding is blocked.
+- **Confidence policy:** OCR, mapping and evaluator confidence are combined conservatively. Low confidence and
+  failures force review.
+- **Faculty review:** accept, modify or reject each answer (a comment is required to change marks). Reviews are
+  append-only; the AI proposal is never overwritten.
+- **Publishing and student access:** results can be published only after every answer is reviewed. Students
+  see only published, faculty-final marks and comments.
+- **Audit trail:** every action (upload, approval, correction, confirmation, scoring, review, publish) is recorded.
+- **Failure handling:** Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never faked.
+- **Role-based access:** separate faculty and student API keys; endpoints fail closed if keys are not configured.
+
+**Also in the repository**
+
+- Standalone tools from earlier milestones: `/handwritten/*` (OCR → segmentation → Gemini scoring for one
+  sheet), `/materials/*` (document ingestion) and `/evaluation/*` (heuristic text evaluation). They need the
+  faculty key and store nothing in the database.
+- Faculty and student dashboards, analytics and learning-gap pages, built on a **sample dataset** and labelled
+  **"Demo data"** in the UI.
+- 244 backend tests, and CI for the backend tests, PostgreSQL migrations, and frontend lint and build.
+
+### B. Planned (not implemented)
+
+- **Advanced OBE analytics:** course-outcome (CO) and programme-outcome (PO) attainment computed from published
+  results. The current CO/PO views are demo illustrations only.
+- **LangGraph orchestration:** the current orchestrator is a deterministic Python function, not LangGraph.
+- **Multimodal assessment:** evaluation of diagrams, mathematical working, code and MCQs, and sending answer
+  images to a multimodal model. These answer types are currently routed to faculty as `NOT_IMPLEMENTED`.
+- Per-user accounts and institutional single sign-on.
+- Validation on a large set of genuine handwriting, and calibrated confidence thresholds.
+
+---
+
+## Technology stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS 4, lucide-react |
+| Backend | Python 3.10–3.13, FastAPI, Pydantic 2, Uvicorn |
+| Database | PostgreSQL 16 (SQLAlchemy 2, Alembic, psycopg 3); SQLite fallback for development |
+| Vector store | Qdrant (`qdrant-client`) |
+| AI | Google Gemini via `google-genai`: generation and `gemini-embedding-001` embeddings |
+| OCR | PaddleOCR 3.7 on PaddlePaddle 3.3 |
+| Documents | pypdf, python-docx, pypdfium2, Pillow |
+| Infrastructure | Docker Compose (PostgreSQL + Qdrant), GitHub Actions CI |
+
+## System architecture overview
+
+```mermaid
+flowchart LR
+    UI["Next.js frontend<br/>faculty and student portals"] -- "REST + role API keys" --> API["FastAPI backend"]
+    API --> PG[("PostgreSQL")]
+    API --> QD[("Qdrant")]
+    API --> FS[("File storage")]
+    API --> OCR["PaddleOCR"]
+    API --> GEM["Gemini API"]
 ```
-frontend/  Next.js 16 (App Router) + Tailwind CSS
-  app/faculty/    Faculty portal
-  app/student/    Student portal
-  app/lib/        Domain model, demo dataset, local-assessment storage,
-                  the one real backend API client, and the useClientData
-                  hook that safely reads browser-only data without a
-                  hydration mismatch
-  app/components/ Shared UI (AppShell, sidebar, ui/ kit) + the handwritten
-                  evaluation panel
 
-backend/   FastAPI + PaddleOCR + google-genai (Gemini)
-  app/api/        evaluation.py (generic text grading), handwritten.py
-                  (OCR / segment / full pipeline), materials.py
-                  (document ingestion)
-  app/services/   ocr_service, segmentation_service, pipeline_service,
-                  evaluation_service, ingestion_service,
-                  knowledge_repository (documented, unimplemented interface)
-  tests/          140 tests — segmentation, score integrity, prompt
-                  injection, image safety, OCR preprocessing/caching,
-                  OCR uncertainty + visual fallback, bounded concurrency,
-                  Gemini provider-failure handling, document ingestion,
-                  materials API, API wiring
-```
+The backend is organised as API routers → services → SQLAlchemy models. The key services are material
+ingestion, submission processing (OCR and mapping), the orchestrator (planning), RAG, the Gemini text evaluator,
+the deterministic assessment engine, review and audit.
+
+See **[docs/architecture.md](docs/architecture.md)** for the full architecture, with diagrams of components,
+the database, request flow and status lifecycles.
+
+## Assessment workflow
+
+1. Assessment creation
+2. Question paper, model answer and rubric uploads
+3. Reference material upload and approval (approved material is indexed into Qdrant)
+4. Answer-sheet upload
+5. OCR extraction and question mapping
+6. Faculty OCR confirmation
+7. RAG-based reference retrieval
+8. Gemini evaluation (criterion evidence only)
+9. Rubric-based deterministic scoring
+10. Faculty review
+11. Result publishing
+12. Student result access
+
+If Gemini fails, the affected answer is given zero *proposed* marks and flagged `EVALUATOR_FAILED`. It cannot
+be published until faculty re-run the evaluation or mark it manually.
+
+See **[docs/assessment-workflow.md](docs/assessment-workflow.md)** for each step, confidence handling,
+evidence tracking and failure recovery.
 
 ---
 
-## Setup
+## Installation
+
+### Prerequisites
+
+- Python 3.10–3.13
+- Node.js 20.9 or later (required by Next.js 16; CI uses Node 22) and npm
+- Docker with Compose (recommended, for PostgreSQL and Qdrant)
+- A Gemini API key
 
 ### Backend
 
-```bash
-cd backend
-python -m venv .venv && source .venv/bin/activate   # Python 3.10–3.13
-pip install -r requirements.txt
-cp .env.example .env                                  # then set GEMINI_API_KEY
-```
-
-Run from the **repository root** (imports are `backend.app...`):
+From the repository root:
 
 ```bash
-set -a; source backend/.env; set +a
-uvicorn backend.app.main:app --reload --port 8000
+git clone https://github.com/25-THEBEaST-25/knowledge-grounded-assessment.git
+cd knowledge-grounded-assessment
+
+python3 -m venv backend/.venv
+source backend/.venv/bin/activate              # Windows: backend\.venv\Scripts\activate
+pip install -r backend/requirements.txt        # includes PaddleOCR (about 1 GB)
+pip install -r backend/requirements-dev.txt    # pytest and httpx for tests
+
+docker compose up -d                           # PostgreSQL on 5432, Qdrant on 6333
 ```
-
-Swagger UI: http://localhost:8000/docs · Health check: http://localhost:8000/health
-
-PaddleOCR downloads its models (~/.paddlex/official_models) on first use; the first OCR
-request takes noticeably longer than subsequent ones.
-
-**Environment variables** (`backend/.env.example` is the authoritative list):
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `GEMINI_API_KEY` | — | Required for `/evaluation/evaluate` and `/handwritten/evaluate` |
-| `GEMINI_MODEL` | `gemini-3.6-flash` | Override if unavailable in your region/project |
-| `GEMINI_TIMEOUT_MS` | `60000` | Per-request timeout before failing as unavailable |
-| `GEMINI_MAX_RETRIES` | `2` | Bounded retries (exponential backoff) for transient 429/5xx/timeout failures; permanent errors are never retried |
-| `MAX_EVALUATION_CONCURRENCY` | `3` | Bounded in-flight Gemini calls per assessment — measured modest (~7%), not proportional, speedup |
-| `OCR_CACHE_ENABLED` / `OCR_CACHE_MAX_ENTRIES` | `true` / `32` | Cache OCR results by image hash so a retry skips re-running PaddleOCR |
-| `OCR_UNCERTAINTY_CONFIDENCE_THRESHOLD` / `_MIN_ANSWER_CHARS` | `0.55` / `15` | Thresholds for flagging an answer's OCR evidence as uncertain (never penalized) |
-| `VISUAL_FALLBACK_ENABLED` | `true` | Send the cropped answer-region image to Gemini when evidence is uncertain |
-| `OCR_LANG` / `OCR_DEVICE` | `en` / `cpu` | PaddleOCR config |
-| `OCR_UPSCALE` / `OCR_TARGET_LONG_SIDE` | `true` / `2000` | Upscale small scans before OCR |
-| `OCR_AUTOCONTRAST` | `true` | Widen contrast on faint/washed-out scans |
-| `OCR_DENOISE` | `false` | Opt-in median filter; off by default (unvalidated against real handwriting) |
-| `REVIEW_CONFIDENCE_THRESHOLD` | `0.6` | Below this combined confidence, a result is flagged `needs_review` |
-| `CORS_ORIGINS` | `http://localhost:3000` | Allowed frontend origin(s) |
 
 ### Frontend
 
 ```bash
 cd frontend
 npm install
+```
+
+## Environment configuration
+
+The backend reads **`.env` at the repository root**. Create it from the template:
+
+```bash
+cp backend/.env.example .env
+```
+
+Set at least:
+
+| Variable | Purpose |
+| --- | --- |
+| `GEMINI_API_KEY` | Gemini evaluation and embeddings |
+| `FACULTY_API_KEY`, `STUDENT_API_KEY` | Role keys (long random values); protected endpoints return 503 if unset |
+| `DATABASE_URL` | Pre-filled for the Docker Compose PostgreSQL; if unset, a local SQLite file is used |
+| `QDRANT_URL` | Pre-filled for Docker Compose; if unset, retrieval is reported `UNAVAILABLE` |
+
+`backend/.env.example` documents every variable. `.env` is git-ignored; never commit real keys.
+
+For the frontend, set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` only if the backend is not at
+`http://localhost:8000`.
+
+## Running the backend and frontend
+
+```bash
+# Terminal 1: repository root
+source backend/.venv/bin/activate
+set -a; source .env; set +a                     # Alembic reads DATABASE_URL from the shell
+alembic -c backend/alembic.ini upgrade head     # create or upgrade the schema
+uvicorn backend.app.main:app --reload --port 8000
+
+# Terminal 2
+cd frontend
 npm run dev
 ```
 
-Open http://localhost:3000 — you'll land on a Faculty/Student portal picker. Set
-`NEXT_PUBLIC_API_URL` if the backend isn't on `http://localhost:8000`.
+- API health: http://localhost:8000/health
+- API documentation: http://localhost:8000/docs
+- Application: http://localhost:3000. For the live workflow, open `/faculty/workflow` and enter the faculty key
+  in the connection bar. Students use `/student/workflow` with the student key and their roll number.
 
-### Tests
+Optional demo assessment (synthetic printed text, not handwriting):
 
 ```bash
-# Backend — from repo root; PaddleOCR and Gemini are faked, no key needed
-pip install -r backend/requirements-dev.txt   # or: pip install pytest httpx
-pytest                          # 140 tests
+set -a; source .env; set +a
+python -m backend.scripts.demo_seed
+```
 
-# Frontend — from frontend/
+More detail: [backend/README.md](backend/README.md) and [frontend/README.md](frontend/README.md).
+
+## Testing
+
+```bash
+# Backend: repository root. Gemini, OCR and embeddings are faked; no keys or Docker needed.
+python -m pytest -q
+
+# Frontend
+cd frontend
 npm run lint
+npx tsc --noEmit
 npm run build
 ```
 
-CI (`.github/workflows/ci.yml`) runs the backend suite on Python 3.13 and the frontend
-lint + build on every push and PR to `main`. It skips installing PaddleOCR/PaddlePaddle
-(~1 GB) because the tests fake the OCR engine; everything else is installed for real.
+CI (`.github/workflows/ci.yml`) runs the backend tests on Python 3.13, applies the migrations to a real
+PostgreSQL 16 service (upgrade, downgrade, upgrade), and runs frontend lint and build on every push and pull
+request to `main`.
 
 ---
 
-## API endpoints
+## Known limitations
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/health` | Liveness |
-| POST | `/evaluation/evaluate` | Text answer → Gemini evaluation (generic, no OCR) |
-| POST | `/handwritten/ocr` | Image → PaddleOCR text + per-line confidence |
-| POST | `/handwritten/segment` | Text → question-wise segments |
-| POST | `/handwritten/evaluate` | Image → OCR → segmentation → per-question evaluation |
-| POST | `/materials/ingest` | Question paper / model-answer document (PDF/DOCX/TXT) → structured, faculty-reviewable questions |
+- **Not production-ready.** SNAPTIX is a prototype for academic evaluation and demonstration.
+- **Text answers only.** Only the TEXT evaluator exists. Diagram, mathematical, code and MCQ answers are routed to
+  faculty as `NOT_IMPLEMENTED`; no marks are simulated for them.
+- **Handwriting accuracy is unvalidated.** No genuine handwriting set has been evaluated. The demo sheet is
+  synthetic printed text.
+- **Provisional thresholds.** Confidence thresholds are engineering defaults, not calibrated values.
+- **Simple authentication.** Shared per-role API keys with self-declared reviewer names and roll numbers; no user
+  accounts or single sign-on. Anyone with the student key can read any roll's published results.
+- **No live-service tests.** Automated tests use fakes for Gemini, Qdrant and PaddleOCR.
+- **In-process background jobs and local file storage.** There is no durable job queue or object storage.
+- **Demo-data dashboards.** Faculty and student dashboards, analytics and learning-gap pages use a sample
+  dataset and are labelled as such.
+- **Rubrics are not versioned.** A rubric already used for grading cannot be replaced.
 
-Curl examples and the full request/response shape are in `backend/README.md`.
+The complete list, including technical debt, is in
+[docs/assessment-workflow.md](docs/assessment-workflow.md#known-limitations-and-technical-debt).
 
----
+## Future scope
 
-## Demo flow (Wednesday walkthrough)
-
-1. **Faculty** (`/faculty`) — dashboard shows the class overview; note the "Demo data"
-   badges on anything not backed by a real evaluation.
-2. **Create an assessment** (`/faculty/assessments` → New assessment) — title, subject,
-   questions with model answers and rubric criteria. Saved to this browser only (labelled
-   as such).
-3. **Evaluate a real answer sheet** — open the new assessment, pick a student, upload an
-   image, click Evaluate. This is a real `POST /handwritten/evaluate` call: real OCR,
-   real segmentation, real Gemini scoring. Requires the backend running and
-   `GEMINI_API_KEY` configured.
-4. **Publish** the assessment, then switch to the **Student portal** — the same result
-   appears under My Results, tagged "Real evaluation" rather than "Demo data", with the
-   full per-question breakdown, AI feedback, and a computed strong/weak-area summary.
-5. **Learning Gaps and Analytics** — built from the same underlying per-question,
-   per-topic data; explicitly labelled where the dataset behind them is the sample
-   dataset rather than live submissions.
-6. **`/roadmap`** — the honest list of what's implemented vs. planned, worth having open
-   if a reviewer asks about RAG, multi-agent evaluation, or OBE automation.
+- **Advanced OBE analytics:** CO/PO mapping and attainment from published, faculty-final results; class and
+  student learning-gap analysis on real data.
+- **LangGraph orchestration:** graph-based evaluation workflows with explicit retry and human-in-the-loop steps,
+  while keeping deterministic scoring and faculty review.
+- **Multimodal assessment:** diagram, mathematical, code and MCQ evaluators, and image-aware evaluation of answer
+  regions.
+- Per-user authentication with institutional single sign-on.
+- Validation and threshold calibration against faculty-labelled genuine handwriting.
+- Rubric versioning, assessment-scoped audit logs, a durable job queue and object storage.
 
 ---
 
-## Roadmap / not yet implemented
+## Repository structure
 
-- **Real persistence (PostgreSQL)** — everything faculty-created today lives in browser
-  `localStorage`. A shared database is the prerequisite for multi-device, multi-user use.
-- **Authentication & roles** — there is no login yet; the Faculty/Student split is a
-  navigation choice, not an access-controlled account system.
-- **Knowledge-grounded retrieval (RAG)** — no Qdrant, LlamaIndex, or embedding pipeline
-  exists. Evaluation grades directly against the supplied rubric and model answer.
-- **Multi-agent evaluation** — no LangGraph or agent orchestration exists. Evaluation is
-  one Gemini call per question, not separate Concept/Accuracy/Diagram/Code/Consensus
-  agents.
-- **Diagram evaluation** and **Code evaluation** — no service exists for either yet.
-- **Full OBE automation** — the CO/PO attainment and CO→PO matrix in Analytics are a
-  demo illustration of the intended surface with a transparent, inspectable formula, not
-  an accreditation-derived automated pipeline.
-- **CI/CD** — tests run locally; nothing runs them automatically on push yet.
+```
+backend/
+  app/api/            FastAPI routers (assessments, auth, materials, handwritten, evaluation)
+  app/services/       Business logic (ingestion, OCR, RAG, orchestrator, evaluator, engine, review, audit)
+  app/db/             SQLAlchemy models and session
+  alembic/            Database migrations
+  scripts/            demo_seed.py
+  tests/              Backend test suite
+frontend/
+  app/faculty/        Faculty portal (workflow/ is the live assessment workflow)
+  app/student/        Student portal (workflow/ shows live published results)
+  app/lib/            API clients, demo dataset, shared types
+  app/components/     Shared UI
+docs/                 Architecture, workflow and demo documentation
+docker-compose.yml    PostgreSQL + Qdrant for local development
+```
 
-See `/roadmap` in the running app for the same list alongside what **is** implemented.
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | Technical architecture and diagrams |
+| [docs/assessment-workflow.md](docs/assessment-workflow.md) | The 12-step workflow, failure handling, technical debt |
+| [backend/README.md](backend/README.md) | Backend setup, configuration, API, curl walkthrough, tests |
+| [frontend/README.md](frontend/README.md) | Frontend setup and route overview |
+| [docs/MONDAY_DEMO.md](docs/MONDAY_DEMO.md) | Demo runbook |
+| `/roadmap` in the running app | Implemented vs. planned features |
 
 ---
 

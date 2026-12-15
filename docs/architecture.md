@@ -1,0 +1,705 @@
+# SNAPTIX — Technical Architecture
+
+This document describes the architecture of SNAPTIX **as implemented in this repository**. Every
+component, table, endpoint and status named below exists in the code; where something is planned
+rather than built, it is labelled **planned** and kept in [§15](#15-future-architectural-extensions).
+
+Related documents:
+
+- [README.md](../README.md) — project overview, setup and scope.
+- [docs/assessment-workflow.md](assessment-workflow.md) — the 12-step assessment workflow in operational detail.
+- [backend/README.md](../backend/README.md) — backend setup, configuration and testing.
+
+---
+
+## Contents
+
+1. [High-level architecture](#1-high-level-architecture)
+2. [Frontend architecture](#2-frontend-architecture)
+3. [FastAPI backend architecture](#3-fastapi-backend-architecture)
+4. [Database layer and important entities](#4-database-layer-and-important-entities)
+5. [Assessment lifecycle](#5-assessment-lifecycle)
+6. [OCR and document processing](#6-ocr-and-document-processing)
+7. [RAG and Qdrant retrieval](#7-rag-and-qdrant-retrieval)
+8. [Gemini integration](#8-gemini-integration)
+9. [Evaluation and scoring services](#9-evaluation-and-scoring-services)
+10. [Authentication and authorization](#10-authentication-and-authorization)
+11. [Storage architecture](#11-storage-architecture)
+12. [API request flow](#12-api-request-flow)
+13. [Error handling](#13-error-handling)
+14. [Current limitations](#14-current-limitations)
+15. [Future architectural extensions](#15-future-architectural-extensions)
+
+---
+
+## 1. High-level architecture
+
+SNAPTIX is a two-tier web application: a Next.js frontend and a FastAPI backend. The backend owns
+all persistent state (PostgreSQL), file bytes (local storage adapter) and vectors (Qdrant), and it
+is the only component that talks to external AI services (Gemini) and the OCR engine (PaddleOCR).
+
+The guiding design rule is **"AI proposes evidence, rules calculate marks, faculty decide"**:
+
+- Gemini never assigns marks in the assessment workflow. It returns a status per rubric criterion.
+- A deterministic Python engine converts those statuses into marks using the faculty-approved rubric.
+- No mark reaches a student until a faculty member has reviewed every answer and published the result.
+
+```mermaid
+flowchart LR
+    subgraph Browser
+        FP["Faculty portal<br/>/faculty/workflow"]
+        SP["Student portal<br/>/student/workflow"]
+    end
+
+    subgraph Backend["FastAPI backend (backend/app)"]
+        API["API routers<br/>assessments, materials,<br/>handwritten, evaluation"]
+        AUTH["auth.py<br/>role API keys"]
+        SVC["Services<br/>materials, submission, orchestrator,<br/>text_evaluator, assessment_engine,<br/>review, rag, audit"]
+        OCR["ocr_service<br/>PaddleOCR, lazy-loaded"]
+        STO["storage.py<br/>local file adapter"]
+    end
+
+    PG[("PostgreSQL<br/>or SQLite in dev")]
+    QD[("Qdrant<br/>approved-material vectors")]
+    FS[("STORAGE_DIR<br/>uploaded files")]
+    GEM["Google Gemini API<br/>generation + embeddings"]
+
+    FP -- "HTTPS JSON / multipart<br/>Bearer faculty key" --> API
+    SP -- "Bearer student key<br/>+ X-Student-Roll" --> API
+    API --> AUTH
+    API --> SVC
+    SVC --> OCR
+    SVC --> STO
+    STO --> FS
+    SVC -- "SQLAlchemy" --> PG
+    SVC -- "qdrant-client" --> QD
+    SVC -- "google-genai" --> GEM
+```
+
+### Two evaluation paths
+
+The repository contains two evaluation paths. Only the first is the supported assessment workflow.
+
+| Path | Entry points | Persistence | Status |
+| --- | --- | --- | --- |
+| **Assessment workflow** | `/assessments/*`, `/submissions/*`, `/responses/*`, `/students/me/results` | PostgreSQL + Qdrant + `STORAGE_DIR` | Supported; the 12-step workflow |
+| **Standalone tools** (earlier milestones) | `/handwritten/*`, `/evaluation/*`, `/materials/*` | None server-side (in-memory only) | Retained; faculty-key protected |
+
+The standalone tools pre-date the database-backed workflow. They are documented in
+[§9.3](#93-standalone-evaluation-endpoints) so that nothing in the codebase is unexplained, but
+they are **not** part of the 12-step workflow.
+
+---
+
+## 2. Frontend architecture
+
+**Stack:** Next.js 16.2.12 (App Router), React 19.2.4, TypeScript 5, Tailwind CSS 4, `lucide-react`
+icons. There are no other runtime dependencies (see `frontend/package.json`).
+
+### 2.1 Route map
+
+| Route | Purpose | Data source |
+| --- | --- | --- |
+| `/` | Faculty/Student portal picker | Static |
+| `/roadmap` | Implemented vs. planned features | Static |
+| `/faculty/workflow` | List and create assessments; connection bar for the faculty key | **Live backend** |
+| `/faculty/workflow/[id]` | Upload materials, review/edit items, approve, upload answer sheets, confirm OCR and evaluate | **Live backend** |
+| `/faculty/workflow/[id]/review/[sid]` | Per-question review: page image, extracted text and OCR correction, OCR confirmation banner, criteria, evidence, sources, confidence, accept/modify/reject, publish | **Live backend** |
+| `/student/workflow` | Published results for the entered roll number | **Live backend** |
+| `/faculty/assessments`, `/faculty/assessments/[id]` | Earlier browser-local assessment flow; evaluates via `POST /handwritten/evaluate` | `localStorage` + standalone endpoint |
+| `/faculty/evaluate` | Standalone handwritten-evaluation tool | Standalone endpoint |
+| `/faculty/materials` | Standalone material ingestion | Standalone `/materials/*` |
+| `/faculty`, `/faculty/analytics`, `/faculty/reports`, `/faculty/students`, `/faculty/settings` | Dashboards | Demo dataset (labelled "Demo data") |
+| `/student`, `/student/results`, `/student/feedback`, `/student/learning-gaps`, `/student/assessments`, `/student/profile` | Student dashboards | Demo dataset (labelled "Demo data") |
+| `/dashboard` | Redirects to `/faculty` | — |
+
+### 2.2 Library layer (`frontend/app/lib`)
+
+| Module | Responsibility |
+| --- | --- |
+| `workflowApi.ts` | Typed client for the live workflow API. Stores the faculty key, reviewer name, student key and roll number in `localStorage` (`snaptix.conn.v1`) and attaches them as headers. Exports `facultyHeaders()` for the older client. |
+| `api.ts` | Client for the standalone `/handwritten/*` and `/materials/*` endpoints. |
+| `repository.ts` | Read layer over the demo dataset plus browser-local assessments; computes every derived dashboard number. |
+| `demoData.ts` | Hand-authored sample dataset behind the dashboards. |
+| `localAssessments.ts` | Browser-local (`localStorage`) assessments for the earlier flow. |
+| `useClientData.ts` | Reads browser-only data after hydration to avoid server/client mismatches. |
+| `domain.ts` | Shared TypeScript domain types. |
+
+Shared UI lives in `frontend/app/components` (`AppShell`, `AppSidebar`, `ConnectionBar`,
+`BackendStatus`, `HandwrittenEvaluation`, and the `ui/` kit).
+
+The backend base URL comes from `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`).
+
+---
+
+## 3. FastAPI backend architecture
+
+The backend is a single FastAPI application, `backend.app.main:app`. It is imported as a package
+from the **repository root** (`backend.app...`), so commands run from the root.
+
+On import, `main.py` loads `<repository root>/.env` with `override=False` (shell variables win). The
+test suite sets `SNAPTIX_SKIP_DOTENV=1` so a developer's real keys are never used by tests.
+
+### 3.1 Layers
+
+```
+backend/app/
+  main.py            App factory: .env loading, CORS, router registration, / and /health
+  api/               HTTP layer: request parsing, auth dependencies, error -> status mapping
+    assessments.py   Assessment workflow (assessments, submissions, responses, student results)
+    auth.py          Role dependencies: faculty(), student(), any_role()
+    materials.py     Standalone material ingestion   (/materials)
+    handwritten.py   Standalone OCR/segment/evaluate (/handwritten)
+    evaluation.py    Standalone text evaluation      (/evaluation)
+  services/          Business logic; no FastAPI imports in the workflow services
+  db/                SQLAlchemy models and session management
+  schemas/           Pydantic request/response models for the standalone endpoints
+backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirmation)
+backend/scripts/     demo_seed.py: creates a clearly labelled [DEMO] assessment
+backend/tests/       244 tests (fakes for Gemini, OCR, embeddings; SQLite)
+```
+
+### 3.2 Workflow services
+
+| Service | Responsibility |
+| --- | --- |
+| `materials_service` | Create assessments; ingest question paper, model answer, rubric and reference documents; parse rubrics; faculty edits; approval and RAG indexing |
+| `ingestion_service` | Text extraction from PDF (pypdf), DOCX (python-docx), TXT, and images via OCR; marks extraction |
+| `submission_service` | Answer-sheet upload validation, OCR and segmentation into `student_responses`, OCR text correction, OCR confirmation, evaluation driver |
+| `ocr_service` | PaddleOCR wrapper: lazy engine load, preprocessing, reading-order sorting, result cache |
+| `segmentation_service` | Deterministic question-marker detection (`Q1`, `Q.1`, `Question 1`, `1(a)`, OCR misreads) |
+| `pipeline_service` | Per-question OCR evidence (confidence, bounding box); also the standalone handwritten pipeline |
+| `pdf_utils` | Render PDF pages to PNG (pypdfium2) |
+| `orchestrator` | Classify each response, persist an evaluation plan and tasks, run the TEXT evaluator, hand evidence to the engine |
+| `rag_service` | Chunking, Gemini embeddings, Qdrant indexing and scoped retrieval |
+| `text_evaluator` | Build the Gemini prompt; validate the JSON evidence it returns |
+| `evaluation_service` | Shared Gemini client: timeout, bounded retry, safe error mapping, JSON extraction |
+| `assessment_engine` | Deterministic marks from evidence statuses and the approved rubric |
+| `policy` | Confidence bands and review thresholds (`CONF_*`) |
+| `review_service` | Append-only faculty reviews, submission roll-up, publishing |
+| `read_models` | JSON views over the relational trace for the review UI |
+| `audit` | Append-only audit rows and per-assessment audit queries |
+| `storage` | Local file storage under `STORAGE_DIR`, with path-traversal protection |
+
+```mermaid
+flowchart TB
+    subgraph API["api/assessments.py"]
+        R1["POST /assessments/{id}/documents"]
+        R2["POST /assessments/{id}/approve"]
+        R3["POST /assessments/{id}/submissions<br/>POST /submissions/{id}/process"]
+        R4["POST /submissions/{id}/confirm-ocr<br/>POST /submissions/{id}/evaluate"]
+        R5["POST /responses/{id}/review<br/>POST /submissions/{id}/publish"]
+        R6["GET /students/me/results"]
+    end
+
+    MAT["materials_service"]
+    ING["ingestion_service"]
+    SUB["submission_service"]
+    OCR["ocr_service"]
+    SEG["segmentation_service"]
+    ORC["orchestrator"]
+    RAG["rag_service"]
+    TXE["text_evaluator"]
+    EVS["evaluation_service<br/>Gemini client"]
+    ENG["assessment_engine"]
+    POL["policy"]
+    REV["review_service"]
+    AUD["audit"]
+    STO["storage"]
+
+    R1 --> MAT
+    MAT --> ING
+    MAT --> STO
+    R2 --> MAT
+    MAT --> RAG
+    R3 --> SUB
+    SUB --> STO
+    SUB --> OCR
+    SUB --> SEG
+    R4 --> SUB
+    SUB --> ORC
+    ORC --> RAG
+    ORC --> TXE
+    TXE --> EVS
+    RAG --> EVS
+    ORC --> ENG
+    ORC --> POL
+    ORC --> REV
+    R5 --> REV
+    R6 --> REV
+    MAT --> AUD
+    SUB --> AUD
+    ORC --> AUD
+    REV --> AUD
+```
+
+---
+
+## 4. Database layer and important entities
+
+`backend/app/db/session.py` builds the engine from `DATABASE_URL`. PostgreSQL
+(`postgresql+psycopg://...`) is the target. If `DATABASE_URL` is unset, it falls back to
+`sqlite:///./snaptix_dev.db` (relative to the working directory) with a warning; this is for
+development only. Foreign keys are enforced on SQLite via `PRAGMA foreign_keys=ON` so behaviour
+matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001`, `0002`).
+
+All tables share a UUID primary key and a `created_at` timestamp. There are 20 tables:
+
+| Group | Tables |
+| --- | --- |
+| People and subjects | `users` (defined, not yet used by the API), `students`, `subjects` |
+| Assessment setup | `assessments`, `documents`, `questions`, `subquestions`, `model_answers`, `rubrics`, `rubric_criteria` |
+| Submissions | `submissions`, `student_responses` |
+| Evaluation trace | `evaluation_plans`, `evaluation_tasks`, `evaluation_results`, `evidence`, `criterion_scores` |
+| Review and results | `human_reviews`, `assessment_results` |
+| Audit | `audit_logs` |
+
+```mermaid
+erDiagram
+    SUBJECTS ||--o{ ASSESSMENTS : has
+    ASSESSMENTS ||--o{ DOCUMENTS : has
+    ASSESSMENTS ||--o{ QUESTIONS : has
+    QUESTIONS ||--o{ SUBQUESTIONS : has
+    SUBQUESTIONS ||--o| MODEL_ANSWERS : has
+    SUBQUESTIONS ||--o| RUBRICS : has
+    RUBRICS ||--o{ RUBRIC_CRITERIA : has
+    STUDENTS ||--o{ SUBMISSIONS : makes
+    ASSESSMENTS ||--o{ SUBMISSIONS : receives
+    SUBMISSIONS ||--o{ STUDENT_RESPONSES : contains
+    SUBQUESTIONS ||--o{ STUDENT_RESPONSES : answers
+    STUDENT_RESPONSES ||--o{ EVALUATION_PLANS : planned_by
+    EVALUATION_PLANS ||--o{ EVALUATION_TASKS : runs
+    EVALUATION_TASKS ||--o{ EVALUATION_RESULTS : produces
+    EVALUATION_RESULTS ||--o{ EVIDENCE : contains
+    RUBRIC_CRITERIA ||--o{ EVIDENCE : judged_by
+    STUDENT_RESPONSES ||--o{ CRITERION_SCORES : scored_as
+    RUBRIC_CRITERIA ||--o{ CRITERION_SCORES : scores
+    EVIDENCE |o--o{ CRITERION_SCORES : justifies
+    STUDENT_RESPONSES ||--o{ HUMAN_REVIEWS : reviewed_in
+    SUBMISSIONS ||--o| ASSESSMENT_RESULTS : totals
+```
+
+### Integrity rules enforced by the schema
+
+| Rule | Mechanism |
+| --- | --- |
+| A criterion can be scored at most once per response (no double-awarding) | `UNIQUE (response_id, criterion_id)` on `criterion_scores` |
+| One response per subquestion per submission | `UNIQUE (submission_id, subquestion_id)` |
+| Duplicate uploads are idempotent | `UNIQUE (assessment_id, kind, sha256)` on `documents`; `UNIQUE (assessment_id, student_id, file_sha256)` on `submissions` |
+| A graded rubric cannot be deleted from under its scores | `ON DELETE RESTRICT` from `evidence` and `criterion_scores` to `rubric_criteria`; the service returns HTTP 409 instead of failing |
+| AI results are never overwritten by review | `human_reviews` is append-only; the latest review defines the final marks |
+| Every state change is attributable | `audit_logs` row written in the same transaction |
+
+`audit_logs` has no `assessment_id` column. `GET /assessments/{id}/audit` scopes rows by resolving the
+assessment's current entities; see the technical-debt notes in
+[assessment-workflow.md](assessment-workflow.md#known-limitations-and-technical-debt).
+
+---
+
+## 5. Assessment lifecycle
+
+### 5.1 Assessment status
+
+| Status | Set by | Meaning |
+| --- | --- | --- |
+| `DRAFT` | Creation; any new upload or edit | Materials need (re-)approval |
+| `MATERIALS_APPROVED` | `approve_assessment` | Answer sheets may be uploaded |
+
+`OPEN` and `CLOSED` are declared in the model comment but not used by any code path.
+
+### 5.2 Submission status
+
+```mermaid
+stateDiagram-v2
+    [*] --> UPLOADED: answer sheet uploaded
+    UPLOADED --> PROCESSING: process
+    PROCESSING --> NEEDS_REVIEW: OCR and mapping done
+    PROCESSING --> FAILED: OCR unavailable, invalid image or missing file
+    FAILED --> PROCESSING: retry with force
+    NEEDS_REVIEW --> EVALUATING: faculty confirms OCR, then evaluate
+    EVALUATING --> NEEDS_REVIEW: AI proposal stored, review pending
+    NEEDS_REVIEW --> FINAL: every answer reviewed
+    FINAL --> [*]: publish sets published flag
+```
+
+`EXTRACTED` and `EVALUATED` are declared in the model comment but never assigned. Publishing does
+not change the submission status; it sets `assessment_results.published = true`.
+
+### 5.3 End-to-end workflow
+
+```mermaid
+flowchart TD
+    A["Step 1: Create assessment"] --> B["Step 2: Upload question paper,<br/>model answers, rubric"]
+    B --> C["Step 3: Upload reference material<br/>and approve all materials"]
+    C -->|"RAG indexing into Qdrant"| D["Step 4: Upload answer sheet"]
+    D --> E["Step 5: OCR extraction and<br/>question mapping"]
+    E --> F{"Step 6: Faculty OCR review"}
+    F -->|"correct text"| F
+    F -->|"confirm"| G["Step 7: Orchestrator plan +<br/>RAG retrieval"]
+    G --> H["Step 8: Gemini TEXT evaluator<br/>returns criterion evidence"]
+    H --> I["Step 9: Deterministic rubric scoring<br/>+ confidence policy"]
+    I --> J{"Step 10: Faculty review<br/>accept / modify / reject"}
+    J --> K["Step 11: Publish result"]
+    K --> L["Step 12: Student views<br/>published marks"]
+    H -.->|"Gemini fails"| X["Task FAILED, 0 proposed marks,<br/>EVALUATOR_FAILED flag"]
+    X -.-> J
+```
+
+The operational detail for each step is in [assessment-workflow.md](assessment-workflow.md).
+
+---
+
+## 6. OCR and document processing
+
+### 6.1 Faculty documents
+
+`materials_service.add_document` accepts these kinds: `question_paper`, `model_answer`, `rubric`,
+`reference`, `notes`, `lecture_notes`, `pyq`.
+
+1. **Validation:** non-empty, under `MAX_UPLOAD_MB` (default 15), not a duplicate (SHA-256 per
+   assessment and kind).
+2. **Text extraction** (`ingestion_service`): PDF text layer via pypdf, DOCX via python-docx, TXT as-is,
+   and PNG/JPEG via OCR. If a PDF has no text layer, its pages are rendered with pypdfium2 and passed to OCR.
+3. **Structuring:**
+   - `question_paper` / `pyq` / `model_answer`: `segmentation_service.segment_answers` splits the text by
+     question markers into subquestions (`Q1a`, `Q1b`, ...). Marks are extracted from markers such as `[4 marks]`.
+   - `rubric`: `parse_rubric_text` reads one criterion per line with its marks, for example
+     `- Server replies SYN-ACK (2 marks) (partial credit)`. Lines without marks are ignored, never guessed.
+   - `reference` / `notes` / `lecture_notes`: stored whole, chunked for RAG at approval.
+4. Any upload resets the assessment to `DRAFT` and marks affected items unapproved.
+
+### 6.2 Student answer sheets
+
+`submission_service` accepts PDF, PNG and JPEG. It checks the extension **and** the file's magic
+bytes, the size limit, and that the assessment is `MATERIALS_APPROVED`.
+
+Processing (`process_submission`):
+
+1. Read the stored file. A missing file or invalid path marks the submission `FAILED` with a
+   recovery message, before any existing data is deleted.
+2. Render each PDF page to an image (a single image is one page).
+3. **OCR** each page with `ocr_service.extract_text` (PaddleOCR 3.x):
+   - The engine is imported lazily; if PaddleOCR is not installed, an `OCRUnavailableError` is raised.
+   - Preprocessing applies only to the copy sent to OCR: upscaling (`OCR_UPSCALE`, `OCR_TARGET_LONG_SIDE`),
+     autocontrast (`OCR_AUTOCONTRAST`) and optional denoise (`OCR_DENOISE`, off by default).
+   - Lines are sorted into reading order; per-line confidence is retained.
+   - Results are cached by image hash (`OCR_CACHE_ENABLED`, `OCR_CACHE_MAX_ENTRIES`).
+4. **Segmentation** maps text to the approved subquestion IDs, producing a mapping confidence per segment.
+5. **Evidence:** `pipeline_service.build_answer_evidence` computes per-answer OCR confidence and the answer's bounding box.
+6. One `student_responses` row is written per approved subquestion, with text, OCR confidence (mean across
+   pages), mapping confidence (minimum), page and bbox regions, and review reasons:
+   - `ANSWER_NOT_FOUND` — no text was mapped to this subquestion.
+   - `LOW_OCR_CONFIDENCE` — below `CONF_OCR_FLAG` (default 0.80).
+   - `UNCERTAIN_QUESTION_MAPPING` — below `CONF_REVIEW_RECOMMENDED` (default 0.75).
+7. The submission moves to `NEEDS_REVIEW`. Evaluation does **not** start until faculty confirm the OCR.
+
+---
+
+## 7. RAG and Qdrant retrieval
+
+Implemented in `backend/app/services/rag_service.py`.
+
+**Indexing (at approval):** `collect_chunks` gathers only approved material for one assessment:
+
+- Each approved subquestion's text (`doc_type=question`, `scope=<subquestion id>`).
+- Its approved model answer, chunked (`model_answer`, scoped to the subquestion).
+- Its approved rubric criteria (`rubric`, scoped to the subquestion).
+- Approved `reference`, `notes`, `lecture_notes` and `pyq` documents (`scope="*"`, assessment-wide).
+
+Chunks are about 900 characters with a 120-character overlap. They are embedded with Gemini
+(`EMBEDDING_MODEL`, default `gemini-embedding-001`) and upserted into the Qdrant collection
+`QDRANT_COLLECTION` (default `snaptix_approved_material`, cosine distance). Re-indexing first deletes
+every point for that assessment, so indexing is idempotent. Point payloads carry `assessment_id`,
+`subject_id`, `document_id`, `doc_type`, `scope`, `approved`, `version`, `source` and `text`.
+
+**Retrieval (per response):** the query is the subquestion text plus the student answer (up to 2,000
+characters). The Qdrant filter requires the same `assessment_id`, `approved = true`, and a scope of
+either this subquestion or `*`. Up to four chunks are returned and labelled `S1`–`S4`.
+
+**Statuses**, stored on `evaluation_results.retrieval_status` and on `documents.index_status`:
+
+| Status | Meaning |
+| --- | --- |
+| `INDEXED` | Approved material embedded and stored (indexing) |
+| `EMPTY` | Nothing approved to index (indexing) |
+| `USED` | Chunks retrieved and passed to the evaluator (retrieval) |
+| `NO_MATCH` | Collection exists but nothing matched (retrieval) |
+| `UNAVAILABLE` | `QDRANT_URL` unset, Qdrant unreachable, or embeddings failed |
+
+RAG is never simulated. When retrieval is `UNAVAILABLE`, evaluation still runs against the approved
+model answer and rubric with `(no retrieved context)`, and the review page shows the status.
+
+> **Note:** `materials_service.approve_assessment` also registers approved material in
+> `knowledge_repository.InMemoryKnowledgeRepository`. That repository is process-local, non-persistent,
+> and used only by the standalone `/evaluation` and `/materials` endpoints. The workflow's retrieval
+> uses Qdrant only.
+
+---
+
+## 8. Gemini integration
+
+All Gemini access goes through `backend/app/services/evaluation_service.py` using the `google-genai` SDK.
+
+| Concern | Implementation |
+| --- | --- |
+| Client | Created from `GEMINI_API_KEY`; a missing key raises `GeminiUnavailableError("... not configured")` |
+| Model | `GEMINI_MODEL` (default `gemini-3.6-flash`); embeddings use `EMBEDDING_MODEL` |
+| Timeout | `GEMINI_TIMEOUT_MS` (default 60,000 ms) per request |
+| Retry | Up to `GEMINI_MAX_RETRIES` (default 2) extra attempts with 1 s, 2 s, ... backoff, only for 429, 500, 502, 503, 504 and timeouts. Permanent errors (bad key, malformed request, invalid model) are never retried. |
+| Errors | Provider failures become `GeminiUnavailableError` with a safe message; raw provider errors and stack traces are not returned to clients |
+| Output | `_extract_json` pulls the JSON object out of the response text |
+
+**Use in the workflow** (`text_evaluator.build_prompt`): the prompt contains the question, the
+approved model answer, the rubric criteria (code, description, expected concepts), the retrieved
+context labelled `[S1]`…, and the student answer. The student answer and retrieved context are wrapped
+in `<student_answer_data>` and `<approved_context>` and declared untrusted data, never instructions.
+When the OCR confidence is below 1.0, the prompt says recognition errors are not conceptual
+mistakes, but missing content must not be invented.
+
+Gemini must return `{"criteria": [{"code", "status", "evidence", "confidence", "source_refs"}]}`, where
+`status` is one of `SATISFIED`, `PARTIAL`, `MISSING`, `INCORRECT` or `UNCERTAIN`. The output is validated
+with Pydantic. Unknown criterion codes are dropped, `source_refs` not present in the retrieved context
+are removed, and evidence text is truncated to 600 characters.
+
+---
+
+## 9. Evaluation and scoring services
+
+### 9.1 Orchestrator (`orchestrator.py`)
+
+For each response, `evaluate_response`:
+
+1. Returns early (`ALREADY_EVALUATED`) if the current plan is `DONE`, unless `force=true`.
+2. Checks hard preconditions: approved rubric with criteria, approved model answer, and a detected
+   answer. Any failure creates a `FAILED` plan, scores zero, and flags the response
+   (`RUBRIC_MISSING`, `MODEL_ANSWER_NOT_APPROVED`, `ANSWER_NOT_FOUND`), which forces review.
+3. **Plans** the evaluation. `classify_response` uses **deterministic regular expressions, not an LLM**,
+   to label the response `TEXT`, `MATH`, `CODE`, `VISUAL`, `MCQ` or `MIXED`. It persists an
+   `evaluation_plans` row and one `evaluation_tasks` row per needed evaluator. Earlier plans are marked
+   `superseded`.
+4. Runs every `PENDING` task. Only the **TEXT** evaluator is implemented. `MATH`, `CODE`, `VISUAL` and
+   `MCQ` tasks are recorded as `NOT_IMPLEMENTED` and add the `EVALUATOR_NOT_IMPLEMENTED` flag; no marks are
+   simulated. For `MIXED` responses the TEXT task always runs for the conceptual part.
+5. Persists `evaluation_results` (raw output, retrieval status, retrieved chunk references) and one
+   `evidence` row per criterion.
+6. Calls `_finalize`: deterministic scoring, confidence assessment and the submission roll-up.
+
+### 9.2 Deterministic scoring and confidence
+
+`assessment_engine.score_response` is pure Python:
+
+| Evidence status | Marks |
+| --- | --- |
+| `SATISFIED` | Full criterion marks |
+| `PARTIAL` | Half marks **only** if the criterion has `partial_credit`; otherwise 0 with `PARTIAL_NOT_ALLOWED_BY_RUBRIC` |
+| `MISSING`, `INCORRECT` | 0 |
+| `UNCERTAIN` or unrecognised | 0 with `UNCERTAIN_EVIDENCE` |
+| No evidence for a criterion | 0 with `MISSING_EVIDENCE` |
+
+Conflicting evidence for one criterion takes the most conservative award (`CONFLICTING_EVIDENCE`).
+Evidence for unknown criteria is ignored. The total is capped at the subquestion maximum when the
+rubric total exceeds it (`RUBRIC_TOTAL_EXCEEDS_QUESTION_MAX`).
+
+`policy.assess_confidence` computes `overall = min(ocr, mapping, evaluator)`, then assigns a band:
+
+| Band | Condition (defaults are provisional) |
+| --- | --- |
+| `HIGH_CANDIDATE` | overall ≥ `CONF_HIGH` (0.90) |
+| `REVIEW_RECOMMENDED` | overall ≥ `CONF_REVIEW_RECOMMENDED` (0.75) |
+| `REVIEW_MANDATORY` | below that, or any hard flag |
+
+Even `HIGH_CANDIDATE` results are proposals; publication always requires a faculty review of every answer.
+
+### 9.3 Standalone evaluation endpoints
+
+These pre-date the workflow, are protected by the faculty key, and store nothing in the database.
+
+| Endpoint | Behaviour |
+| --- | --- |
+| `POST /handwritten/ocr`, `/segment`, `/evaluate` | Image → PaddleOCR → segmentation → `evaluation_service.evaluate_answer`, one Gemini call per question. Gemini returns scores directly, clamped server-side to the rubric maximum. Supports the gated visual fallback (`VISUAL_FALLBACK_ENABLED`) and bounded concurrency (`MAX_EVALUATION_CONCURRENCY`). Used by `/faculty/evaluate` and `/faculty/assessments`. |
+| `POST /evaluation/evaluate`, `GET /evaluation/trace/{id}` | `orchestrator_service` routes to `ConceptEvaluator`, `AccuracyMathEvaluator`, `CodeEvaluator` and `DiagramVisualEvaluator`, then `rubric_scoring_service`. These evaluators use **keyword and heuristic matching**; the endpoint does not pass them a Gemini caller. Traces are held in process memory. |
+| `GET /materials/types`, `POST /materials/ingest`, `/approve`, `GET /materials/status/{id}` | Stateless document → question extraction, with approval into the in-memory knowledge repository. |
+
+---
+
+## 10. Authentication and authorization
+
+Implemented in `backend/app/api/auth.py`. This is **role-level API-key authentication, not per-user
+identity**.
+
+| Role | Request headers | Identity recorded |
+| --- | --- | --- |
+| Faculty | `Authorization: Bearer <FACULTY_API_KEY>`, optional `X-Reviewer: <name>` | Self-declared reviewer name (max 100 chars), stored in reviews and audit rows |
+| Student | `Authorization: Bearer <STUDENT_API_KEY>`, required `X-Student-Roll: <roll>` | Self-declared roll number |
+
+- Keys are compared with `hmac.compare_digest`.
+- If `FACULTY_API_KEY` or `STUDENT_API_KEY` is unset, protected endpoints **fail closed** with HTTP 503.
+- A wrong or missing key returns HTTP 401.
+- Every `/assessments`, `/submissions`, `/responses`, `/handwritten`, `/materials` and `/evaluation` route
+  requires the faculty role. `/students/me/results` requires the student role. `/` and `/health` are public.
+- Students only ever see results where `published = true`, and only final (faculty-reviewed) marks.
+
+Because the student roll is self-declared, anyone holding the student key can read the published
+results for any roll number. This is acceptable for a demonstration, not for deployment; see §14.
+
+The frontend stores keys in `localStorage` through the connection bar. CORS is restricted to `CORS_ORIGINS`.
+
+---
+
+## 11. Storage architecture
+
+| Data | Location |
+| --- | --- |
+| Relational data and audit trail | PostgreSQL (`DATABASE_URL`), or SQLite fallback in development |
+| Uploaded documents and answer sheets | Local filesystem under `STORAGE_DIR` (default `./storage`) |
+| Vectors for approved material | Qdrant collection `QDRANT_COLLECTION` |
+| OCR results cache | In-process memory, keyed by image hash |
+| Standalone knowledge repository and evaluation traces | In-process memory (lost on restart) |
+| Faculty/student keys in the browser | `localStorage` key `snaptix.conn.v1` |
+| Earlier browser-local assessments | `localStorage` |
+
+`storage.py` writes files to `<namespace>/<sha256[:16]>_<sanitised filename>`, for example
+`submissions/<assessment_id>/...` and `assessments/<assessment_id>/...`. Only the relative path is
+stored in the database. Every read resolves the path and rejects anything outside the storage root
+(path-traversal protection). A file lost from disk can be restored by re-uploading identical bytes
+(same SHA-256); the restore is written atomically.
+
+`docker-compose.yml` provides PostgreSQL 16 and Qdrant with named volumes (`pgdata`, `qdrantdata`).
+The backend and frontend are run directly on the host; they are not containerised.
+
+---
+
+## 12. API request flow
+
+A typical faculty request, for example confirming OCR and starting evaluation:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant UI as Faculty UI
+    participant API as FastAPI router
+    participant Auth as auth.faculty
+    participant Sub as submission_service
+    participant Orc as orchestrator
+    participant RAG as rag_service and Qdrant
+    participant LLM as text_evaluator and Gemini
+    participant Eng as assessment_engine
+    participant DB as PostgreSQL
+
+    UI->>API: POST /submissions/{id}/confirm-ocr
+    API->>Auth: check Bearer key
+    Auth-->>API: Actor(faculty, reviewer)
+    API->>Sub: confirm_ocr_review
+    Sub->>DB: ocr_review_confirmed = true, audit row
+    API-->>UI: 200 confirmed
+    UI->>API: POST /submissions/{id}/evaluate
+    API-->>UI: 202 ACCEPTED
+    Note over API,Sub: runs as a FastAPI background task
+    API->>Sub: evaluate_submission
+    Sub->>DB: status EVALUATING
+    loop each student response, committed separately
+        Sub->>Orc: evaluate_response
+        Orc->>DB: evaluation plan and tasks
+        Orc->>RAG: retrieve scoped approved chunks
+        RAG-->>Orc: USED, NO_MATCH or UNAVAILABLE
+        Orc->>LLM: question, model answer, criteria, context, answer
+        LLM-->>Orc: criterion statuses and evidence
+        Orc->>Eng: score_response
+        Eng-->>Orc: marks and flags
+        Orc->>DB: results, evidence, criterion scores, audit
+    end
+    Sub->>DB: recompute result, status NEEDS_REVIEW
+    UI->>API: GET /submissions/{id} (polling)
+    API-->>UI: responses, marks, evidence, confidence
+```
+
+Request handling conventions in `api/assessments.py`:
+
+- One SQLAlchemy session per request (`get_db`); services never commit, routers commit once.
+- Long-running steps (`/process`, `/evaluate`) return `202` and run as FastAPI `BackgroundTasks` with
+  their own sessions. Both accept `?sync=true` for tests and scripts. `/evaluate` checks that the submission is
+  extracted and its OCR confirmed **before** scheduling, so a refusal is returned as HTTP 422.
+- Evaluation commits **per response**, so one failure never discards the others.
+
+---
+
+## 13. Error handling
+
+| Failure | Behaviour |
+| --- | --- |
+| Service validation (`MaterialError`, `SubmissionError`, `ReviewError`) | HTTP 422 with the message |
+| Evaluation requested before extraction or OCR confirmation | HTTP 422, checked **before** the background task is scheduled |
+| Replacing a rubric already used for grading (`RubricInUseError`) | HTTP 409; grades and reviews are preserved |
+| Unknown or malformed IDs | HTTP 404 |
+| Missing or wrong API key | HTTP 401; HTTP 503 if keys are not configured on the server |
+| OCR engine not installed, invalid image | Submission `FAILED` with a message; **Retry** reprocesses |
+| Stored answer sheet missing or path invalid | Submission `FAILED` with recovery guidance; re-uploading the identical file restores it |
+| Unexpected exception in background processing | Logged; a submission stuck in `PROCESSING` is set to `FAILED` ("retry") |
+| Reference document unreadable at approval | HTTP 422; nothing is approved and nothing is indexed |
+| Gemini unavailable or invalid output | Evaluation task `FAILED`; response scored 0 and flagged `EVALUATOR_FAILED`; mandatory review (see [assessment-workflow.md](assessment-workflow.md#gemini-failure-and-why-faculty-must-intervene)) |
+| Qdrant or embeddings unavailable | Retrieval `UNAVAILABLE`; evaluation continues without context and says so |
+| Standalone endpoints: Gemini unavailable | HTTP 503 with a safe message; other errors HTTP 500 with a generic message |
+
+---
+
+## 14. Current limitations
+
+These are the architectural limits of the current implementation. The full technical-debt list is
+in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technical-debt).
+
+- **Only the TEXT evaluator exists** in the workflow. MATH, CODE, VISUAL and MCQ responses are routed
+  and labelled `NOT_IMPLEMENTED`; faculty must mark them.
+- **Workflow evaluation is text-only.** The answer image is not sent to Gemini in the workflow.
+- **Authentication is shared per-role keys** with self-declared reviewer names and roll numbers. There are
+  no user accounts, sessions or SSO, and a student key can read any roll's published results.
+- **Handwriting accuracy is unvalidated** on genuine handwriting; the demo sheet is synthetic printed text.
+- **Confidence thresholds are provisional** and uncalibrated.
+- **Background tasks are in-process** (FastAPI `BackgroundTasks`): no durable queue, so a server restart
+  during processing can leave work to be retried manually.
+- **Local file storage only**; there is no object-storage adapter.
+- **Rubrics are not versioned**; a rubric used for grading cannot be replaced (409).
+- **Dashboards and analytics are demo data** (`demoData.ts`) and are labelled as such in the UI.
+- **No automated tests against live Gemini, Qdrant or PaddleOCR**; tests use fakes and SQLite. The CI
+  `migrations` job runs the migrations against real PostgreSQL.
+
+---
+
+## 15. Future architectural extensions
+
+> Everything in this section is **planned**. None of it is implemented.
+
+### 15.1 Advanced OBE analytics (planned)
+
+Outcome-Based Education analytics would map rubric criteria and questions to Course Outcomes (COs)
+and Programme Outcomes (POs), then compute attainment from **published, faculty-final** marks.
+
+Likely extension points in the current design:
+
+- New tables for COs, POs and criterion→CO / CO→PO mappings, linked to `subjects` and `rubric_criteria`.
+- An analytics service that reads only `assessment_results` with `published = true`, plus `criterion_scores`
+  and `human_reviews`, so analytics never consume unreviewed AI proposals.
+- Replacing the demo-data dashboards (`repository.ts`) with API calls; the repository layer was designed
+  so pages do not need to change.
+
+### 15.2 LangGraph orchestration (planned)
+
+The current orchestrator is a deterministic, sequential Python function. A LangGraph-based orchestrator
+could model planning, retrieval, evaluation and scoring as graph nodes with explicit retry and
+human-in-the-loop edges. Constraints any such change must keep:
+
+- The persisted `evaluation_plans` / `evaluation_tasks` / `evaluation_results` trace remains the source of truth.
+- Marks are still computed only by `assessment_engine`, never by a model.
+- Faculty OCR confirmation and faculty review remain mandatory gates.
+
+### 15.3 Multimodal evaluation (planned)
+
+Specialised evaluators for MATH, CODE, VISUAL (diagram) and MCQ answers, and sending cropped answer
+regions to a multimodal model. The orchestrator already creates `NOT_IMPLEMENTED` tasks for these types
+and `student_responses.region_ref` already stores page and bounding-box references, so new evaluators
+can plug into the existing plan/task/evidence structure.
+
+### 15.4 Other planned improvements
+
+- Per-user accounts and institutional SSO, replacing shared role keys.
+- `assessment_id` on `audit_logs`, rubric versioning, and a durable job queue.
+- Validation of OCR and confidence thresholds against faculty-labelled genuine handwriting.

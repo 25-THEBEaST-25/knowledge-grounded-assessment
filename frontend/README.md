@@ -1,36 +1,79 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SNAPTIX Frontend (Next.js)
 
-## Getting Started
+The faculty and student portals for SNAPTIX. Built with Next.js 16 (App Router), React 19, TypeScript 5 and
+Tailwind CSS 4. For the overall project, see the [root README](../README.md); for the architecture, see
+[docs/architecture.md](../docs/architecture.md#2-frontend-architecture).
 
-First, run the development server:
+## Prerequisites
+
+- Node.js 20.9 or later (required by Next.js 16; CI uses Node 22) and npm
+- The backend running for the live workflow pages: see [backend/README.md](../backend/README.md)
+
+## Setup and run
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd frontend
+npm install
+npm run dev          # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`setup-and-run.sh` (macOS/Linux) and `setup-and-run.bat` (Windows) run the same two npm commands.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+If the backend is not at `http://localhost:8000`, create `frontend/.env.local`:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```env
+NEXT_PUBLIC_API_URL=http://localhost:8000
+```
 
-## Learn More
+## Scripts
 
-To learn more about Next.js, take a look at the following resources:
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Development server on port 3000 (`npm run dev -- -p 3001` for another port) |
+| `npm run lint` | ESLint |
+| `npx tsc --noEmit` | TypeScript type check |
+| `npm run build` | Production build |
+| `npm run start` | Serve the production build |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Connecting to the backend
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The live workflow pages call the backend with role API keys. Enter them in the **connection bar**:
 
-## Deploy on Vercel
+- `/faculty/workflow`: the faculty key (`FACULTY_API_KEY`) and a reviewer name.
+- `/student/workflow`: the student key (`STUDENT_API_KEY`) and a roll number.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The values are stored in this browser's `localStorage` (`snaptix.conn.v1`). This is suitable for local
+demonstration only.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Routes: live data vs. demo data
+
+| Route | Data |
+| --- | --- |
+| `/faculty/workflow`, `/faculty/workflow/[id]`, `/faculty/workflow/[id]/review/[sid]` | **Live backend**: the 12-step assessment workflow |
+| `/student/workflow` | **Live backend**: published results only |
+| `/faculty/evaluate` | Standalone `POST /handwritten/evaluate` tool (needs the faculty key) |
+| `/faculty/assessments` | Earlier browser-local flow: assessments stored in `localStorage`, evaluated with `/handwritten/evaluate` |
+| `/faculty/materials` | Standalone `/materials/*` ingestion |
+| `/faculty`, `/faculty/analytics`, `/faculty/reports`, `/faculty/students`, `/faculty/settings` | Sample dataset, labelled **"Demo data"** |
+| `/student`, `/student/results`, `/student/feedback`, `/student/learning-gaps`, `/student/assessments`, `/student/profile` | Sample dataset, labelled **"Demo data"** |
+| `/roadmap` | What is implemented vs. planned |
+
+The dashboards and analytics use `app/lib/demoData.ts` through `app/lib/repository.ts`. They are not connected
+to the database yet; OBE analytics is planned for a later phase.
+
+## Code layout
+
+```
+app/
+  faculty/          Faculty portal pages
+  student/          Student portal pages
+  roadmap/          Implemented vs. planned
+  components/       AppShell, sidebar, connection bar, ui/ kit
+  lib/
+    workflowApi.ts  Client for the live workflow API (/assessments, /submissions, /responses, /students)
+    api.ts          Client for the standalone /handwritten and /materials endpoints
+    repository.ts   Read layer over the demo dataset and browser-local assessments
+    demoData.ts     Sample dataset
+```
+
+`SETUP_INSTRUCTIONS.md` in this folder is an earlier setup guide, kept for reference.
