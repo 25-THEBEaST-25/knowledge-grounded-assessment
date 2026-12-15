@@ -104,7 +104,7 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | `/roadmap` | Implemented vs. planned features | Static |
 | `/faculty/workflow` | List and create assessments; connection bar for the faculty key | **Live backend** |
 | `/faculty/workflow/[id]` | Upload materials, review/edit items, approve, upload answer sheets, confirm OCR and evaluate | **Live backend** |
-| `/faculty/workflow/[id]/review/[sid]` | Per-question review: page image, extracted text, criteria, evidence, sources, confidence, accept/modify/reject, publish | **Live backend** |
+| `/faculty/workflow/[id]/review/[sid]` | Per-question review: page image, extracted text and OCR correction, OCR confirmation banner, criteria, evidence, sources, confidence, accept/modify/reject, publish | **Live backend** |
 | `/student/workflow` | Published results for the entered roll number | **Live backend** |
 | `/faculty/assessments`, `/faculty/assessments/[id]` | Earlier browser-local assessment flow; evaluates via `POST /handwritten/evaluate` | `localStorage` + standalone endpoint |
 | `/faculty/evaluate` | Standalone handwritten-evaluation tool | Standalone endpoint |
@@ -156,7 +156,7 @@ backend/app/
   schemas/           Pydantic request/response models for the standalone endpoints
 backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirmation)
 backend/scripts/     demo_seed.py: creates a clearly labelled [DEMO] assessment
-backend/tests/       239 tests (fakes for Gemini, OCR, embeddings; SQLite)
+backend/tests/       244 tests (fakes for Gemini, OCR, embeddings; SQLite)
 ```
 
 ### 3.2 Workflow services
@@ -617,7 +617,8 @@ Request handling conventions in `api/assessments.py`:
 
 - One SQLAlchemy session per request (`get_db`); services never commit, routers commit once.
 - Long-running steps (`/process`, `/evaluate`) return `202` and run as FastAPI `BackgroundTasks` with
-  their own sessions. Both accept `?sync=true` for tests and scripts.
+  their own sessions. Both accept `?sync=true` for tests and scripts. `/evaluate` checks that the submission is
+  extracted and its OCR confirmed **before** scheduling, so a refusal is returned as HTTP 422.
 - Evaluation commits **per response**, so one failure never discards the others.
 
 ---
@@ -627,6 +628,7 @@ Request handling conventions in `api/assessments.py`:
 | Failure | Behaviour |
 | --- | --- |
 | Service validation (`MaterialError`, `SubmissionError`, `ReviewError`) | HTTP 422 with the message |
+| Evaluation requested before extraction or OCR confirmation | HTTP 422, checked **before** the background task is scheduled |
 | Replacing a rubric already used for grading (`RubricInUseError`) | HTTP 409; grades and reviews are preserved |
 | Unknown or malformed IDs | HTTP 404 |
 | Missing or wrong API key | HTTP 401; HTTP 503 if keys are not configured on the server |

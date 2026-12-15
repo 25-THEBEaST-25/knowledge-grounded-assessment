@@ -65,7 +65,7 @@ Without `QDRANT_URL` retrieval is reported as `UNAVAILABLE` and evaluation says 
 | 3 | Reference material upload and approval | Faculty | `/faculty/workflow/[id]` | `POST /assessments/{id}/documents` (`kind=reference`, `notes`, `lecture_notes`, `pyq`); `POST /assessments/{id}/approve` |
 | 4 | Answer-sheet upload | Faculty | `/faculty/workflow/[id]` | `POST /assessments/{id}/submissions` (`roll_no`, `student_name`, file) |
 | 5 | OCR extraction | System | (automatic after upload) | `POST /submissions/{id}/process` |
-| 6 | Faculty OCR confirmation | Faculty | Review page to inspect/correct text; **Confirm OCR & evaluate** on the assessment page | `PATCH /responses/{rid}/text`; `POST /submissions/{id}/confirm-ocr` |
+| 6 | Faculty OCR confirmation | Faculty | Review page to inspect and correct text; **Confirm OCR & evaluate** in the review-page banner or on the assessment page | `PATCH /responses/{rid}/text`; `POST /submissions/{id}/confirm-ocr` |
 | 7 | RAG-based reference retrieval | System | — | inside `POST /submissions/{id}/evaluate` |
 | 8 | Gemini evaluation | System | — | inside `POST /submissions/{id}/evaluate` |
 | 9 | Rubric-based scoring | System | — | inside `POST /submissions/{id}/evaluate` |
@@ -95,9 +95,12 @@ All faculty endpoints require `Authorization: Bearer <FACULTY_API_KEY>`. The stu
 5. **OCR extraction.** Runs in the background. See [OCR extraction and confidence handling](#ocr-extraction-and-confidence-handling).
    The submission ends in `NEEDS_REVIEW` (or `FAILED`). **Evaluation does not start automatically.**
 6. **Faculty OCR confirmation.** Faculty open the review page, compare the extracted text with the page image,
-   and correct it where needed. Each correction is audited with the previous text. Faculty then click
-   **Confirm OCR & evaluate**. `evaluate_submission` refuses to run until `submissions.ocr_review_confirmed` is
-   true, and any later text correction resets it to false.
+   and correct it where needed (**Save correction**). Each correction is audited with the previous text. Saving
+   only saves: it does not start evaluation. While the OCR is unconfirmed, the review page shows an
+   **"OCR confirmation required"** banner. Faculty then click **Confirm OCR & evaluate** (in that banner, or on the
+   assessment page). Evaluation is refused until `submissions.ocr_review_confirmed` is true, and any later text
+   correction resets it to false. A refused request returns HTTP 422 with the reason, which the UI displays.
+   After a correction, only the corrected answers are re-evaluated; answers that were already evaluated are skipped.
 7. **Retrieval.** For each response, scoped approved material is retrieved from Qdrant. See [Reference retrieval](#reference-retrieval).
 8. **Gemini evaluation.** The TEXT evaluator asks Gemini for a status and quoted evidence per rubric criterion.
    No marks are requested.
@@ -280,7 +283,8 @@ AI-proposed marks, raw evidence and unpublished results are never returned to st
 | OCR engine not installed, invalid image | Submission `FAILED` with the error | Fix the cause, then **Retry** (`POST /submissions/{id}/process?force=true`) |
 | Stored answer sheet missing from disk | Submission `FAILED`: "Answer sheet file is missing from storage..." | Re-upload the identical file for the same roll (restores it), then **Retry** |
 | Unexpected error during background processing | Logged; submission set from `PROCESSING` to `FAILED` | **Retry** |
-| Wrong OCR text | — | Correct it on the review page, then **Confirm OCR & evaluate** again (see known issue below) |
+| Wrong OCR text | Correction saved; OCR confirmation reset; review page shows the confirmation banner | Click **Confirm OCR & evaluate**; only the corrected answers are re-evaluated |
+| Evaluation requested on unconfirmed or unextracted OCR | HTTP 422 with the reason; nothing is evaluated | Confirm the OCR (or process the sheet) first |
 | Qdrant or embeddings unavailable | Retrieval `UNAVAILABLE`; evaluation continues without context, and this is shown | Start Qdrant and approve again to re-index |
 | Gemini unavailable or invalid output | See next section | See next section |
 | One response fails unexpectedly | Its transaction is rolled back and counted as failed; other responses continue | Evaluate again |
@@ -330,9 +334,9 @@ infrastructure failure. The system therefore:
    (this also indexes the approved material into Qdrant).
 4. Upload the sheet with a roll number. OCR runs in the background; the status badge moves from `PROCESSING`
    to `NEEDS_REVIEW`.
-5. **Open review** and check the extracted text against the page image; correct it if needed.
-6. Back on the assessment page, click **Confirm OCR & evaluate**. The status moves through `EVALUATING` to
-   `NEEDS_REVIEW` with AI-proposed marks.
+5. **Open review** and check the extracted text against the page image; correct it if needed (**Save correction**).
+6. Click **Confirm OCR & evaluate** in the review-page banner (or on the assessment page). The status moves through
+   `EVALUATING` to `NEEDS_REVIEW` with AI-proposed marks, and the review page reports when evaluation has finished.
 7. **Open review**: sheet page, extracted text, rubric criteria with evidence and sources, confidence, warnings,
    evaluation plan.
 8. Accept, modify or reject each question (modify and reject need a comment) → **Publish final marks**.
@@ -363,10 +367,9 @@ infrastructure failure. The system therefore:
 LLM never computes marks; criterion/question maxima enforced; duplicate evidence can't double-award
 (plus a unique constraint); AI marks stay proposals until faculty review; missing rubric / uncertain mapping /
 evaluator failure each force review; evaluator failure is recorded and a retry recovers;
+evaluation is refused (HTTP 422) until faculty confirm the OCR text, and a text correction requires
+re-confirmation before only the corrected answers are re-evaluated (`test_ocr_correction_reevaluation.py`);
 student/document text is delimited as untrusted data.
-
-The rule that evaluation is refused until faculty confirm the OCR text is enforced in
-`submission_service.evaluate_submission`, but it does not yet have a dedicated negative test.
 
 ---
 
@@ -388,12 +391,15 @@ The rule that evaluation is refused until faculty confirm the OCR text is enforc
   re-upload) is refused with 409 so grading history is preserved. Changing it would need rubric versioning.
 - Minor technical debt: a rejected document upload rolls back its database rows, but the file already written under
   `STORAGE_DIR` is left behind as an unreferenced orphan. Harmless; clean up later.
-- Known UI issue: saving an OCR text correction on the review page also requests a re-evaluation, but the backend
-  has just reset the OCR confirmation, so that background evaluation is refused and the UI does not report it.
-  Workaround: after correcting text, return to the assessment page and click **Confirm OCR & evaluate**.
-- `POST /submissions/{id}/evaluate` and `/process` run as in-process background tasks and return `202` immediately.
-  Errors raised inside them (for example "OCR not confirmed") are logged on the server, not returned to the client.
-  A server restart during evaluation can leave a submission in `EVALUATING` until evaluation is requested again.
+- `POST /submissions/{id}/evaluate` checks its preconditions (extracted, OCR confirmed) before returning `202`, so
+  those refusals reach the client as HTTP 422. Failures during the evaluation itself are recorded per answer
+  (task error, `EVALUATOR_FAILED`). `POST /submissions/{id}/process` still returns `202` immediately; a refusal raised
+  inside its background task (for example, reprocessing after faculty review) is only logged on the server.
+- Background tasks are in-process. A server restart during evaluation can leave a submission in `EVALUATING` until
+  evaluation is requested again.
+- Correcting text after every answer has been reviewed resets OCR confirmation, but a `FINAL` submission cannot be
+  re-confirmed or re-evaluated; the review page says so, and marks are adjusted with **Modify**. Correcting text
+  while an evaluation is running is not blocked.
 - Workflow evaluation is text-only; the answer image is not sent to Gemini.
 - The student endpoint trusts the `X-Student-Roll` header, so anyone holding the student key can read published
   results for any roll number. Acceptable for a demonstration, not for deployment.

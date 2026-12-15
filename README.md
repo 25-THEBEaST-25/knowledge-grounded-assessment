@@ -114,7 +114,7 @@ every mark explainable, traceable and faculty-approved.
   faculty key and store nothing in the database.
 - Faculty and student dashboards, analytics and learning-gap pages, built on a **sample dataset** and labelled
   **"Demo data"** in the UI.
-- 239 backend tests, and CI for the backend tests, PostgreSQL migrations, and frontend lint and build.
+- 244 backend tests, and CI for the backend tests, PostgreSQL migrations, and frontend lint and build.
 
 ### B. Planned (not implemented)
 

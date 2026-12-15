@@ -27,7 +27,7 @@
    "RAG: INDEXED" (approved material now in Qdrant).
 3. **Submission and OCR confirmation (1.5 min).** Roll `R001`, upload the sheet. Show status moving PROCESSING → NEEDS_REVIEW
    (OCR done, evaluation **not** started). Open review, check the extracted text against the page image, then click
-   **Confirm OCR & evaluate**: EVALUATING → NEEDS_REVIEW with AI-proposed marks. Stress: no AI grading before faculty confirm the text.
+   **Confirm OCR & evaluate** in the review-page banner: EVALUATING → NEEDS_REVIEW with AI-proposed marks. Stress: no AI grading before faculty confirm the text.
 4. **Review (3 min).** Open review. Walk through: the page image, extracted text (editable), per-criterion evidence + status,
    retrieved sources `[S1]` with document type and score, OCR / mapping / evaluator confidence, "why review" flags,
    the evaluation plan (TEXT task, timestamps). Modify one mark with a comment; accept the other.
@@ -56,7 +56,7 @@
 |---|---|
 | Submission FAILED | Show the error (honest failure), click **retry**. |
 | Answer shows `EVALUATOR_FAILED` (0 proposed marks) | Gemini failed; explain it is not a judgment. Click **Confirm OCR & evaluate** again, or Modify the marks with a comment. |
-| Corrected OCR text but marks did not update | Go back to the assessment page and click **Confirm OCR & evaluate** (known UI issue). |
+| Corrected OCR text | Expected: the review page shows "OCR confirmation required". Click **Confirm OCR & evaluate** in the banner. |
 | Evaluation slow | Pre-warmed WARMUP submission's review page. |
 | `UNAVAILABLE` retrieval | Explain the banner; this *is* the graceful-degradation story. |
 | 401 | Re-enter the key in the connection bar. |
