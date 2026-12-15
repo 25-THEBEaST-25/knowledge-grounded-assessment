@@ -557,9 +557,10 @@ export default function ReviewPage({
       if (failed.length) {
         setMsg("");
         setAlertMsg(
-          `Evaluation finished, but ${failed.length} answer(s) could not be evaluated ` +
-          `(${failed.map((r) => r.subquestion).join(", ")}). See the task errors below, then retry from the ` +
-          "assessment page or set the marks with Modify."
+          `Evaluation finished, but ${failed.length} answer(s) could not be evaluated automatically ` +
+          `(${failed.map((r) => r.subquestion).join(", ")}). Check each answer's evaluation plan below for the ` +
+          "reason: if the evaluator failed, retry from the assessment page; if the answer was not found or " +
+          "the rubric is missing, set the marks with Modify."
         );
       } else {
         setMsg("Re-evaluation complete. Review the updated proposed marks.");
