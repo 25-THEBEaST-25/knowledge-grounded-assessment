@@ -17,10 +17,15 @@ from backend.app.services.evaluation_service import GeminiUnavailableError
 logger = logging.getLogger(__name__)
 
 IMPLEMENTED = {"TEXT"}
+
 _CODE_RE = re.compile(r"(\bdef \w+\(|\bint main\(|#include|\bpublic static|;\s*$|\{\s*$|\bfor \(|\bwhile \(|=>|\bimport \w+)", re.M)
 _MCQ_RE = re.compile(r"(?m)^\s*\(?[A-Da-d][\).]\s+\S.*\n\s*\(?[B-Eb-e][\).]\s+\S")
 _VISUAL_RE = re.compile(r"\b(draw|sketch|diagram|figure|label the|plot|circuit|flowchart)\b", re.I)
 _MATH_RE = re.compile(r"(\d\s*[=+\-*/^]\s*\d|\\frac|\bsolve\b|\bcalculate\b|\bcompute\b|\bderive\b|∫|∑|√)", re.I)
+
+
+class StaleEvaluationError(RuntimeError):
+    """The answer's text changed while it was being evaluated: the result must not be stored."""
 
 
 def classify_response(question_text: str, answer_text: str) -> tuple[str, List[str]]:
@@ -74,6 +79,7 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
     current plan already finished is returned as-is (no re-run, no double marks).
     Caller commits."""
     resp = db.get(m.StudentResponse, response_id)
+    evaluated_text = resp.text  # what the evaluators see; checked again before anything is stored
     sq = db.get(m.SubQuestion, resp.subquestion_id)
     sub = db.get(m.Submission, resp.submission_id)
     current = db.query(m.EvaluationPlan).filter_by(response_id=resp.id, superseded=False).first()
@@ -98,6 +104,7 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
         for t in plan.tasks:
             if t.status == "PENDING":
                 t.status, t.error = "FAILED", "Blocked: " + ", ".join(hard_flags)
+        _ensure_text_unchanged(db, resp, evaluated_text)
         _finalize(db, resp, sq, plan, [], hard_flags)
         return {"status": "BLOCKED", "flags": hard_flags, "plan_id": str(plan.id)}
 
@@ -110,8 +117,17 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
     if any(t.status == "FAILED" for t in plan.tasks):
         hard_flags.append("EVALUATOR_FAILED")
     plan.status = "FAILED" if "EVALUATOR_FAILED" in hard_flags else "DONE"
+    _ensure_text_unchanged(db, resp, evaluated_text)
     _finalize(db, resp, sq, plan, evidence_items, hard_flags)
     return {"status": plan.status, "plan_id": str(plan.id), "flags": hard_flags}
+
+
+def _ensure_text_unchanged(db: Session, resp: m.StudentResponse, evaluated_text: str) -> None:
+    """Re-read the answer text, locking the row until commit (FOR UPDATE on PostgreSQL), so a correction
+    can neither have landed while the evaluators ran nor land between this check and the commit."""
+    db.refresh(resp, attribute_names=["text"], with_for_update=True)
+    if resp.text != evaluated_text:
+        raise StaleEvaluationError("the answer text was corrected while it was being evaluated")
 
 
 def _run_text_task(db, task: m.EvaluationTask, resp, sq, sub, llm) -> List[EvidenceItem]:

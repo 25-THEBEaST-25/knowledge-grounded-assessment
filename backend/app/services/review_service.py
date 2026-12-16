@@ -46,7 +46,8 @@ def recompute_submission_result(db: Session, submission_id) -> m.AssessmentResul
     res.status = "FINAL" if all_reviewed else ("UNDER_REVIEW" if some_reviewed else "AI_PROPOSED")
     res.review_required = not all_reviewed  # AI marks are proposals until faculty review completes
     res.flags = flags
-    sub.status = "FINAL" if all_reviewed else "NEEDS_REVIEW"
+    if sub.status != "EVALUATING":  # a running evaluation holds its claim until it ends (submission_service)
+        sub.status = "FINAL" if all_reviewed else "NEEDS_REVIEW"
     db.flush()
     return res
 

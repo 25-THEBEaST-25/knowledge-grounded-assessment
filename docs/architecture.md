@@ -317,10 +317,19 @@ stateDiagram-v2
     PROCESSING --> FAILED: OCR unavailable, invalid image or missing file
     FAILED --> PROCESSING: retry with force
     NEEDS_REVIEW --> EVALUATING: faculty confirms OCR, then evaluate
-    EVALUATING --> NEEDS_REVIEW: AI proposal stored, review pending
+    EVALUATING --> NEEDS_REVIEW: run ends (every answer done, failed or blocked) or restart recovery
     NEEDS_REVIEW --> FINAL: every answer reviewed
     FINAL --> [*]: publish sets published flag
 ```
+
+`EVALUATING` is a claim held for the whole run. `POST /submissions/{id}/evaluate` takes it before scheduling
+the background task with a compare-and-set `UPDATE ... WHERE status NOT IN (...) AND ocr_review_confirmed`. A text
+correction does the matching compare-and-set (`UPDATE ... SET ocr_review_confirmed = false WHERE status <>
+'EVALUATING'`) on the same row. Either the run or the correction commits first, and the other is refused, with a
+422 "confirm the OCR" or a 409 "being evaluated". A second evaluation request gets 409, so a duplicate run is never
+scheduled. The run releases the claim in a `finally` block, and the server releases claims left by a crashed process
+at startup. As a second safeguard, each answer's text is re-read with `SELECT ... FOR UPDATE` just before its scores
+are stored. If it changed, that answer's result is rolled back.
 
 `EXTRACTED` and `EVALUATED` are declared in the model comment but never assigned. Publishing does
 not change the submission status; it sets `assessment_results.published = true`.

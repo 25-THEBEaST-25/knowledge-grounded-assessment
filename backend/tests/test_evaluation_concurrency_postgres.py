@@ -1,0 +1,190 @@
+"""PostgreSQL-only: the evaluation/correction guards under real row locks and concurrent transactions.
+
+SQLite (the rest of the suite) serialises every writer, so it cannot show the production interleavings:
+under PostgreSQL READ COMMITTED a plain status check passes while the other transaction is still
+uncommitted, and the race is decided by the row lock and the re-checked WHERE clause.
+
+Runs only when SNAPTIX_TEST_POSTGRES_URL is set (CI sets it). Each run creates and drops its own
+schema, so it never touches existing tables -- still, point it at a scratch database only."""
+import os
+import threading
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+from qdrant_client import QdrantClient
+from sqlalchemy import create_engine, text, update
+
+from backend.app.db import models as m
+from backend.app.db.session import new_session, set_engine
+from backend.app.main import app
+from backend.app.services import ocr_service, orchestrator, rag_service, submission_service as subs, text_evaluator
+from backend.tests.assessment_helpers import GOOD_SHEET, FakeOCR, HashEmbedder, fake_llm_factory
+from backend.tests.test_assessment_workflow import F, run, setup_assessment, submit
+
+PG_URL = os.getenv("SNAPTIX_TEST_POSTGRES_URL")
+pytestmark = pytest.mark.skipif(not PG_URL, reason="set SNAPTIX_TEST_POSTGRES_URL to a scratch PostgreSQL database")
+
+CORRECTED = "Corrected by faculty: SYN, then SYN-ACK, then ACK opens the connection."
+BLOCKED = 0.5  # seconds a thread must stay blocked to count as waiting on a row lock
+
+
+@pytest.fixture()
+def pg(tmp_path, monkeypatch):
+    monkeypatch.setenv("FACULTY_API_KEY", "fac-key")
+    monkeypatch.setenv("STUDENT_API_KEY", "stu-key")
+    monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "store"))
+    schema = f"t_{uuid.uuid4().hex[:12]}"
+    admin = create_engine(PG_URL)
+    with admin.begin() as c:
+        c.execute(text(f'CREATE SCHEMA "{schema}"'))
+    engine = create_engine(PG_URL, connect_args={"options": f"-csearch_path={schema}"})
+    set_engine(engine)
+    m.Base.metadata.create_all(engine)
+    rag_service.set_rag(rag_service.RAG(client=QdrantClient(":memory:"), embedder=HashEmbedder(), collection="t"))
+    ocr_service.set_ocr_backend(FakeOCR(GOOD_SHEET))
+    ocr_service.clear_ocr_cache()
+    monkeypatch.setattr(text_evaluator, "_default_llm", fake_llm_factory())
+    try:
+        yield TestClient(app)
+    finally:
+        rag_service.set_rag(None)
+        engine.dispose()
+        with admin.begin() as c:
+            c.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()
+
+
+def _confirmed(c):
+    sid = submit(c, setup_assessment(c))
+    run(c, sid, evaluate="false")
+    assert c.post(f"/submissions/{sid}/confirm-ocr", headers=F).status_code == 200
+    q1a = next(r for r in c.get(f"/submissions/{sid}", headers=F).json()["responses"] if r["subquestion"] == "Q1a")
+    return uuid.UUID(sid), uuid.UUID(q1a["id"])
+
+
+def _in_thread(fn):
+    out = {}
+
+    def target():
+        try:
+            out["value"] = fn()
+        except Exception as exc:  # noqa: BLE001 -- surfaced to the test
+            out["error"] = exc
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    return t, out
+
+
+def _text(rid):
+    with new_session() as db:
+        return db.get(m.StudentResponse, rid).text
+
+
+def test_correction_racing_an_uncommitted_claim_waits_then_is_refused(pg):
+    """The correction's status read passes (the claim is not committed yet); its compare-and-set then waits
+    on the row lock and, once the claim commits, matches nothing. A plain status check would have let it in."""
+    sid, rid = _confirmed(pg)
+    claimer = new_session()
+    subs.claim_evaluation(claimer, sid)  # UPDATE executed, transaction still open
+
+    def correct():
+        with new_session() as db:
+            subs.correct_response_text(db, rid, CORRECTED, actor="Dr. Rao")
+            db.commit()
+    t, out = _in_thread(correct)
+    t.join(BLOCKED)
+    assert t.is_alive(), "the correction must wait for the claim's row lock"
+    claimer.commit()
+    claimer.close()
+    t.join(10)
+
+    assert isinstance(out.get("error"), subs.EvaluationInProgressError), out
+    assert _text(rid) != CORRECTED
+
+
+def test_claim_racing_an_uncommitted_correction_waits_then_is_refused(pg):
+    sid, rid = _confirmed(pg)
+    corrector = new_session()
+    subs.correct_response_text(corrector, rid, CORRECTED, actor="Dr. Rao")
+    corrector.flush()
+
+    def claim():
+        with new_session() as db:
+            subs.claim_evaluation(db, sid)
+            db.commit()
+    t, out = _in_thread(claim)
+    t.join(BLOCKED)
+    assert t.is_alive(), "the claim must wait for the correction's row lock"
+    corrector.commit()
+    corrector.close()
+    t.join(10)
+
+    err = out.get("error")
+    assert isinstance(err, subs.SubmissionError) and "confirm" in str(err).lower(), out
+    with new_session() as db:
+        assert db.get(m.Submission, sid).status == "NEEDS_REVIEW"
+    assert _text(rid) == CORRECTED
+
+
+def test_two_concurrent_claims_exactly_one_wins(pg):
+    sid, _ = _confirmed(pg)
+    first = new_session()
+    subs.claim_evaluation(first, sid)
+
+    def claim():
+        with new_session() as db:
+            subs.claim_evaluation(db, sid)
+            db.commit()
+    t, out = _in_thread(claim)
+    t.join(BLOCKED)
+    assert t.is_alive()
+    first.commit()
+    first.close()
+    t.join(10)
+    assert isinstance(out.get("error"), subs.EvaluationInProgressError), out
+
+
+def test_text_changed_during_the_evaluator_call_is_never_stored(pg, monkeypatch):
+    """On PostgreSQL nothing blocks a writer during the evaluator call (the run's open transaction holds
+    no lock on the answer row), so this is where a stale result used to be stored."""
+    sid, rid = _confirmed(pg)
+    ok, fired = fake_llm_factory(), []
+
+    def llm(prompt):
+        if not fired:  # a writer that bypassed the EVALUATING guard commits while the evaluator runs
+            fired.append(True)
+            with new_session() as db:
+                db.execute(update(m.StudentResponse).where(m.StudentResponse.id == rid).values(text=CORRECTED))
+                db.commit()
+        return ok(prompt)
+    monkeypatch.setattr(text_evaluator, "_default_llm", llm)
+
+    outcome = subs.evaluate_submission(new_session, sid)
+
+    assert outcome["stale"] == 1 and outcome["evaluated"] == 1
+    with new_session() as db:
+        assert db.query(m.CriterionScore).filter_by(response_id=rid).count() == 0
+        assert db.get(m.Submission, sid).status == "NEEDS_REVIEW"
+
+
+def test_answer_row_stays_locked_from_the_text_check_until_the_result_commits(pg, monkeypatch):
+    sid, rid = _confirmed(pg)
+    original, seen = orchestrator._finalize, {}
+
+    def hooked(db, resp, sq, plan, evidence_items, hard_flags):
+        if resp.id == rid and "thread" not in seen:
+            def write():
+                with new_session() as other:
+                    other.execute(update(m.StudentResponse).where(m.StudentResponse.id == rid).values(text=CORRECTED))
+                    other.commit()
+            t, _ = _in_thread(write)
+            t.join(BLOCKED)
+            seen["thread"], seen["blocked"] = t, t.is_alive()
+        return original(db, resp, sq, plan, evidence_items, hard_flags)
+    monkeypatch.setattr(orchestrator, "_finalize", hooked)
+
+    subs.evaluate_submission(new_session, sid)
+    seen["thread"].join(10)
+
+    assert seen["blocked"], "a write to the answer must wait until the checked result is committed"

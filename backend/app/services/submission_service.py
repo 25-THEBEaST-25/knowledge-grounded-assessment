@@ -5,6 +5,7 @@ import hashlib
 import logging
 from typing import Callable, Dict, List, Optional
 
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
@@ -23,6 +24,19 @@ _MAGIC = {".pdf": b"%PDF", ".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".jpeg": b"\
 
 class SubmissionError(ValueError):
     pass
+
+
+class EvaluationInProgressError(SubmissionError):
+    """Refused because an evaluation of the submission is running (the API answers 409)."""
+
+
+EVALUATING = "EVALUATING"
+_NOT_CLAIMABLE = ("UPLOADED", "PROCESSING", "FAILED", EVALUATING)
+CORRECTION_DURING_EVALUATION_ERROR = (
+    "This answer was not changed: the submission is being evaluated right now. Wait until the evaluation "
+    "finishes (status no longer EVALUATING), then save the correction again, re-confirm the OCR and evaluate.")
+EVALUATION_ALREADY_RUNNING_ERROR = ("An evaluation of this submission is already running. Wait for it to "
+                                    "finish; its results will appear on the review page.")
 
 
 def _ext(name: str) -> str:
@@ -165,6 +179,20 @@ def correct_response_text(db: Session, response_id, text: str, actor: str) -> m.
     r = db.get(m.StudentResponse, response_id)
     if r is None:
         raise SubmissionError("response not found")
+    # Fast refusal: a plain read never waits on a running evaluation's write lock (SQLite).
+    if db.scalar(select(m.Submission.status).where(m.Submission.id == r.submission_id)) == EVALUATING:
+        raise EvaluationInProgressError(CORRECTION_DURING_EVALUATION_ERROR)
+    # Authoritative check: compare-and-set on the submission row, the same row claim_evaluation() sets.
+    # Whichever of the two commits first wins: a correction resets the OCR confirmation, so a later
+    # claim is refused; a committed claim makes this update match nothing, so the correction is refused.
+    unclaimed = db.execute(
+        update(m.Submission)
+        .where(m.Submission.id == r.submission_id, m.Submission.status != EVALUATING)
+        .values(ocr_review_confirmed=False)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if unclaimed != 1:
+        raise EvaluationInProgressError(CORRECTION_DURING_EVALUATION_ERROR)
 
     audit.log(
         db,
@@ -177,10 +205,6 @@ def correct_response_text(db: Session, response_id, text: str, actor: str) -> m.
     r.text = text
     r.extraction_edited = True
     r.detected = bool(text.strip())
-
-    submission = db.get(m.Submission, r.submission_id)
-    if submission is not None:
-        submission.ocr_review_confirmed = False
 
     plan = db.query(m.EvaluationPlan).filter_by(
         response_id=r.id, superseded=False
@@ -199,6 +223,9 @@ def confirm_ocr_review(db: Session, submission_id, actor: str) -> m.Submission:
     sub = db.get(m.Submission, submission_id)
     if sub is None:
         raise SubmissionError("Submission not found.")
+    if sub.status == EVALUATING:
+        raise EvaluationInProgressError("This submission is being evaluated right now. Wait for the evaluation "
+                                        "to finish before confirming the OCR review.")
     if sub.status not in ("EXTRACTED", "NEEDS_REVIEW", "EVALUATED"):
         raise SubmissionError("Submission must be extracted before OCR review can be confirmed.")
 
@@ -232,29 +259,95 @@ def ensure_ready_for_evaluation(sub: Optional[m.Submission]) -> None:
         )
 
 
-def evaluate_submission(session_factory, submission_id, *, llm=None, force: bool = False, actor: str = "system") -> Dict:
-    """Evaluate every response, committing per response so one failure never loses the rest."""
-
-    with session_factory() as db:
-        sub = db.get(m.Submission, submission_id)
+def claim_evaluation(db: Session, submission_id) -> None:
+    """Atomically move a ready submission to EVALUATING; the caller commits. This is a compare-and-set on
+    the submission row, so of two concurrent claims, or a claim and an OCR correction, exactly one wins.
+    Raises SubmissionError (not ready) or EvaluationInProgressError (a run already holds the claim)."""
+    sub = db.get(m.Submission, submission_id)
+    ensure_ready_for_evaluation(sub)
+    if sub.status == EVALUATING:
+        raise EvaluationInProgressError(EVALUATION_ALREADY_RUNNING_ERROR)
+    won = db.execute(
+        update(m.Submission)
+        .where(m.Submission.id == sub.id, m.Submission.status.not_in(_NOT_CLAIMABLE),
+               m.Submission.ocr_review_confirmed.is_(True))
+        .values(status=EVALUATING)
+        .execution_options(synchronize_session=False)
+    ).rowcount == 1
+    db.refresh(sub)
+    if not won:  # something committed between our read and our update: report what it was
         ensure_ready_for_evaluation(sub)
-        sub.status = "EVALUATING"
+        raise EvaluationInProgressError(EVALUATION_ALREADY_RUNNING_ERROR if sub.status == EVALUATING
+                                        else "The submission changed while evaluation was starting; try again.")
 
-        db.commit()
-        ids = [r.id for r in db.query(m.StudentResponse).filter_by(submission_id=submission_id)]
-    outcome = {"evaluated": 0, "blocked": 0, "failed": 0, "skipped": 0}
-    for rid in ids:
-        with session_factory() as db:
-            try:
-                res = orchestrator.evaluate_response(db, rid, llm=llm, force=force, actor=actor)
-                db.commit()
-            except Exception:
-                db.rollback()
-                outcome["failed"] += 1
-                continue
-        key = {"ALREADY_EVALUATED": "skipped", "BLOCKED": "blocked", "FAILED": "failed"}.get(res["status"], "evaluated")
-        outcome[key] += 1
+
+def evaluate_submission(session_factory, submission_id, *, llm=None, force: bool = False, actor: str = "system") -> Dict:
+    """Claim the submission, then evaluate every response (see run_claimed_evaluation)."""
     with session_factory() as db:
-        review_service.recompute_submission_result(db, submission_id)
+        claim_evaluation(db, submission_id)
         db.commit()
+    return run_claimed_evaluation(session_factory, submission_id, llm=llm, force=force, actor=actor)
+
+
+def run_claimed_evaluation(session_factory, submission_id, *, llm=None, force: bool = False,
+                           actor: str = "system") -> Dict:
+    """Evaluate every response of a submission already claimed with claim_evaluation(), committing per
+    response so one failure never loses the rest. The claim is always released at the end, even on error."""
+    outcome = {"evaluated": 0, "blocked": 0, "failed": 0, "skipped": 0, "stale": 0}
+    try:
+        with session_factory() as db:
+            ids = [r.id for r in db.query(m.StudentResponse).filter_by(submission_id=submission_id)]
+        for rid in ids:
+            with session_factory() as db:
+                try:
+                    res = orchestrator.evaluate_response(db, rid, llm=llm, force=force, actor=actor)
+                    db.commit()
+                except orchestrator.StaleEvaluationError as exc:
+                    db.rollback()  # never store a result for text that changed under the run
+                    outcome["stale"] += 1
+                    logger.warning("Discarded stale evaluation of response %s: %s", rid, exc)
+                    audit.log(db, actor, "evaluation.discarded_stale", "student_response", rid, {"reason": str(exc)})
+                    db.commit()
+                    continue
+                except Exception:
+                    db.rollback()
+                    logger.exception("Evaluation of response %s failed", rid)
+                    outcome["failed"] += 1
+                    continue
+            key = {"ALREADY_EVALUATED": "skipped", "BLOCKED": "blocked", "FAILED": "failed"}.get(res["status"], "evaluated")
+            outcome[key] += 1
+    finally:
+        _release_evaluation(session_factory, submission_id)
     return outcome
+
+
+def _release_evaluation(session_factory, submission_id) -> None:
+    """End a run: recompute the result and leave EVALUATING. If the recompute fails, still release the
+    claim so the submission stays correctable, then re-raise."""
+    try:
+        with session_factory() as db:
+            db.get(m.Submission, submission_id).status = "NEEDS_REVIEW"  # recompute sets the real status
+            review_service.recompute_submission_result(db, submission_id)
+            db.commit()
+    except Exception:
+        logger.exception("Could not recompute the result of submission %s; releasing its evaluation claim", submission_id)
+        with session_factory() as db:
+            db.execute(update(m.Submission)
+                       .where(m.Submission.id == submission_id, m.Submission.status == EVALUATING)
+                       .values(status="NEEDS_REVIEW"))
+            db.commit()
+        raise
+
+
+def release_interrupted_evaluations(session_factory) -> int:
+    """Called once at startup: a submission still EVALUATING was claimed by a run that died with the
+    previous process (background tasks do not survive a restart). Release it so it can be corrected and
+    evaluated again. Each answer is committed separately, so only the answer in flight was lost."""
+    with session_factory() as db:
+        stuck = db.query(m.Submission).filter_by(status=EVALUATING).all()
+        for sub in stuck:
+            sub.status = "NEEDS_REVIEW"  # recompute sets the real status
+            review_service.recompute_submission_result(db, sub.id)
+            audit.log(db, "system", "submission.evaluation_interrupted", "submission", sub.id, {})
+        db.commit()
+        return len(stuck)

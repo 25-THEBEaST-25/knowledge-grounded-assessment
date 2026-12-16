@@ -285,10 +285,13 @@ AI-proposed marks, raw evidence and unpublished results are never returned to st
 | Unexpected error during background processing | Logged; submission set from `PROCESSING` to `FAILED` | **Retry** |
 | Wrong OCR text | Correction saved; OCR confirmation reset; review page shows the confirmation banner | Click **Confirm OCR & evaluate**; only the corrected answers are re-evaluated |
 | Evaluation requested on unconfirmed or unextracted OCR | HTTP 422 with the reason; nothing is evaluated | Confirm the OCR (or process the sheet) first |
+| Text correction (or OCR confirmation) while the submission is `EVALUATING` | HTTP 409: "This answer was not changed: the submission is being evaluated right now..."; nothing is saved | Wait until the status leaves `EVALUATING`, then save the correction again, re-confirm and evaluate |
+| Evaluation requested while one is already running | HTTP 409; no second run is scheduled | Wait for the running evaluation to finish |
 | Qdrant or embeddings unavailable | Retrieval `UNAVAILABLE`; evaluation continues without context, and this is shown | Start Qdrant and approve again to re-index |
 | Gemini unavailable or invalid output | See next section | See next section |
-| One response fails unexpectedly | Its transaction is rolled back and counted as failed; other responses continue | Evaluate again |
-| Server restarted during evaluation | Submission may remain `EVALUATING` (background tasks are in-process) | Call `POST /submissions/{id}/evaluate` again |
+| One response fails unexpectedly | Its transaction is rolled back, logged and counted as failed; other responses continue; the submission still leaves `EVALUATING` | Evaluate again |
+| An answer's text changed while it was being evaluated (only possible if the `EVALUATING` guard was bypassed) | That answer's result is discarded, never stored; audit `evaluation.discarded_stale` | Re-confirm and evaluate again |
+| Server restarted during evaluation | At the next start, submissions left `EVALUATING` are released to `NEEDS_REVIEW` (audit `submission.evaluation_interrupted`); answers already evaluated keep their results | Evaluate again; only unfinished answers re-run |
 
 ---
 
@@ -386,7 +389,9 @@ student/document text is delimited as untrusted data.
   `student_responses` (and their evaluation plans); their audit rows stay in the database but no longer appear in
   that assessment's audit view. Fix later with an `assessment_id` column plus a backfill migration.
 - Tests use fakes for Gemini/OCR/embeddings and SQLite; the CI `migrations` job exercises real PostgreSQL DDL,
-  but there is no automated test against a live Gemini, Qdrant server or PaddleOCR on real handwriting.
+  and the CI `backend` job runs the evaluation/correction concurrency tests against a real PostgreSQL service
+  (`test_evaluation_concurrency_postgres.py`, skipped locally unless `SNAPTIX_TEST_POSTGRES_URL` points at a scratch
+  database). There is no automated test against a live Gemini, Qdrant server or PaddleOCR on real handwriting.
 - Rubrics are not versioned: once any answer has been graded against a rubric, replacing it (edit or rubric
   re-upload) is refused with 409 so grading history is preserved. Changing it would need rubric versioning.
 - Minor technical debt: a rejected document upload rolls back its database rows, but the file already written under
@@ -395,11 +400,16 @@ student/document text is delimited as untrusted data.
   those refusals reach the client as HTTP 422. Failures during the evaluation itself are recorded per answer
   (task error, `EVALUATOR_FAILED`). `POST /submissions/{id}/process` still returns `202` immediately; a refusal raised
   inside its background task (for example, reprocessing after faculty review) is only logged on the server.
-- Background tasks are in-process. A server restart during evaluation can leave a submission in `EVALUATING` until
-  evaluation is requested again.
+- Background tasks are in-process. Interrupted evaluations are released when the server starts, which assumes
+  a single backend process (as documented: one `uvicorn` process). With several workers, a worker that starts while
+  another is evaluating would release that live claim; the per-answer text check still prevents a stale result from
+  being stored, but corrections would no longer be refused for the rest of that run.
 - Correcting text after every answer has been reviewed resets OCR confirmation, but a `FINAL` submission cannot be
-  re-confirmed or re-evaluated; the review page says so, and marks are adjusted with **Modify**. Correcting text
-  while an evaluation is running is not blocked.
+  re-confirmed or re-evaluated; the review page says so, and marks are adjusted with **Modify**.
+- While a submission is `EVALUATING`, text corrections, OCR confirmation and further evaluation requests are refused
+  (409). Force-reprocessing (`POST /submissions/{id}/process?force=true`) and faculty reviews are **not** refused
+  during a run. A reprocess replaces the answers under the run. The per-answer text check discards a result for text
+  that changed, but an explicit 409 for reprocessing is still to do.
 - Workflow evaluation is text-only; the answer image is not sent to Gemini.
 - The student endpoint trusts the `X-Student-Roll` header, so anyone holding the student key can read published
   results for any roll number. Acceptable for a demonstration, not for deployment.
