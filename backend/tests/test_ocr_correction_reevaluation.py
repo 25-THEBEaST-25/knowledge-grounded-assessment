@@ -108,7 +108,8 @@ def test_reviewed_submission_keeps_its_protections_after_a_correction(env):
 
     # Reprocessing a reviewed submission is still refused: the extracted answers are not replaced.
     ids_before = sorted(r["id"] for r in before["responses"])
-    client.post(f"/submissions/{sid}/process", params={"sync": "true", "force": "true"}, headers=F)
+    r = client.post(f"/submissions/{sid}/process", params={"sync": "true", "force": "true"}, headers=F)
+    assert r.status_code == 409 and "already reviewed" in r.json()["detail"]
     assert sorted(r["id"] for r in env.get(f"/submissions/{sid}", headers=F).json()["responses"]) == ids_before
     # Evaluation on the now-unconfirmed text is refused, visibly.
     r = client.post(f"/submissions/{sid}/evaluate", headers=F)

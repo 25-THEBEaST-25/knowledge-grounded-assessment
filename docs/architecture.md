@@ -618,7 +618,8 @@ Request handling conventions in `api/assessments.py`:
 - One SQLAlchemy session per request (`get_db`); services never commit, routers commit once.
 - Long-running steps (`/process`, `/evaluate`) return `202` and run as FastAPI `BackgroundTasks` with
   their own sessions. Both accept `?sync=true` for tests and scripts. `/evaluate` checks that the submission is
-  extracted and its OCR confirmed **before** scheduling, so a refusal is returned as HTTP 422.
+  extracted and its OCR confirmed **before** scheduling, so a refusal is returned as HTTP 422. `/process` checks
+  for existing faculty reviews **before** scheduling a re-extraction and refuses with HTTP 409.
 - Evaluation commits **per response**, so one failure never discards the others.
 
 ---
