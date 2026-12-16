@@ -26,6 +26,15 @@ class SubmissionError(ValueError):
     pass
 
 
+class ReviewedSubmissionError(SubmissionError):
+    """Re-extraction refused because faculty have already reviewed answers on this submission."""
+
+
+REVIEWED_REPROCESS_ERROR = ("Cannot reprocess: faculty have already reviewed answers on this submission. "
+                            "Its extracted answers, reviews and marks were kept unchanged. To change an answer, "
+                            "correct its text on the review page, re-confirm the OCR and evaluate again.")
+
+
 class EvaluationInProgressError(SubmissionError):
     """Refused because an evaluation of the submission is running (the API answers 409)."""
 
@@ -95,18 +104,31 @@ def _pages(sub: m.Submission, content: bytes) -> List[bytes]:
     return render_pdf_pages(content) if _ext(sub.filename) == ".pdf" else [content]
 
 
+def _will_reextract(sub: m.Submission, force: bool) -> bool:
+    return force or sub.status in ("UPLOADED", "FAILED")
+
+
+def ensure_can_process(db: Session, sub: m.Submission, *, force: bool = False) -> None:
+    """Raise ReviewedSubmissionError if processing would re-extract a submission faculty already reviewed.
+    Called by the API before scheduling background processing, so the refusal reaches the client."""
+    if not _will_reextract(sub, force):
+        return  # an unforced run on an extracted submission is a harmless skip
+    reviewed = (db.query(m.HumanReview).join(m.StudentResponse)
+                .filter(m.StudentResponse.submission_id == sub.id).count())
+    if reviewed:
+        raise ReviewedSubmissionError(REVIEWED_REPROCESS_ERROR)
+
+
 def process_submission(db: Session, submission_id, *, ocr_fn: Callable[[bytes], OCRResult] = extract_text,
                        force: bool = False, actor: str = "system") -> Dict:
     """OCR + segmentation + response creation. Idempotent: an already-extracted submission is left
     alone unless force=True (and force is refused once faculty have reviewed any answer)."""
     sub = db.get(m.Submission, submission_id)
-    if sub.status not in ("UPLOADED", "FAILED") and not force:
+    if not _will_reextract(sub, force):
         return {"status": sub.status, "skipped": True}
+    ensure_can_process(db, sub, force=force)
     existing = db.query(m.StudentResponse).filter_by(submission_id=sub.id)
     has_existing = existing.count() > 0
-    if has_existing:
-        if db.query(m.HumanReview).join(m.StudentResponse).filter(m.StudentResponse.submission_id == sub.id).count():
-            raise SubmissionError("Cannot reprocess: faculty review already exists for this submission.")
 
     try:  # read the stored sheet before any existing responses are deleted
         content = storage.read(sub.storage_path)
@@ -124,6 +146,7 @@ def process_submission(db: Session, submission_id, *, ocr_fn: Callable[[bytes], 
         db.flush()
 
     sub.status, sub.error = "PROCESSING", None
+    sub.ocr_review_confirmed = False  # new extracted text must be confirmed by faculty again
     subqs = [sq for q in db.query(m.Question).filter_by(assessment_id=sub.assessment_id) for sq in q.subquestions if sq.approved]
     expected = [sq.full_id for sq in subqs]
     agg: Dict[str, Dict] = {}

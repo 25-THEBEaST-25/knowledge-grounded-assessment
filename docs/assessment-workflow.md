@@ -142,7 +142,10 @@ Implemented in `submission_service.process_submission`, using `ocr_service` (Pad
 
 Low confidence is **flagged, never penalised**: it routes the answer to review. Because OCR confirmation is
 mandatory for the whole submission, every extracted answer is seen by faculty before evaluation regardless
-of its confidence. Reprocessing is refused once any faculty review exists for the submission.
+of its confidence. Reprocessing is refused once any faculty review exists for the submission: the API answers
+`409` with an explanation before any background work starts, and the existing answers, reviews and marks are kept.
+A forced reprocess of an unreviewed submission replaces its extracted answers and resets OCR confirmation, so the
+new text must be confirmed again before evaluation.
 
 ---
 
@@ -398,8 +401,9 @@ student/document text is delimited as untrusted data.
   `STORAGE_DIR` is left behind as an unreferenced orphan. Harmless; clean up later.
 - `POST /submissions/{id}/evaluate` checks its preconditions (extracted, OCR confirmed) before returning `202`, so
   those refusals reach the client as HTTP 422. Failures during the evaluation itself are recorded per answer
-  (task error, `EVALUATOR_FAILED`). `POST /submissions/{id}/process` still returns `202` immediately; a refusal raised
-  inside its background task (for example, reprocessing after faculty review) is only logged on the server.
+  (task error, `EVALUATOR_FAILED`). `POST /submissions/{id}/process` likewise refuses reprocessing after faculty
+  review with HTTP 409 before scheduling anything. Failures during OCR itself are recorded on the submission
+  (`FAILED` + error); an unexpected exception in the background task is logged and marks it `FAILED`.
 - Background tasks are in-process. Interrupted evaluations are released when the server starts, which assumes
   a single backend process (as documented: one `uvicorn` process). With several workers, a worker that starts while
   another is evaluating would release that live claim; the per-answer text check still prevents a stale result from

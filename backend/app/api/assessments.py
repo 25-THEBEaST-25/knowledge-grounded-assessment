@@ -41,7 +41,7 @@ def _sub(db: Session, submission_id: str) -> m.Submission:
 def _wrap(fn, *a, **kw):
     try:
         return fn(*a, **kw)
-    except (mat.RubricInUseError, subs.EvaluationInProgressError) as exc:
+    except (mat.RubricInUseError, subs.ReviewedSubmissionError, subs.EvaluationInProgressError) as exc:
         raise HTTPException(409, str(exc))
     except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError) as exc:
         raise HTTPException(422, str(exc))
@@ -182,6 +182,7 @@ def _bg_process_and_evaluate(
 def process(submission_id: str, bg: BackgroundTasks, evaluate: bool = Query(True), force: bool = Query(False),
             sync: bool = Query(False), db: Session = Depends(get_db), who=Depends(auth.faculty)):
     sub = _sub(db, submission_id)
+    _wrap(subs.ensure_can_process, db, sub, force=force)  # refuse now (409), not silently inside the background task
     if sync:
         _bg_process_and_evaluate(sub.id, who.name, evaluate, force)
         db.expire_all()
