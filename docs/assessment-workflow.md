@@ -51,6 +51,9 @@ uvicorn backend.app.main:app --reload --port 8000   # the API itself loads ./.en
 cd frontend && npm install && npm run dev     # then open http://localhost:3000/faculty/workflow
 ```
 
+Run the API as **one Uvicorn process with a single worker** (no `--workers N`, no several app instances against the
+same database). Startup recovery assumes it; see [Known limitations](#known-limitations-and-technical-debt).
+
 Without `DATABASE_URL` the app falls back to a local SQLite file, `./snaptix_dev.db` (development only).
 Without `QDRANT_URL` retrieval is reported as `UNAVAILABLE` and evaluation says so; RAG is never pretended.
 
@@ -145,7 +148,11 @@ mandatory for the whole submission, every extracted answer is seen by faculty be
 of its confidence. Reprocessing is refused once any faculty review exists for the submission: the API answers
 `409` with an explanation before any background work starts, and the existing answers, reviews and marks are kept.
 A forced reprocess of an unreviewed submission replaces its extracted answers and resets OCR confirmation, so the
-new text must be confirmed again before evaluation.
+new text must be confirmed again before evaluation. The old answers are deleted before OCR runs. If that OCR then
+fails (OCR unavailable, invalid image), the submission becomes `FAILED` **without** its previous answers, plans or
+proposed marks; **Retry** extracts the sheet again (see Known limitations). Processing is refused with `409` while
+the submission is being evaluated or is already being processed. While it is `PROCESSING`, reviews, text corrections and OCR confirmation
+are refused with `409` because the answers they would change are about to be replaced.
 
 ---
 
@@ -283,9 +290,13 @@ AI-proposed marks, raw evidence and unpublished results are never returned to st
 | Upload rejected (wrong type, content mismatch, empty, too large, not approved yet) | HTTP 422 with a reason; nothing stored | Fix the file or approve materials first |
 | Reference document unreadable at approval | HTTP 422; nothing approved, nothing indexed | Re-upload the document, or ensure OCR is available for scanned PDFs |
 | Rubric replacement after grading | HTTP 409; grades and reviews preserved | Adjust marks through faculty review |
-| OCR engine not installed, invalid image | Submission `FAILED` with the error | Fix the cause, then **Retry** (`POST /submissions/{id}/process?force=true`) |
+| OCR engine not installed, invalid image | Submission `FAILED` with the error. On a forced reprocess the previously extracted answers (and their plans and proposed marks) are already deleted and stay unavailable | Fix the cause, then **Retry** (`POST /submissions/{id}/process`; a `FAILED` sheet is re-extracted without `force`) |
 | Stored answer sheet missing from disk | Submission `FAILED`: "Answer sheet file is missing from storage..." | Re-upload the identical file for the same roll (restores it), then **Retry** |
-| Unexpected error during background processing | Logged; submission set from `PROCESSING` to `FAILED` | **Retry** |
+| Unexpected error during background processing | Logged; the transaction is rolled back and the submission set from `PROCESSING` to `FAILED` | **Retry** |
+| Processing (forced or not) requested while the submission is `EVALUATING` | HTTP 409: "Not processed: this submission is being evaluated right now... Nothing was changed..."; nothing is scheduled | Wait until the status leaves `EVALUATING`, check the results, then reprocess with `force` if the sheet really must be extracted again |
+| Processing requested while the sheet is already `PROCESSING` | HTTP 409: "This answer sheet is already being processed..."; nothing new is started | Wait for processing to finish, then review and confirm the extracted answers |
+| Review, text correction, OCR confirmation or evaluation while the sheet is `PROCESSING` | HTTP 409; nothing is saved or scheduled | Wait for processing to finish; then confirm, evaluate and review the new answers |
+| Server restarted during processing | At the next start, submissions left `PROCESSING` are set to `FAILED` ("interrupted", audit `submission.processing_interrupted`). Processing commits only when it finishes, so a crash rolls back its deletions and the previous answers are kept. This holds only with a single worker (see Known limitations) | **Retry** |
 | Wrong OCR text | Correction saved; OCR confirmation reset; review page shows the confirmation banner | Click **Confirm OCR & evaluate**; only the corrected answers are re-evaluated |
 | Evaluation requested on unconfirmed or unextracted OCR | HTTP 422 with the reason; nothing is evaluated | Confirm the OCR (or process the sheet) first |
 | Text correction (or OCR confirmation) while the submission is `EVALUATING` | HTTP 409: "This answer was not changed: the submission is being evaluated right now..."; nothing is saved | Wait until the status leaves `EVALUATING`, then save the correction again, re-confirm and evaluate |
@@ -392,7 +403,7 @@ student/document text is delimited as untrusted data.
   `student_responses` (and their evaluation plans); their audit rows stay in the database but no longer appear in
   that assessment's audit view. Fix later with an `assessment_id` column plus a backfill migration.
 - Tests use fakes for Gemini/OCR/embeddings and SQLite; the CI `migrations` job exercises real PostgreSQL DDL,
-  and the CI `backend` job runs the evaluation/correction concurrency tests against a real PostgreSQL service
+  and the CI `backend` job runs the evaluation/processing/correction/review concurrency tests against a real PostgreSQL service
   (`test_evaluation_concurrency_postgres.py`, skipped locally unless `SNAPTIX_TEST_POSTGRES_URL` points at a scratch
   database). There is no automated test against a live Gemini, Qdrant server or PaddleOCR on real handwriting.
 - Rubrics are not versioned: once any answer has been graded against a rubric, replacing it (edit or rubric
@@ -401,19 +412,33 @@ student/document text is delimited as untrusted data.
   `STORAGE_DIR` is left behind as an unreferenced orphan. Harmless; clean up later.
 - `POST /submissions/{id}/evaluate` checks its preconditions (extracted, OCR confirmed) before returning `202`, so
   those refusals reach the client as HTTP 422. Failures during the evaluation itself are recorded per answer
-  (task error, `EVALUATOR_FAILED`). `POST /submissions/{id}/process` likewise refuses reprocessing after faculty
-  review with HTTP 409 before scheduling anything. Failures during OCR itself are recorded on the submission
-  (`FAILED` + error); an unexpected exception in the background task is logged and marks it `FAILED`.
-- Background tasks are in-process. Interrupted evaluations are released when the server starts, which assumes
-  a single backend process (as documented: one `uvicorn` process). With several workers, a worker that starts while
-  another is evaluating would release that live claim; the per-answer text check still prevents a stale result from
-  being stored, but corrections would no longer be refused for the rest of that run.
+  (task error, `EVALUATOR_FAILED`). `POST /submissions/{id}/process` likewise claims the submission before scheduling
+  anything, refusing with HTTP 409 after faculty review or while it is being evaluated or processed. Failures during
+  OCR itself are recorded on the submission (`FAILED` + error); an unexpected exception in the background task is
+  logged and marks it `FAILED`.
+- **Single Uvicorn worker only.** Background tasks are in-process, and startup releases every `EVALUATING` and
+  `PROCESSING` claim, assuming they were left by a crashed process. Claims do not record which process owns them,
+  so recovery cannot tell a dead worker's claim from a live one. Running several application workers (or instances)
+  against one database is therefore **not supported**: a worker that starts while another is working releases that
+  live claim. For evaluation, the per-answer text check still prevents a stale result from being stored, but
+  corrections and reprocessing are no longer refused for the rest of that run. For processing, the sheet shows
+  `FAILED` with an "interrupted ... answers were kept" message while its answers are in fact being replaced, and a
+  **Retry** starts a second extraction that conflicts with the first (one of them fails on the unique constraint).
+- Forced reprocessing is not atomic with respect to the old answers: they are deleted before OCR runs, so a failed
+  forced OCR leaves the submission `FAILED` with its previously extracted answers, plans and proposed marks gone
+  (faculty reviews are never at risk: reprocessing is refused once any answer is reviewed). Retry re-extracts it.
 - Correcting text after every answer has been reviewed resets OCR confirmation, but a `FINAL` submission cannot be
   re-confirmed or re-evaluated; the review page says so, and marks are adjusted with **Modify**.
-- While a submission is `EVALUATING`, text corrections, OCR confirmation and further evaluation requests are refused
-  (409). Force-reprocessing (`POST /submissions/{id}/process?force=true`) and faculty reviews are **not** refused
-  during a run. A reprocess replaces the answers under the run. The per-answer text check discards a result for text
-  that changed, but an explicit 409 for reprocessing is still to do.
+- While a submission is `EVALUATING`, text corrections, OCR confirmation, further evaluation requests and processing
+  (forced or not) are refused (409). Faculty reviews are **not** refused during a run.
 - Workflow evaluation is text-only; the answer image is not sent to Gemini.
 - The student endpoint trusts the `X-Student-Roll` header, so anyone holding the student key can read published
   results for any roll number. Acceptable for a demonstration, not for deployment.
+
+### Future reliability work
+
+- **Claim ownership for multiple workers:** record an owner (worker/instance id) and a heartbeat or lease on
+  `EVALUATING` / `PROCESSING` claims, so startup recovery releases only claims whose owner is gone. Needs a schema
+  change; required before running more than one worker.
+- **Atomic replacement of extracted answers:** run OCR before touching the stored answers and replace them only once
+  extraction has succeeded, so a failed forced reprocess keeps the previous answers.

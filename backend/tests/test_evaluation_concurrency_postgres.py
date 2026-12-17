@@ -1,4 +1,5 @@
-"""PostgreSQL-only: the evaluation/correction guards under real row locks and concurrent transactions.
+"""PostgreSQL-only: the evaluation, processing, correction, confirmation and review guards under real row locks
+and concurrent transactions.
 
 SQLite (the rest of the suite) serialises every writer, so it cannot show the production interleavings:
 under PostgreSQL READ COMMITTED a plain status check passes while the other transaction is still
@@ -18,7 +19,8 @@ from sqlalchemy import create_engine, text, update
 from backend.app.db import models as m
 from backend.app.db.session import new_session, set_engine
 from backend.app.main import app
-from backend.app.services import ocr_service, orchestrator, rag_service, submission_service as subs, text_evaluator
+from backend.app.services import (ocr_service, orchestrator, rag_service, review_service, submission_service as subs,
+                                  text_evaluator)
 from backend.tests.assessment_helpers import GOOD_SHEET, FakeOCR, HashEmbedder, fake_llm_factory
 from backend.tests.test_assessment_workflow import F, run, setup_assessment, submit
 
@@ -188,3 +190,103 @@ def test_answer_row_stays_locked_from_the_text_check_until_the_result_commits(pg
     seen["thread"].join(10)
 
     assert seen["blocked"], "a write to the answer must wait until the checked result is committed"
+
+
+# ---------------------------------------------------------------- processing (claim_processing) under row locks
+def _evaluated(c):
+    """Processed, confirmed and evaluated; nothing reviewed yet."""
+    sid = submit(c, setup_assessment(c))
+    run(c, sid)
+    q1a = next(r for r in c.get(f"/submissions/{sid}", headers=F).json()["responses"] if r["subquestion"] == "Q1a")
+    return uuid.UUID(sid), uuid.UUID(q1a["id"])
+
+
+def _race(first_op, second_op):
+    """Run first_op in an open transaction, start second_op in another thread, check it blocks on the row lock,
+    commit the first, and return the second's outcome."""
+    def second():
+        with new_session() as db:
+            out = second_op(db)
+            db.commit()
+            return out
+
+    first = new_session()
+    try:  # always end the first transaction, so a failed check cannot leave the schema locked at teardown
+        first_op(first)
+        t, out = _in_thread(second)
+        t.join(BLOCKED)
+        blocked = t.is_alive()
+        first.commit()
+    finally:
+        first.close()
+    t.join(10)
+    assert blocked, "the second operation must wait for the first one's row lock"
+    assert not t.is_alive()
+    return out
+
+
+def _sub_state(sid):
+    with new_session() as db:
+        s = db.get(m.Submission, sid)
+        return s.status, s.ocr_review_confirmed
+
+
+def test_force_process_racing_an_uncommitted_evaluation_claim_waits_then_is_refused(pg):
+    """The process request reads NEEDS_REVIEW (the claim is not committed yet), so a status check alone would let
+    the reprocess through; its compare-and-set waits on the row lock and then matches nothing."""
+    sid, _ = _confirmed(pg)
+    out = _race(lambda db: subs.claim_evaluation(db, sid),
+                lambda db: subs.claim_processing(db, sid, force=True))
+    assert isinstance(out.get("error"), subs.EvaluationInProgressError), out
+    assert _sub_state(sid) == ("EVALUATING", True)
+
+
+def test_evaluation_claim_racing_an_uncommitted_process_claim_waits_then_is_refused(pg):
+    sid, _ = _confirmed(pg)
+    out = _race(lambda db: subs.claim_processing(db, sid, force=True),
+                lambda db: subs.claim_evaluation(db, sid))
+    assert isinstance(out.get("error"), subs.ProcessingInProgressError), out
+    assert _sub_state(sid) == ("PROCESSING", False)
+
+
+def test_two_concurrent_process_claims_exactly_one_wins(pg):
+    sid, _ = _confirmed(pg)
+    out = _race(lambda db: subs.claim_processing(db, sid, force=True),
+                lambda db: subs.claim_processing(db, sid, force=True))
+    assert isinstance(out.get("error"), subs.ProcessingInProgressError), out
+
+
+def test_process_claim_racing_an_uncommitted_review_waits_then_sees_it(pg):
+    sid, rid = _evaluated(pg)
+    out = _race(lambda db: review_service.record_review(db, rid, reviewer="Dr. Rao", action="ACCEPT", final_marks=None),
+                lambda db: subs.claim_processing(db, sid, force=True))
+    assert isinstance(out.get("error"), subs.ReviewedSubmissionError), out
+    with new_session() as db:
+        assert db.query(m.HumanReview).filter_by(response_id=rid).count() == 1  # the review survived
+        assert db.get(m.Submission, sid).status == "NEEDS_REVIEW"
+
+
+def test_review_racing_an_uncommitted_process_claim_waits_then_is_refused(pg):
+    sid, rid = _evaluated(pg)
+    out = _race(lambda db: subs.claim_processing(db, sid, force=True),
+                lambda db: review_service.record_review(db, rid, reviewer="Dr. Rao", action="ACCEPT", final_marks=None))
+    assert isinstance(out.get("error"), review_service.ReviewConflictError), out
+    with new_session() as db:
+        assert db.query(m.HumanReview).filter_by(response_id=rid).count() == 0
+
+
+def test_confirmation_racing_an_uncommitted_process_claim_waits_then_is_refused(pg):
+    sid = uuid.UUID(submit(pg, setup_assessment(pg)))
+    run(pg, str(sid), evaluate="false")
+    out = _race(lambda db: subs.claim_processing(db, sid, force=True),
+                lambda db: subs.confirm_ocr_review(db, sid, actor="Dr. Rao"))
+    assert isinstance(out.get("error"), subs.ProcessingInProgressError), out
+    assert _sub_state(sid) == ("PROCESSING", False)  # never confirmed for text nobody has seen
+
+
+def test_correction_racing_an_uncommitted_process_claim_waits_then_is_refused(pg):
+    sid, rid = _confirmed(pg)
+    out = _race(lambda db: subs.claim_processing(db, sid, force=True),
+                lambda db: subs.correct_response_text(db, rid, CORRECTED, actor="Dr. Rao"))
+    assert isinstance(out.get("error"), subs.ProcessingInProgressError), out
+    assert _text(rid) != CORRECTED

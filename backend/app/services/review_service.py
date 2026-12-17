@@ -2,6 +2,7 @@
 reviews are append-only and the latest one defines the final marks."""
 from typing import Dict, List, Optional
 
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
@@ -10,6 +11,32 @@ from backend.app.services import audit
 
 class ReviewError(ValueError):
     pass
+
+
+class ReviewConflictError(ReviewError):
+    """Refused because the answer sheet is being processed again (the API answers 409)."""
+
+
+REVIEW_DURING_PROCESSING_ERROR = (
+    "Review not saved: the answer sheet is being processed again right now, which replaces this answer. Wait "
+    "until processing finishes, then confirm the OCR, evaluate and review the new answers.")
+
+
+def _hold_submission_unless_processing(db: Session, submission_id) -> None:
+    """Refuse while the submission is PROCESSING (a reprocess would delete the review with its answer).
+    The fast read never waits on a lock; the compare-and-set then takes the submission row (PostgreSQL row
+    lock / SQLite write lock) until commit, so a processing claim either committed first and this matches
+    nothing, or waits for this review and then sees it (submission_service.claim_processing)."""
+    if db.scalar(select(m.Submission.status).where(m.Submission.id == submission_id)) == "PROCESSING":
+        raise ReviewConflictError(REVIEW_DURING_PROCESSING_ERROR)
+    held = db.execute(
+        update(m.Submission)
+        .where(m.Submission.id == submission_id, m.Submission.status != "PROCESSING")
+        .values(status=m.Submission.status)  # no change: only takes the row
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if held != 1:
+        raise ReviewConflictError(REVIEW_DURING_PROCESSING_ERROR)
 
 
 def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
@@ -75,6 +102,7 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
             raise ReviewError("a comment/reason is required to modify or reject")
     if not 0 <= final <= cap + 1e-9:
         raise ReviewError(f"final_marks must be between 0 and {cap:g}")
+    _hold_submission_unless_processing(db, resp.submission_id)
     review = m.HumanReview(response_id=resp.id, reviewer=reviewer, action=action, ai_marks=ai,
                            final_marks=final, comment=comment.strip())
     db.add(review)

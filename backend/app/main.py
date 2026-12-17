@@ -45,9 +45,22 @@ def release_interrupted_evaluations() -> None:
                          "EVALUATING until the next start.")
 
 
+def release_interrupted_processing() -> None:
+    """Processing also runs as an in-process background task: mark any submission a previous process left in
+    PROCESSING as FAILED so it can be retried. Never blocks startup."""
+    try:
+        released = submission_service.release_interrupted_processing(new_session)
+        if released:
+            logger.warning("Marked %d submission(s) left PROCESSING by an interrupted run as FAILED.", released)
+    except Exception:
+        logger.exception("Could not release interrupted processing at startup; affected submissions stay "
+                         "PROCESSING until the next start.")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     release_interrupted_evaluations()
+    release_interrupted_processing()
     yield
 
 
