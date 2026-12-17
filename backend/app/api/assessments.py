@@ -41,7 +41,7 @@ def _sub(db: Session, submission_id: str) -> m.Submission:
 def _wrap(fn, *a, **kw):
     try:
         return fn(*a, **kw)
-    except (mat.RubricInUseError, subs.ReviewedSubmissionError) as exc:
+    except (mat.RubricInUseError, subs.ReviewedSubmissionError, subs.EvaluationInProgressError) as exc:
         raise HTTPException(409, str(exc))
     except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError) as exc:
         raise HTTPException(422, str(exc))
@@ -208,8 +208,11 @@ def evaluate(submission_id: str, bg: BackgroundTasks, force: bool = Query(False)
     sub = _sub(db, submission_id)
     if sync:
         return _wrap(subs.evaluate_submission, new_session, sub.id, force=force, actor=who.name)
-    _wrap(subs.ensure_ready_for_evaluation, sub)  # refuse now (422), not silently inside the background task
-    bg.add_task(subs.evaluate_submission, new_session, sub.id, force=force, actor=who.name)
+    # Claim now (atomically): a refusal (422 not ready / 409 already running) reaches the client, and a
+    # second request can never schedule a duplicate run. The background task releases the claim when done.
+    _wrap(subs.claim_evaluation, db, sub.id)
+    db.commit()
+    bg.add_task(subs.run_claimed_evaluation, new_session, sub.id, force=force, actor=who.name)
     return {"status": "ACCEPTED"}
 
 

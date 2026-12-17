@@ -17,6 +17,9 @@ def load_project_env(root: Path = PROJECT_ROOT) -> bool:
 
 load_project_env()
 
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -24,11 +27,34 @@ from backend.app.api.assessments import router as assessments_router
 from backend.app.api.evaluation import router as evaluation_router
 from backend.app.api.handwritten import router as handwritten_router
 from backend.app.api.materials import router as materials_router
+from backend.app.db.session import new_session
+from backend.app.services import submission_service
+
+logger = logging.getLogger(__name__)
+
+
+def release_interrupted_evaluations() -> None:
+    """Evaluations run as in-process background tasks, so none survive a restart: release any
+    submission a previous process left in EVALUATING. Never blocks startup."""
+    try:
+        released = submission_service.release_interrupted_evaluations(new_session)
+        if released:
+            logger.warning("Released %d submission(s) left EVALUATING by an interrupted run.", released)
+    except Exception:
+        logger.exception("Could not release interrupted evaluations at startup; affected submissions stay "
+                         "EVALUATING until the next start.")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    release_interrupted_evaluations()
+    yield
 
 
 app = FastAPI(
     title="Knowledge Grounded Assessment API",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

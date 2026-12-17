@@ -9,6 +9,17 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      # Scratch database for the PostgreSQL-only concurrency tests (row locks, concurrent transactions).
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: snaptix
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: snaptix_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U snaptix" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -30,6 +41,15 @@ jobs:
         env:
           GEMINI_API_KEY: ""
         run: python -m pytest -q
+
+      # Skipped in the step above (no URL); here they must actually run, so a skip fails the job.
+      - name: Run PostgreSQL concurrency tests
+        env:
+          GEMINI_API_KEY: ""
+          SNAPTIX_TEST_POSTGRES_URL: postgresql+psycopg://snaptix:ci_password@localhost:5432/snaptix_test
+        run: |
+          python -m pytest -q -rs backend/tests/test_evaluation_concurrency_postgres.py | tee /tmp/pg-tests.txt
+          grep -qE "^5 passed" /tmp/pg-tests.txt
 
   migrations:
     # Real PostgreSQL: upgrade, downgrade, upgrade again. Verifies JSONB/UUID/FK DDL for real.
