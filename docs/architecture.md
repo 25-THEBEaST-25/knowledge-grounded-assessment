@@ -343,7 +343,11 @@ the review commits first and the reprocess is refused with 409, or the claim com
 with 409. Text corrections and OCR confirmation are compare-and-sets that exclude `PROCESSING` too, so neither can
 land on answers about to be replaced. Processing runs in one transaction and ends the claim with `NEEDS_REVIEW` or
 `FAILED`. An unexpected exception is rolled back and the claim is set to `FAILED`. At startup, a submission left
-`PROCESSING` by a crashed process is set to `FAILED` ("interrupted") with its previous answers intact.
+`PROCESSING` by a crashed process is set to `FAILED` ("interrupted"); because processing commits only at the end,
+its deletions were rolled back and the previous answers are intact. Both recoveries assume a single Uvicorn worker:
+claims carry no owner, so with several workers recovery would release another worker's live claim (see
+[assessment-workflow.md](assessment-workflow.md#known-limitations-and-technical-debt)). A forced reprocess whose OCR
+fails is not a crash: its deletions are committed with `FAILED`, so the previous answers are gone.
 
 `EXTRACTED` and `EVALUATED` are declared in the model comment but never assigned. Publishing does
 not change the submission status; it sets `assessment_results.published = true`.
