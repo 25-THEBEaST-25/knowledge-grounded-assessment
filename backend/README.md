@@ -186,9 +186,9 @@ In the frontend, enter the keys in the connection bar on `/faculty/workflow` and
 | PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria |
 | POST | `/assessments/{id}/approve` | Approve materials and index them for RAG |
 | POST | `/assessments/{id}/submissions` | Upload an answer sheet: `roll_no`, `student_name`, `file` |
-| POST | `/submissions/{id}/process` | OCR and question mapping (`?force=`, `?sync=`) |
+| POST | `/submissions/{id}/process` | OCR and question mapping (`?force=`, `?sync=`); 409 if being evaluated, already processing, or (with `force`) already reviewed |
 | POST | `/submissions/{id}/confirm-ocr` | Faculty confirms the extracted text |
-| POST | `/submissions/{id}/evaluate` | Plan, retrieve, evaluate, score (`?force=`, `?sync=`); 422 if not extracted or OCR not confirmed |
+| POST | `/submissions/{id}/evaluate` | Plan, retrieve, evaluate, score (`?force=`, `?sync=`); 422 if not extracted or OCR not confirmed; 409 if already being evaluated or processed |
 | GET | `/submissions/{id}` | Full review view |
 | GET | `/submissions/{id}/page/{n}` | Answer-sheet page image |
 | PATCH | `/responses/{rid}/text` | Correct OCR text (resets OCR confirmation) |

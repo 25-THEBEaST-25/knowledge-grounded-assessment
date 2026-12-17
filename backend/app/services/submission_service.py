@@ -35,12 +35,32 @@ REVIEWED_REPROCESS_ERROR = ("Cannot reprocess: faculty have already reviewed ans
                             "correct its text on the review page, re-confirm the OCR and evaluate again.")
 
 
-class EvaluationInProgressError(SubmissionError):
-    """Refused because an evaluation of the submission is running (the API answers 409)."""
+class SubmissionBusyError(SubmissionError):
+    """Refused because another operation holds or just changed the submission (the API answers 409)."""
+
+
+class EvaluationInProgressError(SubmissionBusyError):
+    """Refused because an evaluation of the submission is running."""
+
+
+class ProcessingInProgressError(SubmissionBusyError):
+    """Refused because the answer sheet is being processed (OCR + segmentation)."""
 
 
 EVALUATING = "EVALUATING"
-_NOT_CLAIMABLE = ("UPLOADED", "PROCESSING", "FAILED", EVALUATING)
+PROCESSING = "PROCESSING"
+_NOT_CLAIMABLE = ("UPLOADED", PROCESSING, "FAILED", EVALUATING)
+PROCESS_DURING_EVALUATION_ERROR = (
+    "Not processed: this submission is being evaluated right now, and processing the answer sheet again would "
+    "replace the answers being marked. Nothing was changed. Wait until the evaluation finishes (status no longer "
+    "EVALUATING) and check its results on the review page. To extract the sheet again after that, process it "
+    "with force (refused once any answer has been reviewed).")
+PROCESSING_ALREADY_RUNNING_ERROR = (
+    "This answer sheet is already being processed. Nothing new was started. Wait until processing finishes "
+    "(status no longer PROCESSING), then review the extracted answers and confirm the OCR.")
+CORRECTION_DURING_PROCESSING_ERROR = (
+    "This answer was not changed: the answer sheet is being processed again right now, which replaces every "
+    "extracted answer. Wait until processing finishes, then correct the new text if needed and confirm the OCR.")
 CORRECTION_DURING_EVALUATION_ERROR = (
     "This answer was not changed: the submission is being evaluated right now. Wait until the evaluation "
     "finishes (status no longer EVALUATING), then save the correction again, re-confirm the OCR and evaluate.")
@@ -108,25 +128,74 @@ def _will_reextract(sub: m.Submission, force: bool) -> bool:
     return force or sub.status in ("UPLOADED", "FAILED")
 
 
-def ensure_can_process(db: Session, sub: m.Submission, *, force: bool = False) -> None:
-    """Raise ReviewedSubmissionError if processing would re-extract a submission faculty already reviewed.
-    Called by the API before scheduling background processing, so the refusal reaches the client."""
+def _has_reviews(db: Session, submission_id) -> bool:
+    return (db.query(m.HumanReview).join(m.StudentResponse)
+            .filter(m.StudentResponse.submission_id == submission_id).count()) > 0
+
+
+def _refuse_if_busy(status: str) -> None:
+    if status == EVALUATING:
+        raise EvaluationInProgressError(PROCESS_DURING_EVALUATION_ERROR)
+    if status == PROCESSING:
+        raise ProcessingInProgressError(PROCESSING_ALREADY_RUNNING_ERROR)
+
+
+def claim_processing(db: Session, submission_id, *, force: bool = False) -> bool:
+    """Atomically move the submission to PROCESSING before any work is scheduled; the caller commits on True
+    and must roll back on an exception. Returns False (nothing claimed, nothing to do) for an unforced request
+    on an already-extracted submission.
+
+    A compare-and-set on the submission row, the row claim_evaluation(), correct_response_text(),
+    confirm_ocr_review() and review_service.record_review() also write: it succeeds only if the status is still
+    the one read here, so an evaluation that started in between makes it match nothing. Raises
+    EvaluationInProgressError / ProcessingInProgressError / SubmissionBusyError (409), or
+    ReviewedSubmissionError (409) when re-extracting would delete faculty reviews."""
+    sub = db.get(m.Submission, submission_id)
+    if sub is None:
+        raise SubmissionError("Submission not found.")
+    observed = sub.status
+    _refuse_if_busy(observed)  # fast refusal: a plain read never waits on another writer's lock (SQLite)
     if not _will_reextract(sub, force):
-        return  # an unforced run on an extracted submission is a harmless skip
-    reviewed = (db.query(m.HumanReview).join(m.StudentResponse)
-                .filter(m.StudentResponse.submission_id == sub.id).count())
-    if reviewed:
+        return False  # an unforced run on an extracted submission is a harmless skip
+    won = db.execute(
+        update(m.Submission)
+        .where(m.Submission.id == sub.id, m.Submission.status == observed)
+        .values(status=PROCESSING, error=None, ocr_review_confirmed=False)  # new text must be confirmed again
+        .execution_options(synchronize_session=False)
+    ).rowcount == 1
+    db.refresh(sub)
+    if not won:  # something committed between our read and our update: report what it was
+        _refuse_if_busy(sub.status)
+        if _has_reviews(db, sub.id):
+            raise ReviewedSubmissionError(REVIEWED_REPROCESS_ERROR)
+        raise SubmissionBusyError("The submission changed while processing was starting. Nothing was changed; "
+                                  "reload the page and try again.")
+    # Checked after the update: the row is now ours (PostgreSQL row lock / SQLite write lock), and a review
+    # committed before it is visible to this new statement. A review arriving later sees PROCESSING and is refused.
+    if _has_reviews(db, sub.id):
         raise ReviewedSubmissionError(REVIEWED_REPROCESS_ERROR)
+    return True
 
 
 def process_submission(db: Session, submission_id, *, ocr_fn: Callable[[bytes], OCRResult] = extract_text,
                        force: bool = False, actor: str = "system") -> Dict:
-    """OCR + segmentation + response creation. Idempotent: an already-extracted submission is left
-    alone unless force=True (and force is refused once faculty have reviewed any answer)."""
+    """Claim and process in one transaction (caller commits). Idempotent: an already-extracted submission is
+    left alone unless force=True, which is refused once faculty have reviewed any answer."""
+    if not claim_processing(db, submission_id, force=force):
+        return {"status": db.get(m.Submission, submission_id).status, "skipped": True}
+    return run_claimed_processing(db, submission_id, ocr_fn=ocr_fn, actor=actor)
+
+
+def run_claimed_processing(db: Session, submission_id, *, ocr_fn: Callable[[bytes], OCRResult] = extract_text,
+                           actor: str = "system") -> Dict:
+    """OCR + segmentation + response creation for a submission claimed with claim_processing(); the caller
+    commits. Ends the claim: NEEDS_REVIEW on success, FAILED (with the reason) on a recorded failure. An
+    unexpected exception leaves PROCESSING for the caller to mark FAILED after rolling back."""
     sub = db.get(m.Submission, submission_id)
-    if not _will_reextract(sub, force):
-        return {"status": sub.status, "skipped": True}
-    ensure_can_process(db, sub, force=force)
+    if sub is None or sub.status != PROCESSING:
+        raise SubmissionError("Processing was not claimed for this submission.")
+    if _has_reviews(db, sub.id):  # defence in depth: reviews are refused while PROCESSING
+        raise ReviewedSubmissionError(REVIEWED_REPROCESS_ERROR)
     existing = db.query(m.StudentResponse).filter_by(submission_id=sub.id)
     has_existing = existing.count() > 0
 
@@ -145,8 +214,7 @@ def process_submission(db: Session, submission_id, *, ocr_fn: Callable[[bytes], 
             db.delete(r)
         db.flush()
 
-    sub.status, sub.error = "PROCESSING", None
-    sub.ocr_review_confirmed = False  # new extracted text must be confirmed by faculty again
+    sub.ocr_review_confirmed = False  # already reset by the claim; kept so this transaction asserts it too
     subqs = [sq for q in db.query(m.Question).filter_by(assessment_id=sub.assessment_id) for sq in q.subquestions if sq.approved]
     expected = [sq.full_id for sq in subqs]
     agg: Dict[str, Dict] = {}
@@ -197,25 +265,33 @@ def process_submission(db: Session, submission_id, *, ocr_fn: Callable[[bytes], 
 
 
 
+def _refuse_correction_if_busy(status: Optional[str]) -> None:
+    if status == EVALUATING:
+        raise EvaluationInProgressError(CORRECTION_DURING_EVALUATION_ERROR)
+    if status == PROCESSING:
+        raise ProcessingInProgressError(CORRECTION_DURING_PROCESSING_ERROR)
+
+
 def correct_response_text(db: Session, response_id, text: str, actor: str) -> m.StudentResponse:
     """Review path for uncertain OCR: faculty fixes extracted text; original OCR is kept in the audit log."""
     r = db.get(m.StudentResponse, response_id)
     if r is None:
         raise SubmissionError("response not found")
     # Fast refusal: a plain read never waits on a running evaluation's write lock (SQLite).
-    if db.scalar(select(m.Submission.status).where(m.Submission.id == r.submission_id)) == EVALUATING:
-        raise EvaluationInProgressError(CORRECTION_DURING_EVALUATION_ERROR)
-    # Authoritative check: compare-and-set on the submission row, the same row claim_evaluation() sets.
-    # Whichever of the two commits first wins: a correction resets the OCR confirmation, so a later
-    # claim is refused; a committed claim makes this update match nothing, so the correction is refused.
+    _refuse_correction_if_busy(db.scalar(select(m.Submission.status).where(m.Submission.id == r.submission_id)))
+    # Authoritative check: compare-and-set on the submission row, the same row claim_evaluation() and
+    # claim_processing() set. Whichever commits first wins: a correction resets the OCR confirmation, so a later
+    # evaluation claim is refused; a committed claim makes this update match nothing, so the correction is refused
+    # (a reprocess would delete the corrected answer, an evaluation would score the old text).
     unclaimed = db.execute(
         update(m.Submission)
-        .where(m.Submission.id == r.submission_id, m.Submission.status != EVALUATING)
+        .where(m.Submission.id == r.submission_id, m.Submission.status.not_in((EVALUATING, PROCESSING)))
         .values(ocr_review_confirmed=False)
         .execution_options(synchronize_session=False)
     ).rowcount
     if unclaimed != 1:
-        raise EvaluationInProgressError(CORRECTION_DURING_EVALUATION_ERROR)
+        _refuse_correction_if_busy(db.scalar(select(m.Submission.status).where(m.Submission.id == r.submission_id)))
+        raise SubmissionBusyError("The submission changed while saving the correction; reload and try again.")
 
     audit.log(
         db,
@@ -241,16 +317,26 @@ def correct_response_text(db: Session, response_id, text: str, actor: str) -> m.
 
 
 
+_CONFIRMABLE = ("EXTRACTED", "NEEDS_REVIEW", "EVALUATED")
+
+
+def _refuse_confirmation(status: str) -> None:
+    if status == EVALUATING:
+        raise EvaluationInProgressError("This submission is being evaluated right now. Wait for the evaluation "
+                                        "to finish before confirming the OCR review.")
+    if status == PROCESSING:
+        raise ProcessingInProgressError("The answer sheet is being processed right now. Wait until processing "
+                                        "finishes, then review the newly extracted answers and confirm the OCR.")
+    if status not in _CONFIRMABLE:
+        raise SubmissionError("Submission must be extracted before OCR review can be confirmed.")
+
+
 def confirm_ocr_review(db: Session, submission_id, actor: str) -> m.Submission:
     """Record faculty confirmation that all extracted answers were reviewed."""
     sub = db.get(m.Submission, submission_id)
     if sub is None:
         raise SubmissionError("Submission not found.")
-    if sub.status == EVALUATING:
-        raise EvaluationInProgressError("This submission is being evaluated right now. Wait for the evaluation "
-                                        "to finish before confirming the OCR review.")
-    if sub.status not in ("EXTRACTED", "NEEDS_REVIEW", "EVALUATED"):
-        raise SubmissionError("Submission must be extracted before OCR review can be confirmed.")
+    _refuse_confirmation(sub.status)
 
     responses = db.query(m.StudentResponse).filter_by(
         submission_id=sub.id
@@ -258,7 +344,18 @@ def confirm_ocr_review(db: Session, submission_id, actor: str) -> m.Submission:
     if not responses:
         raise SubmissionError("No extracted answers are available to review.")
 
-    sub.ocr_review_confirmed = True
+    # Compare-and-set, like the claims: a reprocess or evaluation claimed after the read above makes this match
+    # nothing, so a confirmation can never land on freshly extracted text nobody has looked at.
+    confirmed = db.execute(
+        update(m.Submission)
+        .where(m.Submission.id == sub.id, m.Submission.status.in_(_CONFIRMABLE))
+        .values(ocr_review_confirmed=True)
+        .execution_options(synchronize_session=False)
+    ).rowcount == 1
+    db.refresh(sub)
+    if not confirmed:
+        _refuse_confirmation(sub.status)
+        raise SubmissionBusyError("The submission changed while confirming; reload and try again.")
     audit.log(
         db,
         actor,
@@ -274,7 +371,11 @@ def ensure_ready_for_evaluation(sub: Optional[m.Submission]) -> None:
     Called by the API before scheduling background evaluation, so a refusal reaches the client."""
     if sub is None:
         raise SubmissionError("Submission not found.")
-    if sub.status in ("UPLOADED", "PROCESSING", "FAILED"):
+    if sub.status == PROCESSING:
+        raise ProcessingInProgressError("Not evaluated: the answer sheet is being processed right now. Wait until "
+                                        "processing finishes, review the extracted answers and confirm the OCR, "
+                                        "then evaluate.")
+    if sub.status in ("UPLOADED", "FAILED"):
         raise SubmissionError("Submission has not been extracted yet.")
     if not sub.ocr_review_confirmed:
         raise SubmissionError(
@@ -349,7 +450,15 @@ def _release_evaluation(session_factory, submission_id) -> None:
     claim so the submission stays correctable, then re-raise."""
     try:
         with session_factory() as db:
-            db.get(m.Submission, submission_id).status = "NEEDS_REVIEW"  # recompute sets the real status
+            # Compare-and-set: release only a claim this run still holds (recompute sets the real status).
+            held = db.execute(update(m.Submission)
+                              .where(m.Submission.id == submission_id, m.Submission.status == EVALUATING)
+                              .values(status="NEEDS_REVIEW")
+                              .execution_options(synchronize_session=False)).rowcount == 1
+            if not held:  # only possible if the claim was released elsewhere (e.g. by another process's startup)
+                logger.warning("Evaluation of submission %s ended without its claim; its status was left as is",
+                               submission_id)
+                return
             review_service.recompute_submission_result(db, submission_id)
             db.commit()
     except Exception:
@@ -372,5 +481,22 @@ def release_interrupted_evaluations(session_factory) -> int:
             sub.status = "NEEDS_REVIEW"  # recompute sets the real status
             review_service.recompute_submission_result(db, sub.id)
             audit.log(db, "system", "submission.evaluation_interrupted", "submission", sub.id, {})
+        db.commit()
+        return len(stuck)
+
+
+INTERRUPTED_PROCESSING_ERROR = ("Processing was interrupted by a server restart; the previously extracted answers "
+                                "were kept. Click Retry to extract the answer sheet again.")
+
+
+def release_interrupted_processing(session_factory) -> int:
+    """Called once at startup: a submission still PROCESSING was claimed by a request whose processing died with
+    the previous process. Processing runs in one transaction, so its partial work was rolled back and the earlier
+    answers are intact; mark it FAILED so faculty can retry (FAILED is re-extracted without force)."""
+    with session_factory() as db:
+        stuck = db.query(m.Submission).filter_by(status=PROCESSING).all()
+        for sub in stuck:
+            sub.status, sub.error = "FAILED", INTERRUPTED_PROCESSING_ERROR
+            audit.log(db, "system", "submission.processing_interrupted", "submission", sub.id, {})
         db.commit()
         return len(stuck)

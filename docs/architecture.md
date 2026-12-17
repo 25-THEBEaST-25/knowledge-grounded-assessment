@@ -314,8 +314,9 @@ stateDiagram-v2
     [*] --> UPLOADED: answer sheet uploaded
     UPLOADED --> PROCESSING: process
     PROCESSING --> NEEDS_REVIEW: OCR and mapping done
-    PROCESSING --> FAILED: OCR unavailable, invalid image or missing file
-    FAILED --> PROCESSING: retry with force
+    PROCESSING --> FAILED: OCR unavailable, invalid image, missing file, unexpected error or restart recovery
+    FAILED --> PROCESSING: retry
+    NEEDS_REVIEW --> PROCESSING: process with force (refused once any answer is reviewed)
     NEEDS_REVIEW --> EVALUATING: faculty confirms OCR, then evaluate
     EVALUATING --> NEEDS_REVIEW: run ends (every answer done, failed or blocked) or restart recovery
     NEEDS_REVIEW --> FINAL: every answer reviewed
@@ -329,7 +330,20 @@ correction does the matching compare-and-set (`UPDATE ... SET ocr_review_confirm
 422 "confirm the OCR" or a 409 "being evaluated". A second evaluation request gets 409, so a duplicate run is never
 scheduled. The run releases the claim in a `finally` block, and the server releases claims left by a crashed process
 at startup. As a second safeguard, each answer's text is re-read with `SELECT ... FOR UPDATE` just before its scores
-are stored. If it changed, that answer's result is rolled back.
+are stored. If it changed, that answer's result is rolled back. The run's release is itself a compare-and-set
+(`WHERE status = 'EVALUATING'`), so it never overwrites a status it no longer holds.
+
+`PROCESSING` is a claim of the same kind. `POST /submissions/{id}/process` takes it with `UPDATE ... SET
+status = 'PROCESSING', ocr_review_confirmed = false WHERE status = <the status it just read>` and commits it before
+anything is scheduled. An evaluation claimed in between makes the update match nothing. A request that finds the
+submission `EVALUATING` or `PROCESSING` gets 409, forced or not, and no background task is scheduled. Unforced
+requests for an extracted submission are a no-op (`202`, `skipped`). Reviews are checked after the update, while
+the row is held. Recording a review takes the same row first (`UPDATE ... WHERE status <> 'PROCESSING'`). So either
+the review commits first and the reprocess is refused with 409, or the claim commits first and the review is refused
+with 409. Text corrections and OCR confirmation are compare-and-sets that exclude `PROCESSING` too, so neither can
+land on answers about to be replaced. Processing runs in one transaction and ends the claim with `NEEDS_REVIEW` or
+`FAILED`. An unexpected exception is rolled back and the claim is set to `FAILED`. At startup, a submission left
+`PROCESSING` by a crashed process is set to `FAILED` ("interrupted") with its previous answers intact.
 
 `EXTRACTED` and `EVALUATED` are declared in the model comment but never assigned. Publishing does
 not change the submission status; it sets `assessment_results.published = true`.
@@ -644,7 +658,8 @@ Request handling conventions in `api/assessments.py`:
 | Missing or wrong API key | HTTP 401; HTTP 503 if keys are not configured on the server |
 | OCR engine not installed, invalid image | Submission `FAILED` with a message; **Retry** reprocesses |
 | Stored answer sheet missing or path invalid | Submission `FAILED` with recovery guidance; re-uploading the identical file restores it |
-| Unexpected exception in background processing | Logged; a submission stuck in `PROCESSING` is set to `FAILED` ("retry") |
+| Unexpected exception in background processing | Logged; the claim is released by setting the submission to `FAILED` ("retry") |
+| Process requested while the submission is `EVALUATING` or already `PROCESSING` | HTTP 409, checked atomically **before** anything is scheduled; nothing changes |
 | Reference document unreadable at approval | HTTP 422; nothing is approved and nothing is indexed |
 | Gemini unavailable or invalid output | Evaluation task `FAILED`; response scored 0 and flagged `EVALUATOR_FAILED`; mandatory review (see [assessment-workflow.md](assessment-workflow.md#gemini-failure-and-why-faculty-must-intervene)) |
 | Qdrant or embeddings unavailable | Retrieval `UNAVAILABLE`; evaluation continues without context and says so |
