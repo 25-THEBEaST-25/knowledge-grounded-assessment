@@ -225,13 +225,15 @@ If PaddleOCR cannot be loaded at all, the run stops with status 2 instead of fai
 
 - **No validation has been done.** The repository contains no faculty-verified handwriting. Test fixtures check
   the benchmark's mechanics only.
-- **Phone photos are currently OCR'd in the wrong orientation.** Running the benchmark against
-  `backend/handwriting_test.JPG` showed that `ocr_service.decode_image` ignores the EXIF orientation tag.
-  Phones store that photo's pixels sideways (orientation 6), so PaddleOCR reads rotated text and produces mostly
-  noise. An upright copy of the same photo is read largely correctly. Until the decoder applies EXIF
-  orientation, a validation run would measure this bug on every tagged phone photo. It should be fixed (a
-  separate change to production OCR) before collecting validation figures, or the sheets must be scanned or
-  exported upright.
+- **Page orientation.** Phone cameras often store a photo's pixels sideways and record the rotation in the EXIF
+  orientation tag. The first real benchmark run found that `ocr_service.decode_image` ignored that tag, so
+  `backend/handwriting_test.JPG` (orientation 6) reached PaddleOCR sideways and was read as noise.
+  `decode_image` now applies the tag before OCR (`backend/tests/test_exif_orientation.py`), and that photo
+  is read upright. What remains:
+  - a page with no orientation tag that is itself sideways or upside down (a scan or PDF page fed in the
+    wrong way, or a photo whose tag was stripped) is still read as stored, because PaddleOCR's document
+    orientation classifier is switched off in `ocr_service`;
+  - benchmark reports produced before this fix are not comparable with later ones for tagged photos.
 - **Sample size and selection.** 30–50 sheets from one course, one institution and one term give wide uncertainty
   and may not represent other handwriting styles, subjects (diagrams, equations, code) or paper and ink.
 - **Ground-truth quality.** Transcription is itself error-prone, and illegible words force judgement calls.
@@ -255,7 +257,8 @@ If PaddleOCR cannot be loaded at all, the run stops with status 2 instead of fai
 The goal for the final-year report is a validation on **30–50 genuine answer sheets with faculty-verified
 transcriptions**. None of the following has been done yet:
 
-1. Fix the EXIF orientation handling above, or capture every sheet upright, before taking any measurement.
+1. Make sure every sheet without an EXIF orientation tag (scans, PDFs, edited photos) is stored upright, and
+   run the benchmark with a version that applies the EXIF tag (see Page orientation above).
 2. Get approval for collecting answer sheets, and consent from the students. Plan anonymization (cropping
    identity areas) before any sheet leaves the department.
 3. Collect sheets that cover the real variation: several writers, scans and phone photos, single and
