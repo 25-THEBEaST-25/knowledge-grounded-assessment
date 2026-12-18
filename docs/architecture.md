@@ -419,7 +419,10 @@ Processing (`process_submission`):
    pages), mapping confidence (minimum), page and bbox regions, and review reasons:
    - `ANSWER_NOT_FOUND` — no text was mapped to this subquestion.
    - `LOW_OCR_CONFIDENCE` — below `CONF_OCR_FLAG` (default 0.80).
-   - `UNCERTAIN_QUESTION_MAPPING` — below `CONF_REVIEW_RECOMMENDED` (default 0.75).
+   - `UNCERTAIN_QUESTION_MAPPING` — below `CONF_REVIEW_RECOMMENDED` (default 0.75). When any approved
+     subquestion is not found on the sheet, every detected answer's mapping confidence is capped at 0.5,
+     because a lost marker leaves that answer's text inside another one (`answer_mapping.AnswerSheetMapper`,
+     shared with the handwriting benchmark).
 7. The submission moves to `NEEDS_REVIEW`. Evaluation does **not** start until faculty confirm the OCR.
 
 ---

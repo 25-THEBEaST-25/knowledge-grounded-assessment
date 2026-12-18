@@ -265,6 +265,10 @@ python -m pytest backend/tests/test_assessment_workflow.py -q
 - Gemini, PaddleOCR and embeddings are faked, and database tests use a temporary SQLite file, so no keys,
   Docker or network are needed.
 - `backend/tests/conftest.py` sets `SNAPTIX_SKIP_DOTENV=1`, so your `.env` is never loaded by tests.
+- `test_handwriting_benchmark_paddle.py` runs the real PaddleOCR engine and is skipped unless
+  `SNAPTIX_RUN_PADDLE_TESTS=1` is set in an environment with `paddleocr` installed.
+- The handwriting validation benchmark (`python -m backend.benchmarks.handwriting`) is documented in
+  [docs/handwriting-validation.md](../docs/handwriting-validation.md).
 - CI (`.github/workflows/ci.yml`) runs the suite on Python 3.13 without PaddlePaddle/PaddleOCR, runs the
   migrations against PostgreSQL 16, and runs frontend lint and build.
 
