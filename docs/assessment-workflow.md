@@ -133,7 +133,7 @@ Implemented in `submission_service.process_submission`, using `ocr_service` (Pad
 | --- | --- |
 | `text` | Mapped answer text (joined across pages) |
 | `ocr_confidence` | Mean OCR confidence of the answer's lines across pages |
-| `mapping_confidence` | Minimum mapping confidence across pages |
+| `mapping_confidence` | Minimum mapping confidence across pages, capped at 0.5 when an expected subquestion was not found (below) |
 | `region_ref` | `{"regions": [{"page": n, "bbox": [...]}]}` |
 | `needs_review`, `review_reasons` | See below |
 
@@ -142,6 +142,15 @@ Implemented in `submission_service.process_submission`, using `ocr_service` (Pad
 | `ANSWER_NOT_FOUND` | No text mapped to the subquestion | — |
 | `LOW_OCR_CONFIDENCE` | `ocr_confidence < CONF_OCR_FLAG` | 0.80 |
 | `UNCERTAIN_QUESTION_MAPPING` | `mapping_confidence < CONF_REVIEW_RECOMMENDED` | 0.75 |
+
+**Missing question markers.** Answers are split at markers such as `Q1(b)`. If a marker is not read (faint
+ink, an OCR error, or a student who left it out), that answer's text stays inside the answer before it and the
+subquestion is reported `ANSWER_NOT_FOUND`. The extracted text cannot show whether the student skipped the
+question or the marker was lost, or where the absorbed answer starts, so nothing is moved or guessed. Instead,
+when any approved subquestion is not found anywhere on the sheet, every detected answer on that sheet has its
+`mapping_confidence` capped at 0.5 and is flagged `UNCERTAIN_QUESTION_MAPPING`. Marks are not affected. A
+genuinely skipped question therefore also flags the other answers for review: the cost of never presenting a
+possibly merged answer as a confident match (`answer_mapping.AnswerSheetMapper`).
 
 Low confidence is **flagged, never penalised**: it routes the answer to review. Because OCR confirmation is
 mandatory for the whole submission, every extracted answer is seen by faculty before evaluation regardless
