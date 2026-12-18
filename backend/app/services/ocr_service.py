@@ -169,8 +169,9 @@ def _same_row(a: OCRLine, b: OCRLine, min_overlap: float) -> bool:
     return h_overlap <= 0
 
 
-def order_lines(lines: List[OCRLine], min_overlap: float = 0.5) -> List[OCRLine]:
-    """Sort OCR lines into reading order: top-to-bottom, then left-to-right."""
+def group_rows(lines: List[OCRLine], min_overlap: float = 0.5) -> List[List[OCRLine]]:
+    """Group OCR boxes into visual rows, top to bottom, each row left to right. PaddleOCR often
+    detects one handwritten line as several boxes; this is the grouping ``order_lines`` reads in."""
     if not lines:
         return []
 
@@ -184,10 +185,12 @@ def order_lines(lines: List[OCRLine], min_overlap: float = 0.5) -> List[OCRLine]
             rows[-1].append(line)
         else:
             rows.append([line])
-    ordered: List[OCRLine] = []
-    for row in rows:
-        ordered.extend(sorted(row, key=lambda l: l.bbox[0]))
-    return ordered
+    return [sorted(row, key=lambda l: l.bbox[0]) for row in rows]
+
+
+def order_lines(lines: List[OCRLine], min_overlap: float = 0.5) -> List[OCRLine]:
+    """Sort OCR lines into reading order: top-to-bottom, then left-to-right."""
+    return [line for row in group_rows(lines, min_overlap) for line in row]
 
 
 def build_result(lines: List[OCRLine], engine: str, image: Optional[np.ndarray] = None) -> OCRResult:

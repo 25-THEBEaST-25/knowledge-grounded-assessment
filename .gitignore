@@ -82,6 +82,10 @@ npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
 
+# Handwriting benchmark: real answer sheets and generated reports stay local (student data)
+datasets/handwriting/
+benchmark-results/
+
 # Local assessment module state
 storage/
 snaptix_dev.db

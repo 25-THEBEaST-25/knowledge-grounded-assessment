@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from backend.app.db import models as m
 from backend.app.db.session import new_session
 from backend.app.main import app
-from backend.app.services import ocr_service, submission_service as subs
+from backend.app.services import answer_mapping, ocr_service, submission_service as subs
 from backend.tests.assessment_helpers import GOOD_SHEET, FakeOCR
 from backend.tests.test_assessment_workflow import F, env, run, setup_assessment, submit  # noqa: F401  (env is a fixture)
 from backend.tests.test_evaluation_correction_concurrency import (
@@ -350,7 +350,7 @@ def test_unexpected_processing_crash_marks_failed_and_retry_works(env, monkeypat
     def boom(*a, **kw):
         raise RuntimeError("segmenter bug")
     with monkeypatch.context() as patched:
-        patched.setattr(subs, "segment_answers", boom)
+        patched.setattr(answer_mapping, "segment_answers", boom)  # the segmenter processing runs
         _process(sid, **params)
 
     view = _view(env, sid)

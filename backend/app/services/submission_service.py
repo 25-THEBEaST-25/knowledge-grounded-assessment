@@ -13,8 +13,7 @@ from backend.app.services import audit, orchestrator, policy, review_service, st
 from backend.app.services.materials_service import max_upload_bytes
 from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text
 from backend.app.services.pdf_utils import render_pdf_pages
-from backend.app.services.pipeline_service import build_answer_evidence
-from backend.app.services.segmentation_service import normalize_question_id, segment_answers
+from backend.app.services.answer_mapping import AnswerSheetMapper
 
 logger = logging.getLogger(__name__)
 
@@ -217,46 +216,33 @@ def run_claimed_processing(db: Session, submission_id, *, ocr_fn: Callable[[byte
     sub.ocr_review_confirmed = False  # already reset by the claim; kept so this transaction asserts it too
     subqs = [sq for q in db.query(m.Question).filter_by(assessment_id=sub.assessment_id) for sq in q.subquestions if sq.approved]
     expected = [sq.full_id for sq in subqs]
-    agg: Dict[str, Dict] = {}
+    mapper = AnswerSheetMapper(expected)
     page_confs: List[float] = []
     try:
         for page_no, img in enumerate(_pages(sub, content), start=1):
             ocr = ocr_fn(img)
             page_confs.append(ocr.mean_confidence)
-            seg_result = segment_answers(ocr.text, expected_question_ids=expected)
-            evidence = build_answer_evidence(seg_result.segments, ocr)
-            for seg in seg_result.segments:
-                key = normalize_question_id(seg.question_id)
-                ev = evidence.get(key.lower())
-                a = agg.setdefault(key, {"texts": [], "ocr": [], "mapping": [], "regions": [], "detected": False})
-                if seg.detected and seg.text.strip():
-                    a["detected"] = True
-                    a["texts"].append(seg.text.strip())
-                    a["ocr"].append(ev.ocr_confidence if ev else ocr.mean_confidence)
-                    a["mapping"].append(seg.mapping_confidence)
-                    if ev and ev.bbox:
-                        a["regions"].append({"page": page_no, "bbox": ev.bbox})
+            mapper.add_page(page_no, ocr)
     except (OCRUnavailableError, InvalidImageError, ValueError) as exc:
         sub.status, sub.error = "FAILED", str(exc)[:500]  # honest failure; retry later via process(force)
         audit.log(db, actor, "submission.failed", "submission", sub.id, {"error": sub.error})
         return {"status": "FAILED", "error": sub.error}
 
+    answers = mapper.answers()
     for sq in subqs:
-        a = agg.get(sq.full_id)
-        if not a or not a["detected"]:
+        a = answers.get(sq.full_id)
+        if a is None:
             db.add(m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text="", detected=False,
                                      needs_review=True, review_reasons=["ANSWER_NOT_FOUND"]))
             continue
-        ocr_c = round(sum(a["ocr"]) / len(a["ocr"]), 4)
-        map_c = round(min(a["mapping"]), 4)
         reasons = []
-        if ocr_c < policy.ocr_flag_threshold():
+        if a.ocr_confidence < policy.ocr_flag_threshold():
             reasons.append("LOW_OCR_CONFIDENCE")
-        if map_c < policy.review_threshold():
+        if a.mapping_confidence < policy.review_threshold():
             reasons.append("UNCERTAIN_QUESTION_MAPPING")
-        db.add(m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text="\n".join(a["texts"]), detected=True,
-                                 ocr_confidence=ocr_c, mapping_confidence=map_c,
-                                 region_ref={"regions": a["regions"]}, needs_review=bool(reasons), review_reasons=reasons))
+        db.add(m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text=a.text, detected=True,
+                                 ocr_confidence=a.ocr_confidence, mapping_confidence=a.mapping_confidence,
+                                 region_ref={"regions": a.regions}, needs_review=bool(reasons), review_reasons=reasons))
     sub.ocr_confidence = round(sum(page_confs) / len(page_confs), 4) if page_confs else 0.0
     sub.status = "NEEDS_REVIEW"
     audit.log(db, actor, "submission.extracted", "submission", sub.id, {"pages": len(page_confs), "subquestions": len(subqs)})
