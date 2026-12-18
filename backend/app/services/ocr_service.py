@@ -74,8 +74,40 @@ class OCRBackend(Protocol):
     def extract(self, image_bytes: bytes) -> OCRResult: ...
 
 
+EXIF_ORIENTATION_TAG = 0x0112
+# EXIF orientation -> the transpose that turns the stored pixels upright (the same table as
+# PIL.ImageOps.exif_transpose). 1 means already upright; 2, 4, 5 and 7 are mirrored variants.
+_ORIENTATION_TRANSPOSE = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+
+
+def _exif_orientation(img: Image.Image) -> int:
+    """The image's EXIF orientation (1-8), or 1 when it has none or it cannot be read.
+
+    Phone cameras usually store the sensor's pixels as captured and record the rotation needed to
+    view them upright in this tag; image viewers and browsers apply it, but Pillow does not.
+    Malformed EXIF never fails the upload: the pixels are then used as stored, as before."""
+    try:
+        value = img.getexif().get(EXIF_ORIENTATION_TAG)
+    except Exception:  # corrupt EXIF block: Pillow can raise several exception types here
+        logger.warning("Ignoring unreadable EXIF metadata; using the image as stored.")
+        return 1
+    return value if isinstance(value, int) and value in _ORIENTATION_TRANSPOSE else 1
+
+
 def decode_image(image_bytes: bytes) -> np.ndarray:
-    """Decode uploaded bytes into an RGB ``numpy`` array (H, W, 3) safely."""
+    """Decode uploaded bytes into an upright RGB ``numpy`` array (H, W, 3) safely.
+
+    The EXIF orientation tag is applied, so OCR sees the page the way a viewer displays it. This
+    happens only to the decoded pixels in memory: the uploaded bytes, the stored file and the OCR
+    cache key (a hash of those bytes) are untouched, and nothing is re-encoded."""
     if not image_bytes:
         raise InvalidImageError("Uploaded image data is empty.")
     try:
@@ -91,7 +123,9 @@ def decode_image(image_bytes: bytes) -> np.ndarray:
                 raise InvalidImageError(
                     f"Image total pixels ({width * height}) exceed maximum limit ({MAX_IMAGE_PIXELS})."
                 )
-            return np.asarray(img.convert("RGB"))
+            rgb = img.convert("RGB")
+            transpose = _ORIENTATION_TRANSPOSE.get(_exif_orientation(img))
+            return np.asarray(rgb.transpose(transpose) if transpose is not None else rgb)
     except InvalidImageError:
         raise
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
