@@ -21,6 +21,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -29,6 +30,7 @@ from backend.app.api.evaluation import router as evaluation_router
 from backend.app.api.handwritten import router as handwritten_router
 from backend.app.api.materials import router as materials_router
 from backend.app.db.session import new_session
+from backend.app.http_limits import BodySizeLimitMiddleware, SecurityHeadersMiddleware
 from backend.app.services import submission_service
 
 logger = logging.getLogger(__name__)
@@ -72,6 +74,12 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request, exc: RequestValidationError):
+    """FastAPI's default 422 without the submitted values: echoing Infinity or NaN back is itself a server error."""
+    return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]}, status_code=422)
+
+
 class UnhandledErrorMiddleware:
     """Answer an unhandled exception with a generic JSON 500 from inside CORSMiddleware. Starlette's own 500 is
     sent outside it, without CORS headers, so the browser hides it and the UI reports the backend as unreachable.
@@ -98,6 +106,8 @@ class UnhandledErrorMiddleware:
 
 
 app.add_middleware(UnhandledErrorMiddleware)
+app.add_middleware(BodySizeLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(  # added last, so it wraps the middleware above
     CORSMiddleware,
     allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:3000").split(","),

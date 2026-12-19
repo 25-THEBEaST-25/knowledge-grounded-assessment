@@ -122,7 +122,7 @@ Student portal tagged "Real evaluation" instead of "Demo data".
 
 ## Tech Stack
 
-- **Framework**: Next.js 16.2.12
+- **Framework**: Next.js 16.4.6
 - **UI Library**: React 19.2.4
 - **Styling**: Tailwind CSS 4
 - **Language**: TypeScript 5
