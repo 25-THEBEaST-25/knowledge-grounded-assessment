@@ -93,7 +93,7 @@ they are **not** part of the 12-step workflow.
 
 ## 2. Frontend architecture
 
-**Stack:** Next.js 16.2.12 (App Router), React 19.2.4, TypeScript 5, Tailwind CSS 4, `lucide-react`
+**Stack:** Next.js 16.4.6 (App Router), React 19.2.4, TypeScript 5, Tailwind CSS 4, `lucide-react`
 icons. There are no other runtime dependencies (see `frontend/package.json`).
 
 ### 2.1 Route map
@@ -566,7 +566,8 @@ identity**.
 | Student | `Authorization: Bearer <STUDENT_API_KEY>`, required `X-Student-Roll: <roll>` | Self-declared roll number |
 
 - Keys are compared with `hmac.compare_digest`.
-- If `FACULTY_API_KEY` or `STUDENT_API_KEY` is unset, protected endpoints **fail closed** with HTTP 503.
+- If `FACULTY_API_KEY` or `STUDENT_API_KEY` is unset, still a `change-me` placeholder, or equal to the other,
+  protected endpoints **fail closed** with HTTP 503.
 - A wrong or missing key returns HTTP 401.
 - Every `/assessments`, `/submissions`, `/responses`, `/handwritten`, `/materials` and `/evaluation` route
   requires the faculty role. `/students/me/results` requires the student role. `/` and `/health` are public.
@@ -576,6 +577,9 @@ Because the student roll is self-declared, anyone holding the student key can re
 results for any roll number. This is acceptable for a demonstration, not for deployment; see §14.
 
 The frontend stores keys in `localStorage` through the connection bar. CORS is restricted to `CORS_ORIGINS`.
+
+Request size limits, response headers, limits on hostile files, remaining risks and deployment recommendations are in
+[security.md](security.md).
 
 ---
 
@@ -666,6 +670,7 @@ Request handling conventions in `api/assessments.py`:
 | Replacing a rubric already used for grading (`RubricInUseError`) | HTTP 409; grades and reviews are preserved |
 | Unknown or malformed IDs | HTTP 404 |
 | Missing or wrong API key | HTTP 401; HTTP 503 if keys are not configured on the server |
+| Request body above twice `MAX_UPLOAD_MB` | HTTP 413, before the body is parsed or the key is checked |
 | OCR engine not installed, invalid image | Submission `FAILED` with a message; **Retry** reprocesses |
 | Stored answer sheet missing or path invalid | Submission `FAILED` with recovery guidance; re-uploading the identical file restores it |
 | Unexpected exception in background processing | Logged; the claim is released by setting the submission to `FAILED` ("retry") |
