@@ -19,7 +19,7 @@ google-genai==2.20.0
 
 # Faculty material ingestion (POST /materials/*): text extraction from
 # uploaded model-answer/question-paper documents. TXT needs neither.
-pypdf==6.18.0
+pypdf==6.21.4
 python-docx==1.2.0
 
 # Handwritten OCR pipeline (POST /handwritten/*)
@@ -27,16 +27,13 @@ python-docx==1.2.0
 # default in ocr_service because paddle 3.3.x fails on the PP-OCRv6 models with it.
 paddlepaddle==3.3.1
 paddleocr==3.7.0
-pillow>=11.0,<13
+# Pillow decodes uploaded images. 13.0.0 fixes the advisories in 12.x and needs Python 3.11+ (as numpy 2.3.5 does).
+pillow>=13.0.0,<14
 
-# Security and platform dependencies
-bcrypt==5.0.0
-mlx==0.31.1
 numpy==2.3.5
-openvino==2026.0.0
-openvino-telemetry==2025.2.0
-packaging==26.0
-wheel==0.46.3
+
+# Not imported here: google-genai pulls it in through google-auth. Pinned because 0.6.4 and older have advisories.
+pyasn1==0.6.5
 
 # Assessment module: persistence, migrations, RAG, PDF rendering
 SQLAlchemy==2.0.54
