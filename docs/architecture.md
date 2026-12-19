@@ -408,6 +408,8 @@ Processing (`process_submission`):
 2. Render each PDF page to an image (a single image is one page).
 3. **OCR** each page with `ocr_service.extract_text` (PaddleOCR 3.x):
    - The engine is imported lazily; if PaddleOCR is not installed, an `OCRUnavailableError` is raised.
+   - The EXIF orientation tag (set by phone cameras) is applied to the decoded pixels, so OCR reads the page
+     upright; the stored file is not changed (`ocr_service.decode_image`).
    - Preprocessing applies only to the copy sent to OCR: upscaling (`OCR_UPSCALE`, `OCR_TARGET_LONG_SIDE`),
      autocontrast (`OCR_AUTOCONTRAST`) and optional denoise (`OCR_DENOISE`, off by default).
    - Lines are sorted into reading order; per-line confidence is retained.
