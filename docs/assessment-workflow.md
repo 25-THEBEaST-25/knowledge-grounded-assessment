@@ -268,7 +268,7 @@ Implemented in `review_service.record_review`:
 | Action | Final marks | Requirements |
 | --- | --- | --- |
 | `ACCEPT` | The AI-proposed marks | The answer's current text has been evaluated (422 before evaluation, or after a correction until it is evaluated again) |
-| `MODIFY` | `final_marks` supplied by faculty | Must differ from the AI proposal; comment required |
+| `MODIFY` | `final_marks` supplied by faculty | Must differ from the AI proposal, if the current text has one; comment required |
 | `REJECT` | `final_marks` if supplied, otherwise 0 | Comment required |
 
 Final marks must be between 0 and the answer's maximum. Reviews are **append-only**: the AI result is never

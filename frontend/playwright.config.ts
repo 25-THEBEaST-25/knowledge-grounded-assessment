@@ -20,6 +20,7 @@ export default defineConfig({
       command: `"${process.env.SNAPTIX_PYTHON ?? "python3"}" ../backend/tests/e2e_server.py`,
       url: `${API_URL}/health`,
       reuseExistingServer: false,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 }, // lets it delete its temp directory
       env: {
         E2E_BACKEND_PORT: new URL(API_URL).port,
         E2E_FRONTEND_URL: WEB_URL,

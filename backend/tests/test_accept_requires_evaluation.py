@@ -34,3 +34,26 @@ def test_zero_can_be_accepted_for_an_answer_that_was_not_found(env):
     missing = next(r for r in run(env, submit(env, setup_assessment(env)))["responses"] if not r["detected"])
     assert missing["plan"]["status"] == "FAILED"
     assert _review(env, missing["id"], action="ACCEPT").json()["final_marks"] == 0
+
+
+def test_an_unevaluated_answer_can_be_marked_zero_by_hand(env):
+    """ACCEPT is refused here, so MODIFY must not answer "equal to the AI proposal; use ACCEPT"."""
+    sid = submit(env, setup_assessment(env))
+    rid = run(env, sid, evaluate="false")["responses"][0]["id"]
+    r = _review(env, rid, action="MODIFY", final_marks=0, comment="blank page")
+    assert r.status_code == 200, r.text
+    assert r.json()["final_marks"] == 0
+
+
+def test_the_old_proposal_can_be_kept_by_hand_after_a_correction(env):
+    sid = submit(env, setup_assessment(env))
+    answer = run(env, sid)["responses"][0]
+    assert env.patch(f"/responses/{answer['id']}/text", json={"text": "fixed typo"}, headers=F).status_code == 200
+    r = _review(env, answer["id"], action="MODIFY", final_marks=answer["ai_marks"], comment="typo only")
+    assert r.status_code == 200, r.text
+
+
+def test_modify_to_the_current_proposal_is_still_refused(env):
+    answer = run(env, submit(env, setup_assessment(env)))["responses"][0]
+    r = _review(env, answer["id"], action="MODIFY", final_marks=answer["ai_marks"], comment="same")
+    assert r.status_code == 422 and "use ACCEPT" in r.json()["detail"]

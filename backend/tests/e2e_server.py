@@ -10,6 +10,8 @@ import io
 import json
 import os
 import re
+import shutil
+import signal
 import sys
 import tempfile
 import threading
@@ -107,8 +109,13 @@ def main() -> None:
     evaluation_service._call_gemini = scripted_gemini
     materials_service.create_assessment = _crash_on_request(materials_service.create_assessment)
     rag_service.set_rag(rag_service.RAG(client=QdrantClient(":memory:"), embedder=HashEmbedder(), collection="e2e"))
-    print(f"E2E backend data: {WORK_DIR}", flush=True)
-    uvicorn.run(app, host="localhost", port=PORT, log_level="warning")
+    # Playwright stops the server with SIGTERM, which uvicorn re-raises after its own shutdown: turn it into a
+    # normal exit so that the temp directory is removed.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        uvicorn.run(app, host="localhost", port=PORT, log_level="warning")
+    finally:
+        shutil.rmtree(WORK_DIR, ignore_errors=True)
 
 
 if __name__ == "__main__":

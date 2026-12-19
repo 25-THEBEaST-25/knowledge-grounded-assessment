@@ -562,9 +562,9 @@ export default function ReviewPage({
     }
 
     setMsg("OCR confirmed. Evaluation is running…");
-    // Evaluation runs in the background; wait until every answer has a finished plan.
+    // Evaluation runs in the background. The server set EVALUATING before it accepted the request, so any other
+    // status means the run has ended.
     let latest: SubmissionView | null = null;
-    let sawEvaluating = false;
     for (let i = 0; i < 60; i++) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       try {
@@ -574,14 +574,7 @@ export default function ReviewPage({
         break;
       }
       setSub(latest);
-      if (latest.status === "EVALUATING") {
-        sawEvaluating = true;
-        latest = null;
-        continue;
-      }
-      // Done once the run has left EVALUATING, or (if it finished between polls) every plan is final.
-      const finished = sawEvaluating || latest.responses.every((r) => !!r.plan && planFinished(r.plan.status));
-      if (finished) break;
+      if (latest.status !== "EVALUATING") break;
       latest = null;
     }
 

@@ -100,6 +100,18 @@ test("a Gemini failure is visible, gives no marks, and can be retried", async ({
   await expect(page.getByRole("row").filter({ hasText: "6/6" })).toBeVisible();
 });
 
+test("a run that ends without evaluating anything is reported, not waited for (stubbed start)", async ({ page, request }) => {
+  const { id } = await approvedAssessment(request);
+  const sid = await extractedSubmission(request, id, unique("R"));
+  // Accepted but never run: the page then reads the real, unevaluated submission.
+  await page.route("**/evaluate?force=false", (route) =>
+    route.fulfill({ status: 202, headers: { "Access-Control-Allow-Origin": "*" }, json: { status: "ACCEPTED" } }),
+  );
+  await page.goto(reviewUrl(id, sid));
+  await confirmButton(page).click();
+  await expect(alerts(page)).toContainText("2 answer(s) could not be evaluated automatically (Q1a, Q1b)");
+});
+
 test("an evaluation that cannot start is reported and can be tried again", async ({ page, request }) => {
   const { id } = await approvedAssessment(request);
   const sid = await extractedSubmission(request, id, unique("R"));
