@@ -55,15 +55,15 @@ class AssessmentIn(BaseModel):
 
 
 class CriterionIn(BaseModel):
-    code: Optional[str] = None
+    code: Optional[str] = Field(default=None, max_length=20)
     description: str = Field(min_length=3)
-    max_marks: float = Field(gt=0)
+    max_marks: float = Field(gt=0, allow_inf_nan=False)
     partial_credit: bool = False
 
 
 class SubQuestionPatch(BaseModel):
     text: Optional[str] = None
-    max_marks: Optional[float] = Field(default=None, gt=0)
+    max_marks: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     model_answer: Optional[str] = None
     criteria: Optional[List[CriterionIn]] = None
 

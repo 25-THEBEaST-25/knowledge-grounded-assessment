@@ -19,13 +19,18 @@ behind this).
 from __future__ import annotations
 
 import io
+import logging
 import re
+import zipfile
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from backend.app.services.segmentation_service import segment_answers
 
+logger = logging.getLogger(__name__)
+
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_DOCX_UNPACKED_BYTES = 100 * 1024 * 1024
 SUPPORTED_EXTENSIONS = {".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg"}
 SUPPORTED_KINDS = {
     "question_paper",
@@ -104,21 +109,30 @@ def _extract_docx(content: bytes) -> str:
     import docx
 
     try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:  # zipfile never unpacks more than the declared size
+            unpacked = sum(entry.file_size for entry in archive.infolist())
+        if unpacked > MAX_DOCX_UNPACKED_BYTES:
+            raise UnsupportedDocumentError("This DOCX file is too large when unpacked.")
         document = docx.Document(io.BytesIO(content))
+    except UnsupportedDocumentError:
+        raise
     except Exception as exc:
         raise UnsupportedDocumentError("Could not read this DOCX file -- it may be corrupt.") from exc
     return "\n".join(p.text for p in document.paragraphs)
 
 
 def _extract_image(content: bytes) -> str:
-    try:
-        from backend.app.services.ocr_service import extract_text
+    from backend.app.services.ocr_service import InvalidImageError, OCRUnavailableError, extract_text
 
+    try:
         res = extract_text(content)
-        if res.text.strip():
-            return res.text
-    except Exception as exc:
+    except (InvalidImageError, OCRUnavailableError) as exc:  # messages written for the user
         raise UnsupportedDocumentError(f"Could not read image document: {exc}") from exc
+    except Exception as exc:  # anything else may contain server paths; the router does not log this error type
+        logger.exception("OCR failed on an image document")
+        raise UnsupportedDocumentError("Could not read image document.") from exc
+    if res.text.strip():
+        return res.text
     raise UnsupportedDocumentError("No text found in image document.")
 
 
