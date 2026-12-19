@@ -204,7 +204,8 @@ def test_a_document_that_takes_forever_to_read_is_stopped(monkeypatch):
 
 def test_a_document_that_needs_too_much_memory_is_stopped(monkeypatch):
     monkeypatch.setattr(document_sandbox, "MAX_MEMORY_MB", 400)
-    with pytest.raises(UnsupportedDocumentError, match="too complex"):
+    # On Linux lxml reports the failed allocation as a syntax error. Without a limit: "No extractable text".
+    with pytest.raises(UnsupportedDocumentError, match="too complex|may be corrupt"):
         extract_text_from_document("a.docx", docx_of(3_200_000))
 
 
