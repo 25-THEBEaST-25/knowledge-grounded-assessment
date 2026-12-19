@@ -38,15 +38,13 @@ const inputClass =
 const fileInputClass =
   "block w-full min-w-0 cursor-pointer rounded-lg border border-slate-300 bg-white text-sm text-slate-800 file:mr-3 file:cursor-pointer file:rounded-l-lg file:border-0 file:border-r file:border-slate-300 file:bg-indigo-50 file:px-3 file:py-2 file:font-medium file:text-indigo-700 hover:file:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60";
 
-function ItemEditor({
-  id,
-  item,
-  onSaved,
-}: {
+interface ItemProps {
   id: string;
   item: Item;
   onSaved: () => void;
-}) {
+}
+
+function ItemFields({ id, item, onSaved }: ItemProps) {
   const [text, setText] = useState(item.text);
   const [marks, setMarks] = useState(item.max_marks?.toString() ?? "");
   const [answer, setAnswer] = useState(item.model_answer ?? "");
@@ -76,6 +74,121 @@ function ItemEditor({
     setCrit(crit.map((c, j) => (j === i ? { ...c, ...patch } : c)));
 
   return (
+    <div className="mt-3 space-y-3">
+      <label className="block text-sm font-medium text-slate-700">
+        Question
+        <textarea
+          rows={2}
+          className={inputClass}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </label>
+
+      <label className="block text-sm font-medium text-slate-700">
+        Maximum marks
+        <input
+          type="number"
+          min="0"
+          className={`${inputClass} mt-1 w-32`}
+          value={marks}
+          onChange={(e) => setMarks(e.target.value)}
+        />
+      </label>
+
+      <label className="block text-sm font-medium text-slate-700">
+        Model answer
+        <textarea
+          rows={3}
+          className={inputClass}
+          value={answer}
+          onChange={(e) => setAnswer(e.target.value)}
+        />
+      </label>
+
+      <div>
+        <p className="text-sm font-medium text-slate-700">
+          Rubric criteria{" "}
+          {crit.length === 0 && (
+            <span className="text-rose-600">
+              (none — this question cannot be auto-graded)
+            </span>
+          )}
+        </p>
+
+        {crit.map((c, i) => (
+          <div
+            key={i}
+            className="mt-2 grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_90px_auto_auto]"
+          >
+            <input
+              aria-label={`Criterion ${i + 1} description`}
+              className={inputClass}
+              value={c.description}
+              onChange={(e) => setC(i, { description: e.target.value })}
+            />
+            <input
+              aria-label={`Criterion ${i + 1} marks`}
+              type="number"
+              min="0"
+              className={inputClass}
+              value={c.max_marks}
+              onChange={(e) =>
+                setC(i, { max_marks: Number(e.target.value) || 0 })
+              }
+            />
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={c.partial_credit}
+                onChange={(e) =>
+                  setC(i, { partial_credit: e.target.checked })
+                }
+              />
+              Partial credit
+            </label>
+            <button
+              type="button"
+              className="text-sm font-medium text-rose-600 hover:text-rose-800"
+              onClick={() =>
+                setCrit(crit.filter((_, j) => j !== i))
+              }
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+
+        <button
+          type="button"
+          className="mt-3 rounded-lg border border-indigo-200 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
+          onClick={() =>
+            setCrit([
+              ...crit,
+              { description: "", max_marks: 1, partial_credit: false },
+            ])
+          }
+        >
+          + Add criterion
+        </button>
+      </div>
+
+      {err && <p className="text-sm text-rose-600">{err}</p>}
+
+      <button
+        type="button"
+        disabled={saving}
+        onClick={save}
+        className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+      >
+        {saving ? "Saving…" : "Save (requires re-approval)"}
+      </button>
+    </div>
+  );
+}
+
+function ItemEditor({ id, item, onSaved }: ItemProps) {
+  return (
     <details className="rounded-xl border border-slate-200 bg-white p-3">
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium text-slate-800">
         {item.full_id}
@@ -89,116 +202,14 @@ function ItemEditor({
         ))}
       </summary>
 
-      <div className="mt-3 space-y-3">
-        <label className="block text-sm font-medium text-slate-700">
-          Question
-          <textarea
-            rows={2}
-            className={inputClass}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </label>
-
-        <label className="block text-sm font-medium text-slate-700">
-          Maximum marks
-          <input
-            type="number"
-            min="0"
-            className={`${inputClass} mt-1 w-32`}
-            value={marks}
-            onChange={(e) => setMarks(e.target.value)}
-          />
-        </label>
-
-        <label className="block text-sm font-medium text-slate-700">
-          Model answer
-          <textarea
-            rows={3}
-            className={inputClass}
-            value={answer}
-            onChange={(e) => setAnswer(e.target.value)}
-          />
-        </label>
-
-        <div>
-          <p className="text-sm font-medium text-slate-700">
-            Rubric criteria{" "}
-            {crit.length === 0 && (
-              <span className="text-rose-600">
-                (none — this question cannot be auto-graded)
-              </span>
-            )}
-          </p>
-
-          {crit.map((c, i) => (
-            <div
-              key={i}
-              className="mt-2 grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_90px_auto_auto]"
-            >
-              <input
-                aria-label={`Criterion ${i + 1} description`}
-                className={inputClass}
-                value={c.description}
-                onChange={(e) => setC(i, { description: e.target.value })}
-              />
-              <input
-                aria-label={`Criterion ${i + 1} marks`}
-                type="number"
-                min="0"
-                className={inputClass}
-                value={c.max_marks}
-                onChange={(e) =>
-                  setC(i, { max_marks: Number(e.target.value) || 0 })
-                }
-              />
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={c.partial_credit}
-                  onChange={(e) =>
-                    setC(i, { partial_credit: e.target.checked })
-                  }
-                />
-                Partial credit
-              </label>
-              <button
-                type="button"
-                className="text-sm font-medium text-rose-600 hover:text-rose-800"
-                onClick={() =>
-                  setCrit(crit.filter((_, j) => j !== i))
-                }
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-
-          <button
-            type="button"
-            className="mt-3 rounded-lg border border-indigo-200 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
-            onClick={() =>
-              setCrit([
-                ...crit,
-                { description: "", max_marks: 1, partial_credit: false },
-              ])
-            }
-          >
-            + Add criterion
-          </button>
-        </div>
-
-        {err && <p className="text-sm text-rose-600">{err}</p>}
-
-        <button
-          type="button"
-          disabled={saving}
-          onClick={save}
-          className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
-        >
-          {saving ? "Saving…" : "Save (requires re-approval)"}
-        </button>
-      </div>
+      {/* Restart the form whenever the saved content changes (e.g. model answers uploaded later): stale fields
+          would overwrite it on the next save. */}
+      <ItemFields
+        key={JSON.stringify([item.text, item.max_marks, item.model_answer, item.rubric])}
+        id={id}
+        item={item}
+        onSaved={onSaved}
+      />
     </details>
   );
 }
@@ -213,6 +224,7 @@ export default function AssessmentHub({
   const [detail, setDetail] = useState<AssessmentDetail | null>(null);
   const [dash, setDash] = useState<Dashboard | null>(null);
   const [msg, setMsg] = useState("");
+  const [loadErr, setLoadErr] = useState("");
   const [busy, setBusy] = useState("");
   const [roll, setRoll] = useState("");
   const [name, setName] = useState("");
@@ -222,8 +234,9 @@ export default function AssessmentHub({
       const [d, b] = await Promise.all([wf.get(id), wf.dashboard(id)]);
       setDetail(d);
       setDash(b);
+      setLoadErr("");
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Failed to load assessment");
+      setLoadErr(e instanceof Error ? e.message : "Failed to load assessment");
     }
   }, [id]);
 
@@ -248,10 +261,10 @@ export default function AssessmentHub({
 
     try {
       await fn();
-      await load();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Operation failed");
     } finally {
+      await load(); // also after a failure: an earlier step may have succeeded (uploaded, but not processed)
       setBusy("");
     }
   }
@@ -273,6 +286,15 @@ export default function AssessmentHub({
       }
     >
       <ConnectionBar role="faculty" onChange={load} />
+
+      {loadErr && (
+        <p
+          role="alert"
+          className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"
+        >
+          {loadErr}
+        </p>
+      )}
 
       {msg && (
         <p
@@ -401,7 +423,7 @@ export default function AssessmentHub({
           <div className="space-y-3">
             {detail?.items.map((item) => (
               <ItemEditor
-                key={`${item.id}-${item.text}-${item.approved}`}
+                key={item.id}
                 id={id}
                 item={item}
                 onSaved={load}
@@ -540,7 +562,8 @@ export default function AssessmentHub({
                     submission.status === "UPLOADED") && (
                       <button
                         type="button"
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50"
+                        disabled={!!busy}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
                         onClick={() =>
                           act("retry", () => wf.process(submission.id, true))
                         }

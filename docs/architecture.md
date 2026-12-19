@@ -156,7 +156,8 @@ backend/app/
   schemas/           Pydantic request/response models for the standalone endpoints
 backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirmation)
 backend/scripts/     demo_seed.py: creates a clearly labelled [DEMO] assessment
-backend/tests/       244 tests (fakes for Gemini, OCR, embeddings; SQLite)
+backend/tests/       Backend tests (fakes for Gemini, OCR, embeddings; SQLite)
+frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e_server.py)
 ```
 
 ### 3.2 Workflow services

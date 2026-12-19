@@ -1,0 +1,115 @@
+"""Backend for the browser tests in frontend/e2e (started by frontend/playwright.config.ts).
+
+The real FastAPI app, services, SQLite schema and file storage run here, on a throwaway temp directory.
+Only the paid/heavy providers are test doubles: the PaddleOCR engine, the Gemini call and the embedder (with an
+in-memory Qdrant). Passing browser tests therefore says NOTHING about real OCR or Gemini quality.
+
+The environment is overwritten, not defaulted, so a developer's DATABASE_URL / STORAGE_DIR / API keys can never
+be used by a test run."""
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+
+WORK_DIR = Path(tempfile.mkdtemp(prefix="snaptix-e2e-"))
+PORT = int(os.environ["E2E_BACKEND_PORT"])
+os.environ.update(
+    SNAPTIX_SKIP_DOTENV="1",
+    DATABASE_URL=f"sqlite:///{WORK_DIR / 'e2e.db'}",
+    STORAGE_DIR=str(WORK_DIR / "storage"),
+    FACULTY_API_KEY=os.environ["E2E_FACULTY_KEY"],
+    STUDENT_API_KEY=os.environ["E2E_STUDENT_KEY"],
+    CORS_ORIGINS=os.environ["E2E_FRONTEND_URL"],
+    GEMINI_API_KEY="",
+    OCR_CACHE_ENABLED="true",
+)
+for name in ("QDRANT_URL", "QDRANT_API_KEY"):
+    os.environ.pop(name, None)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import uvicorn  # noqa: E402
+from PIL import Image  # noqa: E402
+from qdrant_client import QdrantClient  # noqa: E402
+
+from backend.app.db import models as m  # noqa: E402
+from backend.app.db.session import get_engine  # noqa: E402
+from backend.app.main import app  # noqa: E402
+from backend.app.services import evaluation_service, materials_service, ocr_service, rag_service  # noqa: E402
+from backend.tests.assessment_helpers import HashEmbedder  # noqa: E402
+
+STEP_SECONDS = 0.7  # long enough for the browser to observe PROCESSING / EVALUATING
+CRASH_TITLE = "E2E unhandled server error"
+
+_failures: Counter = Counter()
+_lock = threading.Lock()
+
+
+def _should_fail(key: str, times: int) -> bool:
+    """True for the first `times` calls with this key, so "fails, then a retry succeeds" is deterministic."""
+    with _lock:
+        _failures[key] += 1
+        return _failures[key] <= times
+
+
+class ScriptedOCR:
+    """Returns the text the test stored in the PNG's `snaptix-e2e` text chunk (see frontend/e2e/support.ts)."""
+
+    def extract(self, image_bytes: bytes):
+        script = json.loads(Image.open(io.BytesIO(image_bytes)).text["snaptix-e2e"])
+        time.sleep(STEP_SECONDS)
+        if _should_fail(f"ocr:{script['id']}", script["failures"]):
+            raise ocr_service.OCRUnavailableError("OCR engine unavailable (simulated).")
+        conf = script["confidence"]
+        lines = [ocr_service.OCRLine(t, conf, [0, i * 20, 100, i * 20 + 18]) for i, t in enumerate(script["lines"])]
+        return ocr_service.OCRResult(text="\n".join(script["lines"]), lines=lines, mean_confidence=conf, engine="e2e-fake")
+
+
+def scripted_gemini(_model: str, prompt: str):
+    """A criterion is SATISFIED when its last word appears in the answer, else MISSING: correcting the OCR text
+    therefore changes the marks. `[gemini-fails:N]` in an answer makes its first N calls fail."""
+    answer = re.search(r"<student_answer_data>\n(.*)\n</student_answer_data>", prompt, re.S).group(1)
+    time.sleep(STEP_SECONDS)
+    fails = re.search(r"\[gemini-fails:(\d+)\]", answer)
+    if fails and _should_fail(f"llm:{answer}", int(fails.group(1))):
+        raise evaluation_service.GeminiUnavailableError("Gemini is unavailable (simulated).")
+    words = set(re.findall(r"[a-z-]+", answer.lower()))
+    criteria = json.loads(re.search(r"<rubric_criteria>\n(.*)\n</rubric_criteria>", prompt, re.S).group(1))
+    refs = re.findall(r"^\[(S\d+)\]", prompt, re.M)
+    out = []
+    for c in criteria:
+        key = c["description"].split()[-1].lower()
+        met = key in words
+        out.append({"code": c["code"], "status": "SATISFIED" if met else "MISSING",
+                    "evidence": f"Found '{key}' in the answer" if met else f"'{key}' is absent from the answer",
+                    "confidence": 0.95, "source_refs": refs[:1]})
+    return SimpleNamespace(text=json.dumps({"criteria": out}))
+
+
+def _crash_on_request(real):
+    """An unhandled exception on demand, to check what the browser is told about a genuine HTTP 500."""
+    def create_assessment(*args, **kwargs):
+        if kwargs.get("title") == CRASH_TITLE:
+            raise RuntimeError("secret-internal-detail")
+        return real(*args, **kwargs)
+    return create_assessment
+
+
+def main() -> None:
+    m.Base.metadata.create_all(get_engine())
+    ocr_service.set_ocr_backend(ScriptedOCR())
+    evaluation_service._call_gemini = scripted_gemini
+    materials_service.create_assessment = _crash_on_request(materials_service.create_assessment)
+    rag_service.set_rag(rag_service.RAG(client=QdrantClient(":memory:"), embedder=HashEmbedder(), collection="e2e"))
+    print(f"E2E backend data: {WORK_DIR}", flush=True)
+    uvicorn.run(app, host="localhost", port=PORT, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

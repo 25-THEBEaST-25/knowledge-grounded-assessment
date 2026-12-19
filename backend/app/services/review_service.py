@@ -54,6 +54,13 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
             "overall_confidence": round(min(resp.ocr_confidence, resp.mapping_confidence, conf), 4)}
 
 
+def _evaluation_finished(db: Session, response_id) -> bool:
+    """True once the current text was evaluated. FAILED counts: faculty may accept 0 for a missing answer."""
+    return db.query(m.EvaluationPlan).filter(
+        m.EvaluationPlan.response_id == response_id, m.EvaluationPlan.superseded.is_(False),
+        m.EvaluationPlan.status.in_(("DONE", "FAILED"))).first() is not None
+
+
 def recompute_submission_result(db: Session, submission_id) -> m.AssessmentResult:
     sub = db.get(m.Submission, submission_id)
     resps = db.query(m.StudentResponse).filter_by(submission_id=submission_id).all()
@@ -91,6 +98,9 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
     marks = response_marks(db, resp)
     ai, cap = marks["ai_marks"], marks["max_marks"]
     if action == "ACCEPT":
+        if not _evaluation_finished(db, resp.id):  # 0 here means "not evaluated", not "worth 0"
+            raise ReviewError("there are no AI marks to accept: this answer has not been evaluated since its text "
+                              "was extracted or corrected. Evaluate it first, or set the marks with MODIFY")
         final = ai
     else:
         if final_marks is None and action == "MODIFY":

@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from backend.app.api.assessments import router as assessments_router
 from backend.app.api.evaluation import router as evaluation_router
@@ -70,7 +71,34 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
+
+class UnhandledErrorMiddleware:
+    """Answer an unhandled exception with a generic JSON 500 from inside CORSMiddleware. Starlette's own 500 is
+    sent outside it, without CORS headers, so the browser hides it and the UI reports the backend as unreachable.
+    The exception is re-raised: the server still logs the traceback, and nothing internal reaches the client."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        started = False
+
+        async def tracking_send(message):
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracking_send)
+        except Exception:
+            if scope["type"] == "http" and not started:
+                await JSONResponse({"detail": "Internal server error. The request was not completed."},
+                                   status_code=500)(scope, receive, send)
+            raise
+
+
+app.add_middleware(UnhandledErrorMiddleware)
+app.add_middleware(  # added last, so it wraps the middleware above
     CORSMiddleware,
     allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:3000").split(","),
     allow_methods=["*"],

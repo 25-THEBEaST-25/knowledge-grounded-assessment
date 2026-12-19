@@ -29,7 +29,12 @@ const statusVariant = (s: string) =>
         ? "neutral"
         : "danger";
 
-const planFinished = (status: string) => status === "DONE" || status === "FAILED";
+const planFinished = (status?: string) => status === "DONE" || status === "FAILED";
+
+const RUNNING: Record<string, string> = {
+  PROCESSING: "The answer sheet is being processed. This page updates when it finishes.",
+  EVALUATING: "This submission is being evaluated. This page updates when the marks are ready.",
+};
 
 const fieldClass =
   "min-w-0 rounded-lg border border-slate-400 bg-white px-3 py-2 text-sm text-slate-950 placeholder:text-slate-600 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200";
@@ -88,7 +93,8 @@ function ResponsePanel({
   onDone: () => void;
   onTextSaved: () => void;
 }) {
-  const [marks, setMarks] = useState(String(r.final_marks ?? r.ai_marks));
+  const [editedMarks, setMarks] = useState<string | null>(null);
+  const marks = editedMarks ?? String(r.final_marks ?? r.ai_marks); // follows a re-evaluation until edited
   const [comment, setComment] = useState("");
   const [text, setText] = useState(r.student_text);
   const [err, setErr] = useState("");
@@ -96,7 +102,13 @@ function ResponsePanel({
   const [busy, setBusy] = useState(false);
   const page = r.region_ref.regions?.[0]?.page ?? 1;
 
+  const canAccept = planFinished(r.plan?.status);
+
   async function send(action: string) {
+    if (action !== "ACCEPT" && !marks.trim()) {
+      setErr("Enter the final marks (0 if the answer deserves none).");
+      return;
+    }
     setBusy(true);
     setErr("");
 
@@ -407,7 +419,7 @@ function ResponsePanel({
             <div className="mt-4 flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !canAccept}
                 onClick={() => send("ACCEPT")}
                 className={`${primaryButton} bg-emerald-700 hover:bg-emerald-800`}
               >
@@ -431,6 +443,12 @@ function ResponsePanel({
                 Reject
               </button>
             </div>
+
+            {!canAccept && (
+              <p className="mt-2 text-xs leading-5 text-slate-700">
+                There are no AI marks to accept until this answer&apos;s current text has been evaluated.
+              </p>
+            )}
 
             {err && (
               <p
@@ -485,14 +503,16 @@ export default function ReviewPage({
   const [active, setActive] = useState(0);
   const [msg, setMsg] = useState("");
   const [alertMsg, setAlertMsg] = useState("");
+  const [loadErr, setLoadErr] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [publishing, setPublishing] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setSub(await wf.submission(sid));
-      setMsg("");
+      setLoadErr("");
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Failed to load submission.");
+      setLoadErr(e instanceof Error ? e.message : "Failed to load submission.");
     }
   }, [sid]);
 
@@ -500,13 +520,28 @@ export default function ReviewPage({
     void load();
   }, [load]);
 
+  // A run this page did not start (opened mid-evaluation, or another tab): follow it to the end.
+  const following = !!sub && sub.status in RUNNING && !confirming;
+
+  useEffect(() => {
+    if (!following) return;
+
+    const timer = setInterval(() => void load(), 3000);
+    return () => clearInterval(timer);
+  }, [following, load]);
+
   async function publish() {
+    setPublishing(true);
+    setMsg("");
+    setAlertMsg("");
     try {
       await wf.publish(sid);
       setMsg("Published: the student can now see final marks.");
       await load();
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Publishing failed.");
+      setAlertMsg(e instanceof Error ? e.message : "Publishing failed.");
+    } finally {
+      setPublishing(false);
     }
   }
 
@@ -551,7 +586,7 @@ export default function ReviewPage({
     }
 
     if (!latest) {
-      setMsg("Evaluation is still running. Refresh this page in a moment to see the results.");
+      setMsg(""); // still running: the page keeps following it
     } else {
       const failed = latest.responses.filter((r) => !r.plan || r.plan.status !== "DONE");
       if (failed.length) {
@@ -598,7 +633,7 @@ export default function ReviewPage({
           </Link>
           <button
             type="button"
-            disabled={res?.status !== "FINAL" || res?.published}
+            disabled={publishing || res?.status !== "FINAL" || res?.published}
             onClick={publish}
             className={`${primaryButton} bg-emerald-700 hover:bg-emerald-800`}
           >
@@ -616,6 +651,25 @@ export default function ReviewPage({
           className="mb-4 rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm font-medium leading-6 text-sky-950"
         >
           {msg}
+        </p>
+      )}
+
+      {following && sub && (
+        <p
+          role="status"
+          className="mb-4 flex items-center gap-2 rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm font-medium leading-6 text-sky-950"
+        >
+          <Loader2 size={16} className="animate-spin" />
+          {RUNNING[sub.status]}
+        </p>
+      )}
+
+      {loadErr && (
+        <p
+          role="alert"
+          className="mb-4 rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm leading-6 text-rose-900"
+        >
+          {loadErr}
         </p>
       )}
 
@@ -692,7 +746,10 @@ export default function ReviewPage({
           key={cur.id + cur.student_text + cur.reviews.length}
           sid={sid}
           r={cur}
-          onDone={load}
+          onDone={() => {
+            setMsg("");
+            void load();
+          }}
           onTextSaved={() => {
             setAlertMsg("");
             setMsg("Correction saved. OCR confirmation is required again before this answer is re-evaluated.");
@@ -703,7 +760,7 @@ export default function ReviewPage({
         <div className="rounded-xl border border-slate-300 bg-white p-6 text-sm text-slate-800">
           No answer responses are available for this submission yet.
         </div>
-      ) : (
+      ) : loadErr ? null : (
         <div className="flex items-center gap-3 py-8 text-sm font-medium text-slate-800">
           <Loader2 size={20} className="animate-spin" />
           Loading submission…

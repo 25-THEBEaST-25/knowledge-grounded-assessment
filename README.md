@@ -114,7 +114,8 @@ every mark explainable, traceable and faculty-approved.
   faculty key and store nothing in the database.
 - Faculty and student dashboards, analytics and learning-gap pages, built on a **sample dataset** and labelled
   **"Demo data"** in the UI.
-- 244 backend tests, and CI for the backend tests, PostgreSQL migrations, and frontend lint and build.
+- Backend tests, browser end-to-end tests (Playwright), and CI for both plus PostgreSQL migrations and frontend
+  lint and build.
 
 ### B. Planned (not implemented)
 
@@ -276,11 +277,19 @@ cd frontend
 npm run lint
 npx tsc --noEmit
 npm run build
+
+# Browser end-to-end tests (frontend/e2e). Stop your own servers first: ports 3000 and 8000 must be free.
+npx playwright install chromium                           # once
+SNAPTIX_PYTHON=../backend/.venv/bin/python npm run test:e2e
 ```
 
+The browser tests drive the production frontend build against the real FastAPI app, on a SQLite database and storage
+folder created in a temp directory for each run; your `.env`, database and storage are never used. OCR, Gemini and
+embeddings are faked (`backend/tests/e2e_server.py`), so they verify the application, **not** PaddleOCR or Gemini quality.
+
 CI (`.github/workflows/ci.yml`) runs the backend tests on Python 3.13, applies the migrations to a real
-PostgreSQL 16 service (upgrade, downgrade, upgrade), and runs frontend lint and build on every push and pull
-request to `main`.
+PostgreSQL 16 service (upgrade, downgrade, upgrade), and runs frontend lint, the frontend build and the browser tests
+on every push and pull request to `main`.
 
 ---
 

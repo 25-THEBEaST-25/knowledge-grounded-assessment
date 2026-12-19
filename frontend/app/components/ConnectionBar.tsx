@@ -27,10 +27,10 @@ export function ConnectionBar({ role, onChange }: { role: "faculty" | "student";
       if (role === "faculty") await wf.list();
       else await wf.myResults();
       setStatus("Connected ✓");
-      onChange?.();
     } catch (e) {
       setStatus(e instanceof Error ? e.message : "Failed");
     }
+    onChange?.(); // also after a refusal: the page must not keep showing the previous connection's data
   }
 
   return (

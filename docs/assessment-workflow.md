@@ -267,7 +267,7 @@ Implemented in `review_service.record_review`:
 
 | Action | Final marks | Requirements |
 | --- | --- | --- |
-| `ACCEPT` | The AI-proposed marks | — |
+| `ACCEPT` | The AI-proposed marks | The answer's current text has been evaluated (422 before evaluation, or after a correction until it is evaluated again) |
 | `MODIFY` | `final_marks` supplied by faculty | Must differ from the AI proposal; comment required |
 | `REJECT` | `final_marks` if supplied, otherwise 0 | Comment required |
 
@@ -406,6 +406,8 @@ student/document text is delimited as untrusted data.
 - Confidence thresholds (0.90 / 0.75 / OCR 0.80) are provisional, uncalibrated, and model confidence is only a hint.
 - Handwriting accuracy is unvalidated: no genuine handwriting sample has been tested.
 - Auth is shared per-role API keys with self-declared reviewer/roll, not per-user accounts or SSO.
+- A reviewer name or roll number with characters outside Latin-1 (e.g. Devanagari) cannot be sent: both travel in HTTP
+  headers, so the browser refuses the request and the UI wrongly reports the backend as unreachable.
 - Page images are shown unannotated; bbox regions are stored but not overlaid.
 - Technical debt: `GET /assessments/{id}/audit` scopes rows by resolving the assessment's current entities, because
   `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission deletes its old
@@ -414,7 +416,7 @@ student/document text is delimited as untrusted data.
 - Tests use fakes for Gemini/OCR/embeddings and SQLite; the CI `migrations` job exercises real PostgreSQL DDL,
   and the CI `backend` job runs the evaluation/processing/correction/review concurrency tests against a real PostgreSQL service
   (`test_evaluation_concurrency_postgres.py`, skipped locally unless `SNAPTIX_TEST_POSTGRES_URL` points at a scratch
-  database). There is no automated test against a live Gemini, Qdrant server or PaddleOCR on real handwriting.
+  database). The CI `e2e` job runs the browser tests in `frontend/e2e` with the same fakes. There is no automated test against a live Gemini, Qdrant server or PaddleOCR on real handwriting.
 - Rubrics are not versioned: once any answer has been graded against a rubric, replacing it (edit or rubric
   re-upload) is refused with 409 so grading history is preserved. Changing it would need rubric versioning.
 - Minor technical debt: a rejected document upload rolls back its database rows, but the file already written under

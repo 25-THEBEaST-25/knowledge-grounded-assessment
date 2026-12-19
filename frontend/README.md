@@ -34,6 +34,7 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 | `npx tsc --noEmit` | TypeScript type check |
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
+| `npm run test:e2e` | Browser tests in `e2e/`; see [Testing](../README.md#testing) |
 
 ## Connecting to the backend
 
