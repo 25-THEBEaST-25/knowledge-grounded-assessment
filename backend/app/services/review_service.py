@@ -54,6 +54,13 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
             "overall_confidence": round(min(resp.ocr_confidence, resp.mapping_confidence, conf), 4)}
 
 
+def _evaluation_finished(db: Session, response_id) -> bool:
+    """True once the current text was evaluated. FAILED counts: faculty may accept 0 for a missing answer."""
+    return db.query(m.EvaluationPlan).filter(
+        m.EvaluationPlan.response_id == response_id, m.EvaluationPlan.superseded.is_(False),
+        m.EvaluationPlan.status.in_(("DONE", "FAILED"))).first() is not None
+
+
 def recompute_submission_result(db: Session, submission_id) -> m.AssessmentResult:
     sub = db.get(m.Submission, submission_id)
     resps = db.query(m.StudentResponse).filter_by(submission_id=submission_id).all()
@@ -90,13 +97,17 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
         raise ReviewError("response not found")
     marks = response_marks(db, resp)
     ai, cap = marks["ai_marks"], marks["max_marks"]
+    has_proposal = _evaluation_finished(db, resp.id)  # without one, ai is 0 or belongs to the uncorrected text
     if action == "ACCEPT":
+        if not has_proposal:
+            raise ReviewError("there are no AI marks to accept: this answer has not been evaluated since its text "
+                              "was extracted or corrected. Evaluate it first, or set the marks with MODIFY")
         final = ai
     else:
         if final_marks is None and action == "MODIFY":
             raise ReviewError("final_marks is required to modify")
         final = 0.0 if final_marks is None else float(final_marks)
-        if action == "MODIFY" and abs(final - ai) < 1e-9:
+        if action == "MODIFY" and has_proposal and abs(final - ai) < 1e-9:
             raise ReviewError("modified marks equal the AI proposal; use ACCEPT")
         if action in {"MODIFY", "REJECT"} and not comment.strip():
             raise ReviewError("a comment/reason is required to modify or reject")

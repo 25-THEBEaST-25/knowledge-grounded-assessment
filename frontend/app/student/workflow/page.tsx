@@ -21,11 +21,11 @@ export default function StudentLiveResults() {
   return (
     <AppShell role="student" title="My results (live)" subtitle="Only marks your faculty has reviewed and published appear here.">
       <ConnectionBar role="student" onChange={load} />
-      {err && <p className="mb-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{err}</p>}
+      {err && <p role="alert" className="mb-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{err}</p>}
       {rows === null ? <Loader2 className="animate-spin text-slate-400" /> : rows.length === 0 ? (
         <EmptyState icon={BookOpen} title="No published results yet" description="AI-proposed marks are never shown until faculty finalise them." />
-      ) : rows.map((r) => (
-        <Card key={r.assessment} className="mb-4">
+      ) : rows.map((r, i) => (
+        <Card key={i /* titles are not unique */} className="mb-4">
           <CardHeader title={r.assessment} subtitle={`Final: ${r.final_total}/${r.max_total}`} action={<LiveBadge />} />
           <CardBody>
             <ul className="divide-y divide-slate-100 text-sm">{r.questions.map((q) => (
