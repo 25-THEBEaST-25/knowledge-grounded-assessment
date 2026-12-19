@@ -25,6 +25,7 @@ import zipfile
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from backend.app.services import document_sandbox
 from backend.app.services.segmentation_service import segment_answers
 
 logger = logging.getLogger(__name__)
@@ -73,14 +74,12 @@ def _extract_txt(content: bytes) -> str:
 
 
 def _extract_pdf(content: bytes) -> str:
-    from pypdf import PdfReader
-
     try:
-        reader = PdfReader(io.BytesIO(content))
-        pages = [page.extract_text() or "" for page in reader.pages]
-        text = "\n".join(pages)
+        text = document_sandbox.run("pdf-text", content, timeout=document_sandbox.TEXT_TIMEOUT_SECONDS).decode()
         if text.strip():
             return text
+    except document_sandbox.DocumentTooComplexError as exc:
+        raise UnsupportedDocumentError(str(exc)) from exc
     except Exception:
         pass
 
@@ -93,6 +92,8 @@ def _extract_pdf(content: bytes) -> str:
         ocr_text = "\n".join(extract_text(p).text for p in pdf_pages)
         if ocr_text.strip():
             return ocr_text
+    except document_sandbox.DocumentTooComplexError as exc:
+        raise UnsupportedDocumentError(str(exc)) from exc
     except Exception as exc:
         raise UnsupportedDocumentError(
             "Could not read this PDF -- it may be corrupt, password-protected, or scanned "
@@ -106,19 +107,18 @@ def _extract_pdf(content: bytes) -> str:
 
 
 def _extract_docx(content: bytes) -> str:
-    import docx
-
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:  # zipfile never unpacks more than the declared size
             unpacked = sum(entry.file_size for entry in archive.infolist())
         if unpacked > MAX_DOCX_UNPACKED_BYTES:
             raise UnsupportedDocumentError("This DOCX file is too large when unpacked.")
-        document = docx.Document(io.BytesIO(content))
+        return document_sandbox.run("docx-text", content, timeout=document_sandbox.TEXT_TIMEOUT_SECONDS).decode()
     except UnsupportedDocumentError:
         raise
+    except document_sandbox.DocumentTooComplexError as exc:
+        raise UnsupportedDocumentError(str(exc)) from exc
     except Exception as exc:
         raise UnsupportedDocumentError("Could not read this DOCX file -- it may be corrupt.") from exc
-    return "\n".join(p.text for p in document.paragraphs)
 
 
 def _extract_image(content: bytes) -> str:
@@ -163,7 +163,7 @@ def extract_text_from_document(filename: str, content: bytes) -> str:
             f"Unsupported file type '{ext or filename}'. Supported: "
             f"{', '.join(sorted(SUPPORTED_EXTENSIONS))}."
         )
-    text = extractor(content)
+    text = extractor(content).replace("\x00", "")  # PostgreSQL text cannot contain NUL
     if not text.strip():
         raise UnsupportedDocumentError("No extractable text was found in this document.")
     return text

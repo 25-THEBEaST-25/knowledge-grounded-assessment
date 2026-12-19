@@ -30,7 +30,7 @@ from backend.app.api.evaluation import router as evaluation_router
 from backend.app.api.handwritten import router as handwritten_router
 from backend.app.api.materials import router as materials_router
 from backend.app.db.session import new_session
-from backend.app.http_limits import BodySizeLimitMiddleware, SecurityHeadersMiddleware
+from backend.app.http_limits import BodySizeLimitMiddleware, KeyBeforeBodyMiddleware, SecurityHeadersMiddleware
 from backend.app.services import submission_service
 
 logger = logging.getLogger(__name__)
@@ -106,6 +106,7 @@ class UnhandledErrorMiddleware:
 
 
 app.add_middleware(UnhandledErrorMiddleware)
+app.add_middleware(KeyBeforeBodyMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(  # added last, so it wraps the middleware above

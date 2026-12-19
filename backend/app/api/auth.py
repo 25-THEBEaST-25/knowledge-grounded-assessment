@@ -21,7 +21,7 @@ PLACEHOLDER_PREFIX = "change-me"  # values published in earlier versions of back
 
 def _configured() -> None:
     """Fail closed unless both role keys are set, secret and different (a shared key makes every student faculty)."""
-    faculty_key, student_key = os.getenv("FACULTY_API_KEY", ""), os.getenv("STUDENT_API_KEY", "")
+    faculty_key, student_key = (os.getenv(name, "").strip().lower() for name in ("FACULTY_API_KEY", "STUDENT_API_KEY"))
     if (not faculty_key or not student_key or faculty_key == student_key
             or faculty_key.startswith(PLACEHOLDER_PREFIX) or student_key.startswith(PLACEHOLDER_PREFIX)):
         raise HTTPException(503, "Auth is not configured: set FACULTY_API_KEY and STUDENT_API_KEY to two different "

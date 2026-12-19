@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
 from backend.app.services import audit, rag_service, storage
+from backend.app.services.document_sandbox import DocumentTooComplexError
 from backend.app.services.ingestion_service import (
     UnsupportedDocumentError, _extract_marks, _extension, extract_text_from_document,
 )
@@ -45,8 +46,8 @@ def extract_material_text(filename: str, content: bytes) -> str:
     """Text-layer extraction first; OCR fallback for scanned PDFs."""
     try:
         return extract_text_from_document(filename, content)
-    except UnsupportedDocumentError:
-        if _extension(filename) != ".pdf":
+    except UnsupportedDocumentError as exc:
+        if _extension(filename) != ".pdf" or isinstance(exc.__cause__, DocumentTooComplexError):
             raise
     from backend.app.services.ocr_service import extract_text
     from backend.app.services.pdf_utils import render_pdf_pages

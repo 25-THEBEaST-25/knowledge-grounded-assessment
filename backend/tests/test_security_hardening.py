@@ -1,13 +1,21 @@
 """Regression tests for the security review: authentication edge cases, upload limits and hostile files."""
+import asyncio
 import io
+import subprocess
+import sys
+import threading
+import time
 import zipfile
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 
+import docx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend.app.main import app
-from backend.app.services import ocr_service, pdf_utils, storage
+from backend.app.services import document_sandbox, ocr_service, pdf_utils, storage
 from backend.app.services.ingestion_service import UnsupportedDocumentError, extract_text_from_document
 from backend.tests.assessment_helpers import png
 from backend.tests.test_assessment_workflow import F, S, env, setup_assessment  # noqa: F401 (env is a fixture)
@@ -47,7 +55,7 @@ def test_an_oversized_body_without_content_length_is_cut_off(env, monkeypatch):
         for _ in range(100):
             sent.append(1)
             yield b"x" * 1024 * 1024
-    r = env.post("/assessments", content=body(), headers={"Content-Type": "application/json"})
+    r = env.post("/assessments", content=body(), headers={**F, "Content-Type": "application/json"})
     assert r.status_code == 413
 
 
@@ -158,3 +166,137 @@ def test_a_rejected_image_still_says_why(monkeypatch):
     monkeypatch.setattr(ocr_service, "get_ocr_backend", ocr_service.PaddleOCRBackend)  # decodes before loading any model
     with pytest.raises(UnsupportedDocumentError, match="not a valid image"):
         extract_text_from_document("q.png", b"not an image")
+
+
+# ---------------------------------------------------------------- isolation of document parsing
+def content_pdf(content: bytes) -> bytes:
+    packed = zlib.compress(content, 9)
+    return (b"%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+            b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 2400 2400]/Contents 4 0 R>>endobj\n"
+            b"4 0 obj<</Length %d/Filter/FlateDecode>>stream\n" % len(packed) + packed
+            + b"\nendstream endobj\ntrailer<</Root 1 0 R>>")
+
+
+def docx_of(paragraphs: int) -> bytes:
+    buf, out = io.BytesIO(), io.BytesIO()
+    docx.Document().save(buf)
+    body = (b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+            + b"<w:p/>" * paragraphs + b"</w:body></w:document>")
+    with zipfile.ZipFile(buf) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in src.namelist():
+            z.writestr(name, body if name == "word/document.xml" else src.read(name))
+    return out.getvalue()
+
+
+def test_a_pdf_that_takes_forever_to_render_is_stopped(monkeypatch):
+    monkeypatch.setattr(document_sandbox, "RENDER_TIMEOUT_SECONDS", 2)
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="too complex"):
+        pdf_utils.render_pdf_pages(content_pdf(b"0 0 m 2400 2400 l 9 9 m S\n" * 3_000_000))
+    assert time.monotonic() - started < 15
+
+
+def test_a_document_that_takes_forever_to_read_is_stopped(monkeypatch):
+    monkeypatch.setattr(document_sandbox, "TEXT_TIMEOUT_SECONDS", 2)
+    with pytest.raises(UnsupportedDocumentError, match="too complex"):
+        extract_text_from_document("a.docx", docx_of(3_200_000))
+
+
+def test_a_document_that_needs_too_much_memory_is_stopped(monkeypatch):
+    monkeypatch.setattr(document_sandbox, "MAX_MEMORY_MB", 400)
+    with pytest.raises(UnsupportedDocumentError, match="too complex"):
+        extract_text_from_document("a.docx", docx_of(3_200_000))
+
+
+def test_the_parser_process_does_not_receive_the_server_secrets(monkeypatch):
+    seen = {}
+    real = document_sandbox.subprocess.run
+    monkeypatch.setattr(document_sandbox.subprocess, "run", lambda *a, **kw: seen.update(kw["env"]) or real(*a, **kw))
+    monkeypatch.setenv("GEMINI_API_KEY", "secret")
+    pdf_utils.render_pdf_pages(pdf_page(100, 100))
+    assert not [name for name in seen if "KEY" in name or "DATABASE" in name]
+
+
+@pytest.mark.parametrize("path", ["/materials/ingest", "/assessments/{aid}/documents"])
+def test_a_slow_document_does_not_block_other_requests(env, monkeypatch, path):
+    aid = setup_assessment(env, approve=False)
+    reading, release = threading.Event(), threading.Event()
+
+    def slow(_filename, _content):
+        reading.set()
+        release.wait(10)
+        return "Q1 What is TCP? [4 marks]"
+    monkeypatch.setattr("backend.app.services.ingestion_service.extract_text_from_document", slow)
+    monkeypatch.setattr("backend.app.services.materials_service.extract_text_from_document", slow)
+    with TestClient(app) as client, ThreadPoolExecutor(2) as pool:  # one shared event loop, as under uvicorn
+        upload = pool.submit(client.post, path.format(aid=aid), data={"kind": "question_paper"},
+                             files={"file": ("slow.txt", b"slow")}, headers=F)
+        assert reading.wait(5)
+        health = pool.submit(client.get, "/health")
+        try:
+            assert health.result(timeout=3).status_code == 200
+        finally:
+            release.set()
+        assert upload.result(timeout=10).status_code < 300
+
+
+# ---------------------------------------------------------------- no work before authentication
+@pytest.mark.parametrize("headers", [{}, S, {"Authorization": "Bearer wrong"}], ids=["none", "student", "wrong"])
+def test_no_write_route_reads_the_body_without_the_faculty_key(env, headers):
+    routes = [(m.upper(), p) for p, ops in app.openapi()["paths"].items() for m in ops if m != "get"]
+    assert len(routes) > 10
+    for method, path in routes:
+        read = []
+
+        received = []
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "path": path,
+                 "raw_path": path.encode(), "query_string": b"", "scheme": "http", "server": ("t", 80), "client": ("t", 1),
+                 "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+                 + [(b"content-type", b"application/json")]}
+
+        async def receive():
+            read.append(1)
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+
+        async def send(message):
+            received.append(message)
+        asyncio.run(app(scope, receive, send))
+        assert received[0]["status"] == 401 and not read, (method, path)
+
+
+@pytest.mark.parametrize("key", ["   ", "CHANGE-ME-faculty", " change-me-faculty"])
+def test_blank_and_disguised_placeholder_keys_fail_closed(env, monkeypatch, key):
+    monkeypatch.setenv("FACULTY_API_KEY", key)
+    assert env.get("/assessments", headers={"Authorization": f"Bearer {key}"}).status_code == 503
+
+
+# ---------------------------------------------------------------- damaged files
+def test_a_damaged_png_is_refused_cleanly():
+    """Pillow reports some damage as SyntaxError, which is not an OSError or ValueError."""
+    data = bytearray(encoded("PNG"))
+    at = data.index(b"IDAT")
+    data[at - 4:at] = b"\x00\x00\x00\x05"  # wrong chunk length: the next chunk name is garbage
+    with pytest.raises(ocr_service.InvalidImageError):
+        ocr_service.decode_image(bytes(data))
+
+
+def test_null_characters_are_removed_from_document_text():
+    """PostgreSQL text cannot contain them: the upload failed with HTTP 500."""
+    assert extract_text_from_document("q.txt", b"Q1 What is\x00 TCP?") == "Q1 What is TCP?"
+
+
+# ---------------------------------------------------------------- the parser process ends by itself
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGALRM is POSIX only")
+def test_the_parser_stops_even_if_the_server_is_gone():
+    command = [sys.executable, "-I", document_sandbox._WORKER, "2048", "1", "pdf-pages", "2.0", "30", "8000", "25000000"]
+    done = subprocess.run(command, input=content_pdf(b"0 0 m 2400 2400 l 9 9 m S\n" * 3_000_000), capture_output=True, timeout=15)
+    assert done.returncode != 0 and not done.stdout
+
+
+def test_the_page_view_of_an_unrenderable_sheet_explains_itself(env, monkeypatch):
+    aid = setup_assessment(env)
+    sheet = content_pdf(b"0 0 m 2400 2400 l 9 9 m S\n" * 3_000_000)
+    sid = env.post(f"/assessments/{aid}/submissions", data={"roll_no": "R1"}, files={"file": ("s.pdf", sheet)}, headers=F).json()["submission_id"]
+    monkeypatch.setattr(document_sandbox, "PAGE_VIEW_TIMEOUT_SECONDS", 1)
+    r = env.get(f"/submissions/{sid}/page/1", headers=F)
+    assert r.status_code == 422 and "too complex" in r.json()["detail"]

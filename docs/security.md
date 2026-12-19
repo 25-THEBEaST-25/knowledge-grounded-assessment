@@ -30,12 +30,14 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 
 | Risk | Measure | Where |
 | --- | --- | --- |
-| Students holding the faculty key; published example keys in use | 503 while the role keys are unset, equal, or start with `change-me` | `api/auth.py` |
+| Students holding the faculty key; published example keys in use | 503 while the role keys are unset, blank, equal, or start with `change-me` | `api/auth.py` |
 | Non-ASCII key caused HTTP 500 | Compared as bytes; HTTP 401 | `api/auth.py` |
-| Request bodies were read completely before the key was checked | HTTP 413 above twice `MAX_UPLOAD_MB` (at least 2 MB), before the body is parsed | `http_limits.py` |
-| Small PDF declaring a huge page (a 188-byte file used about 2 GB) | Render scale reduced to stay within the OCR image limits | `services/pdf_utils.py` |
+| Request bodies were read completely before the key was checked | Every writing request is refused with 401 before its body is read; HTTP 413 above twice `MAX_UPLOAD_MB` (at least 2 MB) | `http_limits.py` |
+| Small PDF declaring a huge page (a 188-byte file used about 2 GB) | Render scale reduced to stay within the OCR image limits | `services/document_worker.py` |
 | Rare image formats, where most Pillow advisories are | Only JPEG, PNG and WebP are decoded | `services/ocr_service.py` |
 | DOCX that unpacks to a huge size | Refused above 100 MB unpacked | `services/ingestion_service.py` |
+| PDF or DOCX built to keep a parser busy (a 64 KB DOCX froze the API for 15 s, a 2 KB PDF rendered for over 2 minutes) | Parsed in a child process without server secrets: 30 s to read text, 120 s to render (30 s for the page view), 2 GB memory on Linux and macOS, two at a time | `services/document_sandbox.py` |
+| One slow upload blocked every other request | Uploads run in worker threads | `api/assessments.py`, `api/materials.py` |
 | `Infinity` as marks made an assessment unreadable | Refused with 422; validation errors no longer echo submitted values | `api/assessments.py`, `main.py` |
 | Overlong names caused HTTP 500 | 422, or the stored file name is shortened | `submission_service.py`, `materials_service.py`, `storage.py` |
 | Internal OCR errors shown to the client | Logged; generic message | `services/ingestion_service.py` |
@@ -55,8 +57,12 @@ stored file names, generic responses for unhandled errors, CORS (no credentials)
 - **Keys in `localStorage`.** Any script injected into the frontend could read them. The Content Security Policy does
   not restrict scripts.
 - **No rate limiting.** Key guessing, uploads and paid Gemini calls are not throttled. Accepted uploads are held in memory.
-- **File parsers run inside the API process** (Pillow, pypdf, pypdfium2, PaddleOCR). A future parser bug would affect the
-  whole server.
+- **Pillow and PaddleOCR run inside the API process**, so a bug in them would affect the whole server. PDF and DOCX parsers run
+  in a child process, but with the same user rights: it limits time and memory, not file or network access. On Windows only
+  the time limit applies.
+- **Short keys are accepted.** Nothing enforces key length, and wrong keys are not throttled.
+- Text containing a NUL character in a title, roll number or file name is answered with HTTP 500 on PostgreSQL (generic
+  message, nothing is stored).
 - **Uploaded answer sheets are stored unencrypted** and have no retention period.
 - **Answer text and reference material are sent to Google Gemini.** Check this against institutional policy before
   using real student data.
@@ -79,5 +85,5 @@ stored file names, generic responses for unhandled errors, CORS (no credentials)
 - Per-user accounts or institutional single sign-on, with each student bound to their own roll number. This is needed
   before real results are published.
 - Server-side sessions in `HttpOnly` cookies instead of keys in `localStorage`, and a nonce-based script policy.
-- A separate, resource-limited worker process for parsing files and OCR.
+- A worker service without file and network access for parsing files and OCR.
 - A hashed Python lockfile and scheduled dependency audits in CI.

@@ -1,4 +1,5 @@
 import logging
+import threading
 import uuid
 from typing import List, Optional
 
@@ -10,7 +11,7 @@ from backend.app.api import auth
 from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
 from backend.app.services import materials_service as mat
-from backend.app.services import audit, read_models, review_service, storage, submission_service as subs
+from backend.app.services import audit, document_sandbox, read_models, review_service, storage, submission_service as subs
 from backend.app.services.pdf_utils import render_pdf_pages
 
 logger = logging.getLogger(__name__)
@@ -102,13 +103,18 @@ def get_assessment(assessment_id: str, db: Session = Depends(get_db), who=Depend
                           for d in db.query(m.Document).filter_by(assessment_id=a.id)]}
 
 
+# Uploads run in worker threads, so reading a slow document does not block other requests. One at a time: two identical
+# uploads at once would otherwise both miss the duplicate check and one would fail.
+_upload_lock = threading.Lock()
+
+
 @router.post("/assessments/{assessment_id}/documents", status_code=201)
-async def upload_document(assessment_id: str, kind: str = Form(...), file: UploadFile = File(...),
+def upload_document(assessment_id: str, kind: str = Form(...), file: UploadFile = File(...),
                           db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    a = _a(db, assessment_id)
-    content = await file.read()
-    out = _wrap(mat.add_document, db, a, kind, file.filename or "upload", content, who.name)
-    db.commit()
+    content = file.file.read()
+    with _upload_lock:
+        out = _wrap(mat.add_document, db, _a(db, assessment_id), kind, file.filename or "upload", content, who.name)
+        db.commit()
     return out
 
 
@@ -135,13 +141,13 @@ def approve(assessment_id: str, db: Session = Depends(get_db), who=Depends(auth.
 
 # ---------- submissions ----------
 @router.post("/assessments/{assessment_id}/submissions", status_code=201)
-async def upload_submission(assessment_id: str, roll_no: str = Form(...), student_name: str = Form(""),
+def upload_submission(assessment_id: str, roll_no: str = Form(...), student_name: str = Form(""),
                             file: UploadFile = File(...), db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    a = _a(db, assessment_id)
-    content = await file.read()
-    out = _wrap(subs.upload_submission, db, a, roll_no=roll_no, student_name=student_name,
-                filename=file.filename or "upload", content=content, actor=who.name)
-    db.commit()
+    content = file.file.read()
+    with _upload_lock:
+        out = _wrap(subs.upload_submission, db, _a(db, assessment_id), roll_no=roll_no, student_name=student_name,
+                    filename=file.filename or "upload", content=content, actor=who.name)
+        db.commit()
     return out
 
 
@@ -240,7 +246,10 @@ def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who=D
     except ValueError:
         raise HTTPException(422, "Answer sheet storage path is invalid.")
     if sub.filename.lower().endswith(".pdf"):
-        pages = render_pdf_pages(content, scale=1.5)
+        try:
+            pages = render_pdf_pages(content, scale=1.5, timeout=document_sandbox.PAGE_VIEW_TIMEOUT_SECONDS)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
         if not 1 <= page <= len(pages):
             raise HTTPException(404, "Page not found")
         return Response(pages[page - 1], media_type="image/png")

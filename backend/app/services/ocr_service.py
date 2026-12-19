@@ -131,7 +131,7 @@ def decode_image(image_bytes: bytes) -> np.ndarray:
             return np.asarray(rgb.transpose(transpose) if transpose is not None else rgb)
     except InvalidImageError:
         raise
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
         raise InvalidImageError("Uploaded file is not a valid image.") from exc
 
 

@@ -3,6 +3,7 @@ from fastapi import HTTPException
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 
+from backend.app.api import auth
 from backend.app.services.materials_service import max_upload_bytes
 
 TOO_LARGE = "Request is too large."
@@ -14,8 +15,7 @@ def max_body_bytes() -> int:
 
 
 class BodySizeLimitMiddleware:
-    """FastAPI parses the whole body before it checks the API key, so without this anyone who can reach the server
-    could fill its memory or temp disk."""
+    """Bounds the memory and temp disk one request can use."""
 
     def __init__(self, app):
         self.app = app
@@ -39,6 +39,23 @@ class BodySizeLimitMiddleware:
             return message
 
         await self.app(scope, limited_receive, send)
+
+
+class KeyBeforeBodyMiddleware:
+    """FastAPI parses the whole body before it runs an endpoint's auth dependency. Every route that writes is for
+    faculty, so the key is checked here first. The endpoints keep their own checks. A future write route for students
+    would be refused here until this is extended."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
+            try:
+                auth.faculty(Headers(scope=scope).get("authorization"), "")
+            except HTTPException as exc:
+                return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
+        await self.app(scope, receive, send)
 
 
 class SecurityHeadersMiddleware:

@@ -171,6 +171,7 @@ frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e
 | `segmentation_service` | Deterministic question-marker detection (`Q1`, `Q.1`, `Question 1`, `1(a)`, OCR misreads) |
 | `pipeline_service` | Per-question OCR evidence (confidence, bounding box); also the standalone handwritten pipeline |
 | `pdf_utils` | Render PDF pages to PNG (pypdfium2) |
+| `document_sandbox`, `document_worker` | Run the PDF and DOCX parsers in a child process with time and memory limits |
 | `orchestrator` | Classify each response, persist an evaluation plan and tasks, run the TEXT evaluator, hand evidence to the engine |
 | `rag_service` | Chunking, Gemini embeddings, Qdrant indexing and scoped retrieval |
 | `text_evaluator` | Build the Gemini prompt; validate the JSON evidence it returns |
@@ -671,6 +672,7 @@ Request handling conventions in `api/assessments.py`:
 | Unknown or malformed IDs | HTTP 404 |
 | Missing or wrong API key | HTTP 401; HTTP 503 if keys are not configured on the server |
 | Request body above twice `MAX_UPLOAD_MB` | HTTP 413, before the body is parsed or the key is checked |
+| PDF or DOCX that exceeds the parser's time or memory limit | Upload: HTTP 422 (400 for `/materials/ingest`). Answer sheet: submission `FAILED`. Both say the document is too complex |
 | OCR engine not installed, invalid image | Submission `FAILED` with a message; **Retry** reprocesses |
 | Stored answer sheet missing or path invalid | Submission `FAILED` with recovery guidance; re-uploading the identical file restores it |
 | Unexpected exception in background processing | Logged; the claim is released by setting the submission to `FAILED` ("retry") |
