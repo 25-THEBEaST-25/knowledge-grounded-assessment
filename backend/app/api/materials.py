@@ -70,7 +70,7 @@ def get_supported_material_types():
 
 
 @router.post("/ingest", response_model=MaterialIngestionResponse)
-async def ingest(
+def ingest(
     file: UploadFile = File(...),
     kind: str = Form(
         ...,
@@ -86,7 +86,7 @@ async def ingest(
             detail=f'`kind` must be one of: {", ".join(sorted(SUPPORTED_KINDS))}.',
         )
 
-    content = await file.read()
+    content = file.file.read()
     filename = file.filename or "upload"
 
     try:

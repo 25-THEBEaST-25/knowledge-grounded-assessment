@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
 from backend.app.services import audit, rag_service, storage
+from backend.app.services.document_sandbox import DocumentTooComplexError
 from backend.app.services.ingestion_service import (
     UnsupportedDocumentError, _extract_marks, _extension, extract_text_from_document,
 )
@@ -45,8 +46,8 @@ def extract_material_text(filename: str, content: bytes) -> str:
     """Text-layer extraction first; OCR fallback for scanned PDFs."""
     try:
         return extract_text_from_document(filename, content)
-    except UnsupportedDocumentError:
-        if _extension(filename) != ".pdf":
+    except UnsupportedDocumentError as exc:
+        if _extension(filename) != ".pdf" or isinstance(exc.__cause__, DocumentTooComplexError):
             raise
     from backend.app.services.ocr_service import extract_text
     from backend.app.services.pdf_utils import render_pdf_pages
@@ -120,6 +121,8 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
         raise MaterialError("Uploaded file is empty.")
     if len(content) > max_upload_bytes():
         raise MaterialError("File exceeds the upload size limit.")
+    if len(filename) > 500:  # the column size in db/models.py
+        raise MaterialError("File name is too long (at most 500 characters).")
     sha = hashlib.sha256(content).hexdigest()
     existing = db.query(m.Document).filter_by(assessment_id=assessment.id, kind=kind, sha256=sha).first()
     if existing:  # duplicate upload: idempotent, nothing re-parsed

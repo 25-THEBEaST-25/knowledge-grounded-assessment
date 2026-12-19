@@ -87,6 +87,10 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
         raise SubmissionError("File content does not match its extension.")
     if not roll_no.strip():
         raise SubmissionError("roll_no is required.")
+    for label, value, limit in (("Roll number", roll_no.strip(), 50), ("Student name", student_name.strip(), 200),
+                                ("File name", filename, 500)):  # the column sizes in db/models.py
+        if len(value) > limit:
+            raise SubmissionError(f"{label} is too long (at most {limit} characters).")
     student = db.query(m.Student).filter_by(roll_no=roll_no.strip()).first()
     if student is None:
         student = m.Student(roll_no=roll_no.strip(), name=student_name.strip() or roll_no.strip())

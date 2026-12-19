@@ -13,7 +13,7 @@ For the design, see [docs/architecture.md](../docs/architecture.md); for the wor
 
 | Requirement | Notes |
 | --- | --- |
-| Python 3.10–3.13 | CI uses 3.13; PaddlePaddle 3.3.1 supports 3.10–3.13 |
+| Python 3.11–3.13 | CI uses 3.13; Pillow 13 and NumPy 2.3 need 3.11, PaddlePaddle 3.3.1 supports up to 3.13 |
 | Docker with Compose | Optional: for local PostgreSQL and Qdrant |
 | A Gemini API key | Required for evaluation and embeddings |
 
@@ -30,8 +30,8 @@ pip install -r backend/requirements-dev.txt   # adds pytest and httpx for the te
 starts, and OCR returns HTTP 503 or marks the submission `FAILED` with an explanation. PaddleOCR downloads its
 models to `~/.paddlex/official_models` on first use, so the first OCR request is slow.
 
-`requirements.txt` also pins some packages the application does not import (`mlx`, `openvino`, `bcrypt`). They
-install on macOS and on the Linux CI runner, but have not been checked on Windows.
+After pulling changes to `requirements.txt`, run the two `pip install` commands again: an existing environment keeps
+its old, possibly vulnerable versions. See [docs/security.md](../docs/security.md).
 
 ## 3. Environment configuration
 
@@ -57,7 +57,7 @@ set -a; source .env; set +a
 *Alternative:* keep the file at `backend/.env` instead and always export it before starting anything
 (`set -a; source backend/.env; set +a`). The API does not load `backend/.env` by itself.
 
-Never commit `.env`; it is ignored by `.gitignore`. Only `backend/.env.example` is tracked, with placeholders.
+Never commit `.env`; it is ignored by `.gitignore`. Only `backend/.env.example` is tracked, without keys.
 
 ### Key variables
 
@@ -74,9 +74,9 @@ Never commit `.env`; it is ignored by `.gitignore`. Only `backend/.env.example` 
 | `QDRANT_URL` | unset | Unset means retrieval is reported `UNAVAILABLE` |
 | `QDRANT_API_KEY` | empty | Only for secured Qdrant deployments |
 | `QDRANT_COLLECTION` | `snaptix_approved_material` | Collection for approved-material vectors |
-| `FACULTY_API_KEY`, `STUDENT_API_KEY` | — | Role keys; protected endpoints return 503 if either is unset |
+| `FACULTY_API_KEY`, `STUDENT_API_KEY` | — | Role keys; protected endpoints return 503 if either is unset, starts with `change-me`, or equals the other |
 | `STORAGE_DIR` | `./storage` | Root for uploaded files (relative to the working directory) |
-| `MAX_UPLOAD_MB` | `15` | Upload size limit |
+| `MAX_UPLOAD_MB` | `15` | Upload size limit; any request above twice this is refused with 413 |
 | `CONF_HIGH`, `CONF_REVIEW_RECOMMENDED`, `CONF_OCR_FLAG` | `0.90`, `0.75`, `0.80` | Provisional workflow confidence thresholds |
 | `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed frontend origins |
 | `OCR_*`, `PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK` | see template | PaddleOCR engine and preprocessing |
@@ -166,7 +166,7 @@ This is role-level API-key authentication, not per-user accounts.
 | Faculty | `Authorization: Bearer $FACULTY_API_KEY` and optionally `X-Reviewer: <name>` (recorded in reviews and audit rows) |
 | Student | `Authorization: Bearer $STUDENT_API_KEY` and `X-Student-Roll: <roll number>` |
 
-- Missing or wrong key → 401. Keys not configured on the server → 503 (fail closed).
+- Missing or wrong key → 401. Keys unset, equal or still `change-me…` → 503 (fail closed).
 - All `/assessments`, `/submissions`, `/responses`, `/handwritten`, `/materials` and `/evaluation` routes need the
   faculty key. `/students/me/results` needs the student key. `/` and `/health` are public.
 - The reviewer name and roll number are self-declared. Do not expose this setup to untrusted users.

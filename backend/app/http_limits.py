@@ -1,0 +1,76 @@
+"""ASGI middleware applied to every request: body size limit and security response headers."""
+from fastapi import HTTPException
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse
+
+from backend.app.api import auth
+from backend.app.services.materials_service import max_upload_bytes
+
+TOO_LARGE = "Request is too large."
+
+
+def max_body_bytes() -> int:
+    """Twice the upload limit, so a file slightly over it still gets the endpoint's own, clearer message."""
+    return 2 * max(max_upload_bytes(), 1024 * 1024)
+
+
+class BodySizeLimitMiddleware:
+    """Bounds the memory and temp disk one request can use."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        limit = max_body_bytes()
+        declared = Headers(scope=scope).get("content-length", "")
+        if declared.isdigit() and int(declared) > limit:
+            return await JSONResponse({"detail": TOO_LARGE}, status_code=413)(scope, receive, send)
+
+        received = 0
+
+        async def limited_receive():  # Content-Length may be absent (chunked)
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > limit:
+                raise HTTPException(413, TOO_LARGE)
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+
+class KeyBeforeBodyMiddleware:
+    """FastAPI parses the whole body before it runs an endpoint's auth dependency. Every route that writes is for
+    faculty, so the key is checked here first. The endpoints keep their own checks. A future write route for students
+    would be refused here until this is extended."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
+            try:
+                auth.faculty(Headers(scope=scope).get("authorization"), "")
+            except HTTPException as exc:
+                return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+class SecurityHeadersMiddleware:
+    """nosniff: an uploaded file is never interpreted as anything but the type we send. no-store: marks and answer
+    sheets do not stay in the cache of a shared computer."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["Cache-Control"] = "no-store"
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

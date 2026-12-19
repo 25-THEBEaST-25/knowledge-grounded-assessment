@@ -11,6 +11,7 @@ def root() -> Path:
 
 def save(namespace: str, sha256: str, filename: str, content: bytes) -> str:
     safe = "".join(ch for ch in os.path.basename(filename) if ch.isalnum() or ch in "._-") or "file"
+    safe = safe.encode()[-150:].decode(errors="ignore")  # file systems limit names to 255 bytes; keep the extension
     rel = Path(namespace) / f"{sha256[:16]}_{safe}"
     full = root() / rel
     full.parent.mkdir(parents=True, exist_ok=True)

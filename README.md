@@ -1,5 +1,5 @@
 ![CI](https://github.com/25-THEBEaST-25/knowledge-grounded-assessment/actions/workflows/ci.yml/badge.svg)
-![Python](https://img.shields.io/badge/Python-3.10--3.13-blue)
+![Python](https://img.shields.io/badge/Python-3.11--3.13-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688)
 ![Next.js](https://img.shields.io/badge/Next.js-16-black)
 ![License](https://img.shields.io/badge/License-MIT-green)
@@ -134,7 +134,7 @@ every mark explainable, traceable and faculty-approved.
 | Layer | Technology |
 | --- | --- |
 | Frontend | Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS 4, lucide-react |
-| Backend | Python 3.10–3.13, FastAPI, Pydantic 2, Uvicorn |
+| Backend | Python 3.11–3.13, FastAPI, Pydantic 2, Uvicorn |
 | Database | PostgreSQL 16 (SQLAlchemy 2, Alembic, psycopg 3); SQLite fallback for development |
 | Vector store | Qdrant (`qdrant-client`) |
 | AI | Google Gemini via `google-genai`: generation and `gemini-embedding-001` embeddings |
@@ -188,7 +188,7 @@ evidence tracking and failure recovery.
 
 ### Prerequisites
 
-- Python 3.10–3.13
+- Python 3.11–3.13
 - Node.js 20.9 or later (required by Next.js 16; CI uses Node 22) and npm
 - Docker with Compose (recommended, for PostgreSQL and Qdrant)
 - A Gemini API key
@@ -229,7 +229,7 @@ Set at least:
 | Variable | Purpose |
 | --- | --- |
 | `GEMINI_API_KEY` | Gemini evaluation and embeddings |
-| `FACULTY_API_KEY`, `STUDENT_API_KEY` | Role keys (long random values); protected endpoints return 503 if unset |
+| `FACULTY_API_KEY`, `STUDENT_API_KEY` | Role keys: two different, long random values. Protected endpoints return 503 if unset, equal or still `change-me…` |
 | `DATABASE_URL` | Pre-filled for the Docker Compose PostgreSQL; if unset, a local SQLite file is used |
 | `QDRANT_URL` | Pre-filled for Docker Compose; if unset, retrieval is reported `UNAVAILABLE` |
 
@@ -303,6 +303,7 @@ on every push and pull request to `main`.
 - **Provisional thresholds.** Confidence thresholds are engineering defaults, not calibrated values.
 - **Simple authentication.** Shared per-role API keys with self-declared reviewer names and roll numbers; no user
   accounts or single sign-on. Anyone with the student key can read any roll's published results.
+- **Not security-hardened for deployment.** Known risks and recommendations are in [docs/security.md](docs/security.md).
 - **No live-service tests.** Automated tests use fakes for Gemini, Qdrant and PaddleOCR.
 - **In-process background jobs and local file storage.** There is no durable job queue or object storage.
 - **Demo-data dashboards.** Faculty and student dashboards, analytics and learning-gap pages use a sample
