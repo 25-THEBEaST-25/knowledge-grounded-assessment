@@ -69,6 +69,7 @@ stored file names, generic responses for unhandled errors, CORS (no credentials)
   in a child process, but with the same user rights: it limits time and memory, not file or network access. On Windows only
   the time limit applies.
 - **The key check is a set of simple rules**, not proof of randomness: generate keys, do not invent them.
+- **Git history is public and permanent.** A file that is cleaned or deleted later stays readable in earlier commits and clones.
 - Text containing a NUL character in a title, roll number or file name is answered with HTTP 500 on PostgreSQL (generic
   message, nothing is stored).
 - **Uploaded answer sheets are stored unencrypted** and have no retention period.

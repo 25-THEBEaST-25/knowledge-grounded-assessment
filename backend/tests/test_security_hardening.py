@@ -8,6 +8,7 @@ import time
 import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import docx
 import pytest
@@ -302,3 +303,13 @@ def test_the_page_view_of_an_unrenderable_sheet_explains_itself(env, monkeypatch
     monkeypatch.setattr(document_sandbox, "PAGE_VIEW_TIMEOUT_SECONDS", 1)
     r = env.get(f"/submissions/{sid}/page/1", headers=F)
     assert r.status_code == 422 and "too complex" in r.json()["detail"]
+
+
+# ---------------------------------------------------------------- the repository itself
+def test_the_sample_photo_carries_no_private_metadata():
+    """Sample files are published with the repository."""
+    photo = Path(__file__).resolve().parents[1] / "handwriting_test.JPG"
+    with Image.open(photo) as image:
+        assert dict(image.getexif()) == {0x0112: 6}  # only the orientation, which the OCR tests need
+    data = photo.read_bytes()
+    assert b"ns.adobe.com" not in data and data.count(b"\xff\xd8\xff") == 1  # no XMP, no embedded second image
