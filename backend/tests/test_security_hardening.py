@@ -18,6 +18,7 @@ from backend.app.main import app
 from backend.app.services import document_sandbox, ocr_service, pdf_utils, storage
 from backend.app.services.ingestion_service import UnsupportedDocumentError, extract_text_from_document
 from backend.tests.assessment_helpers import png
+from backend.tests.auth_helpers import FACULTY_KEY
 from backend.tests.test_assessment_workflow import F, S, env, setup_assessment  # noqa: F401 (env is a fixture)
 
 
@@ -30,7 +31,7 @@ def test_a_non_ascii_key_is_refused_not_a_server_error(env, path):
 
 def test_identical_role_keys_fail_closed(env, monkeypatch):
     """Otherwise every student holds the faculty key."""
-    monkeypatch.setenv("STUDENT_API_KEY", "fac-key")
+    monkeypatch.setenv("STUDENT_API_KEY", FACULTY_KEY)
     assert env.get("/assessments", headers=F).status_code == 503
 
 
@@ -251,7 +252,7 @@ def test_no_write_route_reads_the_body_without_the_faculty_key(env, headers):
 
         received = []
         scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "path": path,
-                 "raw_path": path.encode(), "query_string": b"", "scheme": "http", "server": ("t", 80), "client": ("t", 1),
+                 "raw_path": path.encode(), "query_string": b"", "scheme": "http", "server": ("t", 80), "client": (path, 1),
                  "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()]
                  + [(b"content-type", b"application/json")]}
 

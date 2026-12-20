@@ -567,8 +567,10 @@ identity**.
 | Student | `Authorization: Bearer <STUDENT_API_KEY>`, required `X-Student-Roll: <roll>` | Self-declared roll number |
 
 - Keys are compared with `hmac.compare_digest`.
-- If `FACULTY_API_KEY` or `STUDENT_API_KEY` is unset, still a `change-me` placeholder, or equal to the other,
-  protected endpoints **fail closed** with HTTP 503.
+- If `FACULTY_API_KEY` or `STUDENT_API_KEY` is unset, weak, or equal or similar to the other, protected endpoints
+  **fail closed** with HTTP 503, and the reason is logged at startup.
+- Wrong keys are limited per network address (`backend/app/api/auth_throttle.py`): 20 per minute, then HTTP 429. The
+  counters are in memory, so they are per process and cleared by a restart.
 - A wrong or missing key returns HTTP 401.
 - Every `/assessments`, `/submissions`, `/responses`, `/handwritten`, `/materials` and `/evaluation` route
   requires the faculty role. `/students/me/results` requires the student role. `/` and `/health` are public.

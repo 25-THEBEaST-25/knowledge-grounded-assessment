@@ -1,6 +1,7 @@
 """ASGI middleware applied to every request: body size limit and security response headers."""
 from fastapi import HTTPException
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from backend.app.api import auth
@@ -52,9 +53,10 @@ class KeyBeforeBodyMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
             try:
-                auth.faculty(Headers(scope=scope).get("authorization"), "")
+                auth.faculty(Request(scope), Headers(scope=scope).get("authorization"), "")
             except HTTPException as exc:
-                return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
+                return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
+                                          headers=exc.headers)(scope, receive, send)
         await self.app(scope, receive, send)
 
 

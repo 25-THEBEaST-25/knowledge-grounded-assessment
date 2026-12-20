@@ -30,7 +30,10 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 
 | Risk | Measure | Where |
 | --- | --- | --- |
-| Students holding the faculty key; published example keys in use | 503 while the role keys are unset, blank, equal, or start with `change-me` | `api/auth.py` |
+| Students holding or guessing the faculty key; published example keys in use | 503 while the role keys are unset, shorter than 32 characters, guessable, repetitive, or equal or similar to each other. Reason logged at startup, without the key | `api/auth.py` |
+| Unlimited key guessing | 20 wrong keys per minute and network address, then 429. Keys that already worked there keep working | `api/auth_throttle.py` |
+| Stray space in a configured key refused every request | Surrounding spaces ignored on both sides | `api/auth.py` |
+| Tests ran with the developer's real keys, because a service loaded `.env` again | One loader that respects `SNAPTIX_SKIP_DOTENV` | `project_env.py` |
 | Non-ASCII key caused HTTP 500 | Compared as bytes; HTTP 401 | `api/auth.py` |
 | Request bodies were read completely before the key was checked | Every writing request is refused with 401 before its body is read; HTTP 413 above twice `MAX_UPLOAD_MB` (at least 2 MB) | `http_limits.py` |
 | Small PDF declaring a huge page (a 188-byte file used about 2 GB) | Render scale reduced to stay within the OCR image limits | `services/document_worker.py` |
@@ -56,11 +59,16 @@ stored file names, generic responses for unhandled errors, CORS (no credentials)
   are self-declared. One leaked key exposes the whole role, and keys can only be changed by editing the environment.
 - **Keys in `localStorage`.** Any script injected into the frontend could read them. The Content Security Policy does
   not restrict scripts.
-- **No rate limiting.** Key guessing, uploads and paid Gemini calls are not throttled. Accepted uploads are held in memory.
+- **Rate limiting covers wrong keys only.** Uploads and paid Gemini calls are not throttled. The counters are per process and
+  in memory. Everyone behind one address shares the limit, so one person there can block *new*
+  sign-ins for as long as they keep trying wrong keys.
+  Uvicorn trusts `X-Forwarded-For` from 127.0.0.1, so programs on the server itself can avoid the limit; behind a proxy on
+  another host, set `--forwarded-allow-ips`, or all users count as one address.
+- Accepted uploads are held in memory.
 - **Pillow and PaddleOCR run inside the API process**, so a bug in them would affect the whole server. PDF and DOCX parsers run
   in a child process, but with the same user rights: it limits time and memory, not file or network access. On Windows only
   the time limit applies.
-- **Short keys are accepted.** Nothing enforces key length, and wrong keys are not throttled.
+- **The key check is a set of simple rules**, not proof of randomness: generate keys, do not invent them.
 - Text containing a NUL character in a title, roll number or file name is answered with HTTP 500 on PostgreSQL (generic
   message, nothing is stored).
 - **Uploaded answer sheets are stored unencrypted** and have no retention period.
@@ -70,6 +78,22 @@ stored file names, generic responses for unhandled errors, CORS (no credentials)
 - `docker-compose.yml` uses `qdrant/qdrant:latest`, a public development password, and Qdrant without an API key.
 - Only direct Python dependencies (and `pyasn1`) are pinned, so transitive versions can differ between installations.
 - The audits cover known advisories on the day they were run. CI does not repeat them.
+
+## Local file permissions
+
+Files are created readable by every account on the computer. On a shared or multi-user computer, restrict them (macOS and
+Linux, from the repository root):
+
+```bash
+chmod 600 .env                    # keys
+chmod 600 snaptix_dev.db          # names, answers and marks
+chmod -R go-rwx storage           # uploaded answer sheets
+ls -l .env snaptix_dev.db         # expected: -rw-------
+```
+
+These commands change access only, not contents. `.env`, `*.db`, `*.sqlite*`, `storage/`, `*.pem` and `*.key` are git-ignored,
+but an ignored file can still be added with `git add -f`. Photos contain the place and time they were taken: remove that
+(EXIF) before committing a sample.
 
 ## Before any deployment
 

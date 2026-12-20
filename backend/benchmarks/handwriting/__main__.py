@@ -6,6 +6,10 @@ because the manifest is unusable or the OCR engine is unavailable.
 import argparse
 import sys
 
+from backend.app.project_env import load_project_env
+
+load_project_env()  # OCR_* settings, before the pipeline is imported
+
 from backend.benchmarks.handwriting.dataset import DatasetError, load_dataset
 from backend.benchmarks.handwriting.report import write_reports
 from backend.benchmarks.handwriting.runner import BenchmarkAborted, run_benchmark
