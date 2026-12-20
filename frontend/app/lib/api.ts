@@ -96,10 +96,18 @@ export class ApiError extends Error {
   }
 }
 
+/** Too many wrong keys, or role keys the backend refuses: its message says what to do. */
+const isAuthProblem = (status: number, detail: string) =>
+  status === 429 || (status === 503 && detail.startsWith("Auth is not configured"));
+
 /** Maps a raw backend failure into safe, user-facing copy. */
 function friendlyMessage(status: number, detail: string): string {
   if (status === 401) {
     return NOT_AUTHORISED;
+  }
+
+  if (isAuthProblem(status, detail)) {
+    return detail;
   }
 
   if (status === 503) {
@@ -311,6 +319,10 @@ function friendlyIngestionMessage(
 ): string {
   if (status === 401) {
     return NOT_AUTHORISED;
+  }
+
+  if (isAuthProblem(status, detail)) {
+    return detail;
   }
 
   if (status === 400) {

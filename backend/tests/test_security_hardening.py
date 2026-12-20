@@ -8,6 +8,7 @@ import time
 import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import docx
 import pytest
@@ -18,6 +19,7 @@ from backend.app.main import app
 from backend.app.services import document_sandbox, ocr_service, pdf_utils, storage
 from backend.app.services.ingestion_service import UnsupportedDocumentError, extract_text_from_document
 from backend.tests.assessment_helpers import png
+from backend.tests.auth_helpers import FACULTY_KEY
 from backend.tests.test_assessment_workflow import F, S, env, setup_assessment  # noqa: F401 (env is a fixture)
 
 
@@ -30,7 +32,7 @@ def test_a_non_ascii_key_is_refused_not_a_server_error(env, path):
 
 def test_identical_role_keys_fail_closed(env, monkeypatch):
     """Otherwise every student holds the faculty key."""
-    monkeypatch.setenv("STUDENT_API_KEY", "fac-key")
+    monkeypatch.setenv("STUDENT_API_KEY", FACULTY_KEY)
     assert env.get("/assessments", headers=F).status_code == 503
 
 
@@ -251,7 +253,7 @@ def test_no_write_route_reads_the_body_without_the_faculty_key(env, headers):
 
         received = []
         scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "path": path,
-                 "raw_path": path.encode(), "query_string": b"", "scheme": "http", "server": ("t", 80), "client": ("t", 1),
+                 "raw_path": path.encode(), "query_string": b"", "scheme": "http", "server": ("t", 80), "client": (path, 1),
                  "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()]
                  + [(b"content-type", b"application/json")]}
 
@@ -301,3 +303,13 @@ def test_the_page_view_of_an_unrenderable_sheet_explains_itself(env, monkeypatch
     monkeypatch.setattr(document_sandbox, "PAGE_VIEW_TIMEOUT_SECONDS", 1)
     r = env.get(f"/submissions/{sid}/page/1", headers=F)
     assert r.status_code == 422 and "too complex" in r.json()["detail"]
+
+
+# ---------------------------------------------------------------- the repository itself
+def test_the_sample_photo_carries_no_private_metadata():
+    """Sample files are published with the repository."""
+    photo = Path(__file__).resolve().parents[1] / "handwriting_test.JPG"
+    with Image.open(photo) as image:
+        assert dict(image.getexif()) == {0x0112: 6}  # only the orientation, which the OCR tests need
+    data = photo.read_bytes()
+    assert b"ns.adobe.com" not in data and data.count(b"\xff\xd8\xff") == 1  # no XMP, no embedded second image

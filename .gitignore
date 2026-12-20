@@ -88,10 +88,17 @@ benchmark-results/
 
 # Local assessment module state
 storage/
-snaptix_dev.db
+*.db
+*.db-*
 *.sqlite
 *.sqlite3
-*.db-journal
+*.sqlite-*
+*.sqlite3-*
+*.dump
+
+# Private keys
+*.pem
+*.key
 
 # Local backups
 *.backup

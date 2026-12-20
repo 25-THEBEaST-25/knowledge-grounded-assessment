@@ -5,12 +5,9 @@ import re
 import time
 from typing import Any, Dict, List, Optional
 
-from dotenv import load_dotenv
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
-
-load_dotenv()
 
 logger = logging.getLogger(__name__)
 

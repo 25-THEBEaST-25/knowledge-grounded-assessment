@@ -229,11 +229,12 @@ Set at least:
 | Variable | Purpose |
 | --- | --- |
 | `GEMINI_API_KEY` | Gemini evaluation and embeddings |
-| `FACULTY_API_KEY`, `STUDENT_API_KEY` | Role keys: two different, long random values. Protected endpoints return 503 if unset, equal or still `change-me…` |
+| `FACULTY_API_KEY`, `STUDENT_API_KEY` | Role keys: two different, long random values. At least 32 characters; protected endpoints return 503 if unset, weak, equal or similar |
 | `DATABASE_URL` | Pre-filled for the Docker Compose PostgreSQL; if unset, a local SQLite file is used |
 | `QDRANT_URL` | Pre-filled for Docker Compose; if unset, retrieval is reported `UNAVAILABLE` |
 
-`backend/.env.example` documents every variable. `.env` is git-ignored; never commit real keys.
+`backend/.env.example` documents every variable. `.env` is git-ignored; never commit real keys. Keep it readable by you
+only: `chmod 600 .env` ([recommended permissions](docs/security.md#local-file-permissions)).
 
 For the frontend, set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` only if the backend is not at
 `http://localhost:8000`.

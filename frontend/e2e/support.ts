@@ -5,8 +5,8 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 export const API_URL = "http://localhost:8000";
 export const WEB_URL = "http://localhost:3000";
 // Test-only values, never real keys.
-export const FACULTY_KEY = "e2e-faculty-key";
-export const STUDENT_KEY = "e2e-student-key";
+export const FACULTY_KEY = "ef-Zk4TnW8bLs2QxV7cRj9HmYd3PgU6aKe";
+export const STUDENT_KEY = "es-9vBqX1oFhM5iNtC0wJzEr7SyGl4DuAp";
 export const FACULTY_HEADERS = { Authorization: `Bearer ${FACULTY_KEY}`, "X-Reviewer": "Dr. E2E" };
 
 export const QUESTION_PAPER =

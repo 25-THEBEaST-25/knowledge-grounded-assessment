@@ -10,18 +10,19 @@ from backend.app.db.session import new_session, set_engine
 from backend.app.main import app
 from backend.app.services import ocr_service, orchestrator, rag_service, text_evaluator
 from backend.app.services.assessment_engine import CriterionSpec, EvidenceItem, score_response
+from backend.tests.auth_helpers import FACULTY_HEADERS, FACULTY_KEY, STUDENT_HEADERS, STUDENT_KEY
 from backend.tests.assessment_helpers import (
     GOOD_SHEET, MODEL_ANSWERS, QUESTION_PAPER, REFERENCE, RUBRIC, FakeOCR, HashEmbedder, fake_llm_factory, png,
 )
 
-F = {"Authorization": "Bearer fac-key", "X-Reviewer": "Dr. Rao"}
-S = {"Authorization": "Bearer stu-key", "X-Student-Roll": "R001"}
+F = {**FACULTY_HEADERS, "X-Reviewer": "Dr. Rao"}
+S = STUDENT_HEADERS
 
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("FACULTY_API_KEY", "fac-key")
-    monkeypatch.setenv("STUDENT_API_KEY", "stu-key")
+    monkeypatch.setenv("FACULTY_API_KEY", FACULTY_KEY)
+    monkeypatch.setenv("STUDENT_API_KEY", STUDENT_KEY)
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "store"))
     engine = create_engine(f"sqlite:///{tmp_path/'t.db'}", connect_args={"check_same_thread": False})
     set_engine(engine)  # registers the SQLite FK pragma before any connection exists
