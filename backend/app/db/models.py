@@ -4,6 +4,7 @@ Traceability chain:
 submission -> student_response -> evaluation_plan/task/result -> evidence
 -> criterion_score -> human_review -> assessment_result (+ audit_logs).
 """
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 
@@ -11,7 +12,7 @@ from sqlalchemy import (
     JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, false, true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
 
 JsonType = JSON().with_variant(JSONB(), "postgresql")
 
@@ -49,12 +50,23 @@ class User(_Row, Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+def roll_key(roll_no: str) -> str:
+    """Roll numbers compare without regard to case, width or surrounding spaces; roll_no keeps the value as entered."""
+    return unicodedata.normalize("NFKC", roll_no).strip().casefold()
+
+
 class Student(_Row, Base):
     __tablename__ = "students"
-    roll_no: Mapped[str] = mapped_column(String(50), unique=True)
+    roll_no: Mapped[str] = mapped_column(String(50), unique=True)  # as first entered, shown everywhere
+    roll_key: Mapped[str | None] = mapped_column(String(100), unique=True, index=True)  # set from roll_no, see below
     name: Mapped[str] = mapped_column(String(200))
     # Linked only by redeeming an invitation issued for this roll number; one account per roll number and back.
     user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete="SET NULL", nullable=True, unique=True, index=True)
+
+    @validates("roll_no")
+    def _keep_roll_key(self, _field, value: str) -> str:
+        self.roll_key = roll_key(value)
+        return value
 
 
 class UserSession(_Row, Base):
@@ -70,7 +82,7 @@ class UserSession(_Row, Base):
 
 class Invite(_Row, Base):
     """Single-use registration code (only its SHA-256 is stored). The role, and for a student the roll number, come from
-    the invitation and never from the person registering. Used from PR 2 on."""
+    the invitation and never from the person registering."""
     __tablename__ = "invites"
     code_hash: Mapped[str] = mapped_column(String(64), unique=True)
     role: Mapped[str] = mapped_column(String(20))  # faculty | student
@@ -80,6 +92,19 @@ class Invite(_Row, Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     used_by: Mapped[uuid.UUID | None] = fk("users.id", ondelete="RESTRICT", nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)  # if set, only this address may register
+
+
+class PasswordReset(_Row, Base):
+    """Single-use code an admin issues when someone has forgotten their password (there is no email service). Only its
+    SHA-256 is stored."""
+    __tablename__ = "password_resets"
+    user_id: Mapped[uuid.UUID] = fk("users.id", ondelete="RESTRICT", index=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[uuid.UUID] = fk("users.id", ondelete="RESTRICT")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

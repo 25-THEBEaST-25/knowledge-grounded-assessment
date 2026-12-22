@@ -298,7 +298,7 @@ def get_audit(assessment_id: str, limit: int = Query(200, le=1000), db: Session 
 @router.get("/students/me/results")
 def my_results(db: Session = Depends(get_db), who=Depends(auth.student)):
     """Only PUBLISHED (faculty-finalised) results, with final marks -- never AI-proposed marks."""
-    st = db.query(m.Student).filter_by(roll_no=who.name).first()
+    st = db.query(m.Student).filter_by(roll_key=m.roll_key(who.name)).first()
     if st is None:
         return []
     out = []

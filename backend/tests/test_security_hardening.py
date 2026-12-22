@@ -248,10 +248,13 @@ def test_a_slow_document_does_not_block_other_requests(env, monkeypatch, path):
 @pytest.mark.parametrize("headers", [{}, S, {"Authorization": "Bearer wrong"}], ids=["none", "student", "wrong"])
 def test_no_write_route_reads_the_body_without_the_faculty_key(env, headers):
     routes = [(m.upper(), p) for p, ops in app.openapi()["paths"].items() for m in ops if m != "get"]
-    # Login and password change run without a role key by design; they have an 8 KiB body limit instead
-    # (test_accounts.test_login_bodies_are_limited_before_they_are_read). Only these three may be exempt.
+    # Account routes run without a role key by design; they have an 8 KiB body limit instead
+    # (test_accounts.test_login_bodies_are_limited_before_they_are_read). Only these may be exempt.
     exempt = {r for r in routes if r[1].startswith(AUTH_PREFIX)}
-    assert exempt == {("POST", "/auth/login"), ("POST", "/auth/logout"), ("POST", "/auth/password")}
+    assert exempt == {("POST", "/auth/login"), ("POST", "/auth/logout"), ("POST", "/auth/password"),
+                      ("POST", "/auth/register"), ("POST", "/auth/reset-password"), ("POST", "/auth/invites"),
+                      ("POST", "/auth/invites/{invite_id}/revoke"), ("POST", "/auth/admin/users/{user_id}/deactivate"),
+                      ("POST", "/auth/admin/users/{user_id}/activate"), ("POST", "/auth/admin/users/{user_id}/reset-code")}
     routes = [r for r in routes if r not in exempt]
     assert len(routes) > 10
     for method, path in routes:

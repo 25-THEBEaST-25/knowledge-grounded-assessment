@@ -12,7 +12,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
@@ -20,6 +20,7 @@ from backend.app.db import models as m
 IDLE = timedelta(hours=2)
 ABSOLUTE = timedelta(hours=12)
 TOUCH_EVERY = timedelta(minutes=1)  # last_seen_at is written at most this often, not on every request
+KEEP_ENDED = timedelta(days=7)  # ended sessions stay this long for reference, then are deleted at a login
 
 
 def now() -> datetime:
@@ -91,3 +92,10 @@ def revoke_all(db: Session, user_id, keep=None) -> int:
     if keep is not None:
         q = q.where(m.UserSession.id != keep)
     return db.execute(q.values(revoked_at=now())).rowcount or 0
+
+
+def purge_expired(db: Session) -> int:
+    """Delete sessions whose absolute end passed more than KEEP_ENDED ago. They can never be used again; logins, logouts
+    and password changes stay in the audit log."""
+    return db.execute(delete(m.UserSession).where(m.UserSession.expires_at < now() - KEEP_ENDED),
+                      execution_options={"synchronize_session": False}).rowcount or 0

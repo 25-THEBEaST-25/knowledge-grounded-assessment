@@ -103,8 +103,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0003 (head))
-alembic -c backend/alembic.ini history            # 0001 initial schema -> 0002 OCR review confirmation -> 0003 accounts
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0004 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR confirmation, 0003 accounts, 0004 invitations
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -115,6 +115,9 @@ upgrade → downgrade → upgrade against a real PostgreSQL 16 service.
 `sqlite3 snaptix_dev.db ".backup snaptix_dev-backup.db"` with the server stopped, and keep a copy of `STORAGE_DIR`.
 `0003` only adds tables, columns and one index; it changes no existing value and assigns no assessment or student to
 an account. It stops without changing anything if one user account is linked to two students.
+`0004` adds `students.roll_key` (the roll number without regard to case, width or spaces), filled for every existing
+student while `roll_no` stays exactly as entered. It stops without changing anything if two existing roll numbers differ
+only in case or spacing, such as `R001` and `r001`: decide by hand whether they are one student.
 
 ## 6. Start the backend
 
@@ -185,13 +188,21 @@ In the frontend, enter the keys in the connection bar on `/faculty/workflow` and
 
 ### Individual accounts (in progress)
 
-Accounts are being added in five steps; see [security.md](../docs/security.md#individual-accounts). So far only
-login exists. **A session opens none of the endpoints above**: they still need the role keys.
+Accounts are being added in five steps; see [security.md](../docs/security.md#individual-accounts) and
+[accounts-roadmap.md](../docs/accounts-roadmap.md). Login, invitations, registration and administration exist.
+**A session opens none of the endpoints above**: they still need the role keys.
 
 ```bash
 # after `alembic ... upgrade head`; asks for the password twice, never takes it as an argument
 backend/.venv312/bin/python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"
+# invite a faculty member (the code is printed once; hand it over privately)
+backend/.venv312/bin/python -m backend.app.cli invite --by you@college.edu --role faculty --email them@college.edu
 ```
+
+Nobody can register without an invitation. The role, and for a student the roll number, come from the invitation, never
+from the request. Admins invite faculty and students; a faculty member may invite a student only for a roll number with a
+submission in an assessment they own (owners are assigned from the next step on, so for now only admins invite students).
+Codes are single-use, expire (72 hours by default, at most 30 days) and are stored only as SHA-256 hashes.
 
 | Route | Needs |
 | --- | --- |
@@ -199,6 +210,12 @@ backend/.venv312/bin/python -m backend.app.cli create-admin --email you@college.
 | `GET /auth/me` | Session. Returns the user and the CSRF token |
 | `POST /auth/logout` | Session and `X-CSRF-Token` |
 | `POST /auth/password` `{"current_password", "new_password"}` | Session and `X-CSRF-Token`. Ends every session of the user, this one included, and returns a new cookie and CSRF token |
+| `POST /auth/register` `{"code", "email", "name", "password"}` | An invitation code. Creates the account and logs in |
+| `POST /auth/reset-password` `{"code", "new_password"}` | A reset code from an admin. Ends every session of the account |
+| `POST /auth/invites` `{"role", "roll_no"?, "email"?, "assessment_id"?, "expires_in_hours"?}` | Admin or faculty session and `X-CSRF-Token`. Returns the code once |
+| `GET /auth/invites`, `POST /auth/invites/{id}/revoke` | Admin (all) or faculty (their own) |
+| `GET /auth/admin/users` | Admin. Audited |
+| `POST /auth/admin/users/{id}/deactivate`, `/activate`, `/reset-code` | Admin and `X-CSRF-Token`. Deactivation ends the account's sessions and revokes the codes it issued |
 
 ## 10. API endpoints
 

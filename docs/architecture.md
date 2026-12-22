@@ -148,14 +148,14 @@ backend/app/
   api/               HTTP layer: request parsing, auth dependencies, error -> status mapping
     assessments.py   Assessment workflow (assessments, submissions, responses, student results)
     auth.py          Role dependencies: faculty(), student()
-    accounts.py      Individual accounts: /auth/login, /logout, /me, /password (opens no other route yet)
+    accounts.py      Individual accounts under /auth: login, invitations, registration, admin (opens no other route yet)
     materials.py     Standalone material ingestion   (/materials)
     handwritten.py   Standalone OCR/segment/evaluate (/handwritten)
     evaluation.py    Standalone text evaluation      (/evaluation)
   services/          Business logic; no FastAPI imports in the workflow services
   db/                SQLAlchemy models and session management
   schemas/           Pydantic request/response models for the standalone endpoints
-backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirmation), 0003 (accounts)
+backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirmation), 0003 (accounts), 0004 (invitations)
 backend/scripts/     demo_seed.py: creates a clearly labelled [DEMO] assessment
 backend/tests/       Backend tests (fakes for Gemini, OCR, embeddings; SQLite)
 frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e_server.py)
@@ -244,14 +244,14 @@ flowchart TB
 (`postgresql+psycopg://...`) is the target. If `DATABASE_URL` is unset, it falls back to
 `sqlite:///./snaptix_dev.db` (relative to the working directory) with a warning; this is for
 development only. Foreign keys are enforced on SQLite via `PRAGMA foreign_keys=ON` so behaviour
-matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0003`).
+matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0004`).
 
-All tables share a UUID primary key and a `created_at` timestamp. There are 23 tables:
+All tables share a UUID primary key and a `created_at` timestamp. There are 24 tables:
 
 | Group | Tables |
 | --- | --- |
 | People and subjects | `users`, `students`, `subjects` |
-| Accounts | `sessions` (used by `/auth/*`); `invites` and `assessment_members` (created by `0003`, used from the next steps) |
+| Accounts | `sessions`, `invites`, `password_resets` (used by `/auth/*`); `assessment_members` (used from the next step) |
 | Assessment setup | `assessments`, `documents`, `questions`, `subquestions`, `model_answers`, `rubrics`, `rubric_criteria` |
 | Submissions | `submissions`, `student_responses` |
 | Evaluation trace | `evaluation_plans`, `evaluation_tasks`, `evaluation_results`, `evidence`, `criterion_scores` |
@@ -584,8 +584,8 @@ results for any roll number. This is acceptable for a demonstration, not for dep
 The frontend stores keys in `localStorage` through the connection bar. CORS is restricted to `CORS_ORIGINS`.
 
 Individual accounts are being added in steps (`api/accounts.py`, `services/sessions.py`, `services/passwords.py`).
-The first step adds login, logout, password change and database sessions, but no route accepts a session instead of a
-role key yet. See [security.md](security.md#individual-accounts).
+Login, password changes, invitations, registration, password resets and account administration exist, but no workflow
+route accepts a session instead of a role key yet. Roll numbers are matched by `students.roll_key`. See [security.md](security.md#individual-accounts).
 
 Request size limits, response headers, limits on hostile files, remaining risks and deployment recommendations are in
 [security.md](security.md).

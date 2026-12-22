@@ -55,8 +55,9 @@ stored file names, generic responses for unhandled errors, CORS (no credentials)
 
 ## Individual accounts
 
-Being added in five pull requests, replacing the role keys. The first one adds login and sessions only; **a session
-opens no assessment, submission or result endpoint yet**, so everything above about the role keys still applies.
+Being added in five pull requests, replacing the role keys (progress: [accounts-roadmap.md](accounts-roadmap.md)). Login,
+invitations, registration and administration exist; **a session opens no assessment, submission or result endpoint
+yet**, so everything above about the role keys still applies.
 
 | Risk | Measure | Where |
 | --- | --- | --- |
@@ -69,13 +70,23 @@ opens no assessment, submission or result endpoint yet**, so everything above ab
 | Session fixation, sessions that never end | New token at every login, the earlier one revoked; 2 hours idle, 12 hours at most; logout revokes on the server; a password change ends every session, the one used included, and issues a new cookie; a deactivated account's sessions stop at once | `services/sessions.py` |
 | Login requests read before any check | `/auth/*` bodies limited to 8 KiB; every other writing request still needs the faculty key before its body is read | `http_limits.py` |
 | A route with no access rule | Every route is listed with its rule, and each rule is tested by calling the route | `tests/test_route_policies.py` |
+| Self-registration, chosen roles or roll numbers | Registration needs a single-use invitation; role and roll number come from it, never from the request | `services/invitations.py` |
+| One code used twice, one roll number claimed twice | Codes consumed and roll numbers linked by compare-and-set updates, backed by unique indexes; tested with simultaneous requests | `services/invitations.py` |
+| Leaked or guessed codes | 256-bit codes stored as SHA-256; expiry; revocation; optional binding to one email; wrong codes limited like wrong passwords, per address and per code (never one shared counter) | `services/invitations.py`, `api/accounts.py` |
+| Faculty claiming any student's roll number | A faculty member may invite only for a roll number with a submission in an assessment they own; admins for any | `services/invitations.py` |
+| Deactivated or compromised accounts | Deactivation ends every session at once, revokes the open invitations and reset codes the account issued, and does not bring sessions back on reactivation; the last active admin cannot be deactivated | `services/invitations.py` |
+| `r001` and `R001` treated as two students | Roll numbers compared by `roll_key` (NFKC, trimmed, case-folded); the first form entered is kept for display | `db/models.py`, migration `0004` |
 
 Weak passwords are refused: fewer than 15 characters, more than 128, common or repetitive, or containing the user's name
 or email. The first admin is created with `python -m backend.app.cli create-admin` (see `backend/README.md`), which
-refuses a database not yet migrated to `0003`.
+refuses a database not yet migrated to the latest revision.
 
-Not yet done: invitations and registration, per-assessment access, the frontend login, removal of the role keys, and
-case-insensitive roll numbers. Until then the session is only for testing the login itself.
+Admins are trusted: an admin can invite a student for any roll number and could register that account themselves. Every
+invitation, registration, link, deactivation, reset code and user listing is in the audit log. An invitation without an
+email binding can be used by whoever holds the code: bind faculty invitations to an address where possible.
+
+Not yet done: per-assessment access, the frontend login, and removal of the role keys. Until then sessions are only for
+the account routes themselves.
 
 ## Remaining risks
 
@@ -94,7 +105,7 @@ case-insensitive roll numbers. Until then the session is only for testing the lo
   the time limit applies.
 - **The key check is a set of simple rules**, not proof of randomness: generate keys, do not invent them.
 - **Git history is public and permanent.** A file that is cleaned or deleted later stays readable in earlier commits and clones.
-- Text containing a NUL character in a title, roll number or file name is answered with HTTP 500 on PostgreSQL (generic
+- Text containing a NUL character in an assessment title or file name is answered with HTTP 500 on PostgreSQL (generic
   message, nothing is stored).
 - **Uploaded answer sheets are stored unencrypted** and have no retention period.
 - **Answer text and reference material are sent to Google Gemini.** Check this against institutional policy before
