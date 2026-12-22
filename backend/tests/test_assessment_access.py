@@ -403,3 +403,111 @@ def test_one_faculty_account_cannot_see_another_accounts_evaluation_traces(world
     # Removing Gina from X ends her access to X's traces too.
     world["alice"].request("DELETE", f"/assessments/{x}/members/{world['ids']['gina']}")
     assert world["gina"].get(f"/evaluation/trace/{alices}").status_code == 404
+
+
+# ---------- every role, every route ----------
+OUTSIDERS = {  # caller, the assessment it tries, what every route must answer
+    "owner of the other assessment": ("bob", "X", 404),
+    "grader of the other assessment": ("gina", "Y", 404),
+    "publishing grader of the other assessment": ("pat", "Y", 404),
+    "admin (not a member)": ("admin", "X", 404),
+    "student of that assessment": ("sam", "X", 403),
+    "student of the other assessment": ("sue", "X", 403),
+    "anonymous": (None, "X", 401),
+}
+
+
+@pytest.mark.parametrize("outsider", list(OUTSIDERS))
+def test_no_role_outside_an_assessment_reaches_any_of_its_routes_and_nothing_changes(world, outsider):
+    name, target, expected = OUTSIDERS[outsider]
+    x = world[target]
+    caller = world[name] if name else None
+    before = snapshot_of_x(x)
+    for need, method, url, kw in routes(x):
+        if name == "admin" and "/members" in url:
+            continue  # admins manage members (tested above)
+        r = caller.request(method, url, **kw) if caller else TestClient(app).request(method, url, **kw)
+        assert r.status_code == expected, (outsider, method, url, r.status_code)
+    assert snapshot_of_x(x) == before
+
+
+# ---------- publishing rights ----------
+def _publish(world, who):
+    return world[who].post(f"/submissions/{world['X']['submission']}/publish").status_code
+
+
+def _set(world, who, email, **body):
+    return world[who].post(f"/assessments/{world['X']['id']}/members", json={"email": email, **body})
+
+
+def test_only_the_owner_grants_publishing_and_revoking_takes_effect_at_once(world):
+    accept_all(world["alice"], world["X"])
+    assert _publish(world, "gina") == 403  # a grader without the right
+    assert _set(world, "admin", "gina@example.test", role="grader", can_publish=True).status_code == 403
+    assert _publish(world, "gina") == 403
+    assert _set(world, "pat", "gina@example.test", role="grader", can_publish=True).status_code == 403  # graders cannot
+    assert _set(world, "alice", "gina@example.test", role="grader", can_publish=True).status_code == 200
+    assert _publish(world, "gina") == 200
+    assert _set(world, "alice", "gina@example.test", role="grader", can_publish=False).status_code == 200
+    assert _publish(world, "gina") == 403
+    assert _set(world, "admin", "pat@example.test", role="grader", can_publish=False).status_code == 200  # admins revoke
+    assert _publish(world, "pat") == 403
+
+
+def test_changing_a_grader_without_naming_can_publish_keeps_it(world):
+    r = _set(world, "admin", "pat@example.test", role="grader")
+    assert r.status_code == 200 and r.json()["can_publish"] is True  # an admin edit never drops the owner's grant
+    assert _set(world, "alice", "pat@example.test", role="grader").json()["can_publish"] is True
+
+
+def test_an_owner_demoted_by_an_admin_loses_publishing(world):
+    r = _set(world, "admin", "alice@example.test", role="grader")
+    assert r.status_code == 200 and r.json()["can_publish"] is False
+    accept_all(world["pat"], world["X"])
+    assert _publish(world, "alice") == 403
+    assert _set(world, "admin", "alice@example.test", role="grader", can_publish=True).status_code == 403
+
+
+def test_every_permission_change_is_in_the_audit_log_with_before_and_after(world):
+    x = world["X"]["id"]
+    _set(world, "alice", "gina@example.test", role="grader", can_publish=True)
+    _set(world, "alice", "gina@example.test", role="grader", can_publish=False)
+    world["alice"].request("DELETE", f"/assessments/{x}/members/{world['ids']['gina']}")
+    _set(world, "admin", "bob@example.test", role="owner")
+    with new_session() as db:
+        rows = [(r.action, r.actor_user_id, r.payload.get("user_id"), r.payload.get("can_publish"), r.payload.get("before"))
+                for r in db.query(m.AuditLog).filter(m.AuditLog.action.like("member.%"), m.AuditLog.entity_id == x)
+                .order_by(m.AuditLog.created_at)]
+    ids = world["ids"]
+    gina, bob = str(ids["gina"]), str(ids["bob"])
+    assert rows[0] == ("member.added", ids["alice"], str(ids["alice"]), True, None)  # owner on creation
+    assert rows[-4:] == [
+        ("member.changed", ids["alice"], gina, True, {"role": "grader", "can_publish": False}),
+        ("member.changed", ids["alice"], gina, False, {"role": "grader", "can_publish": True}),
+        ("member.removed", ids["alice"], gina, False, None),
+        ("member.added", ids["admin"], bob, True, None),
+    ]
+    # Members can read it in the assessment's audit trail; others cannot.
+    trail = world["pat"].get(f"/assessments/{x}/audit").json()
+    assert {"member.added", "member.changed", "member.removed"} <= {r["action"] for r in trail}
+    assert world["bob"].get(f"/assessments/{world['Y']['id']}/audit").status_code == 200
+    assert not any(r["action"].startswith("member.") and r.get("payload", {}).get("user_id") == gina
+                   for r in world["bob"].get(f"/assessments/{world['Y']['id']}/audit").json())
+
+
+def test_students_never_see_a_final_result_before_it_is_published(world):
+    accept_all(world["alice"], world["X"])
+    with new_session() as db:
+        assert db.query(m.AssessmentResult).filter_by(status="FINAL").count() == 1
+    assert world["sam"].get("/students/me/results").json() == []
+
+
+def test_adding_the_same_member_twice_at_once_keeps_one_row(world):
+    from concurrent.futures import ThreadPoolExecutor
+    make_user(email="newcomer@example.test", role="faculty")
+    with ThreadPoolExecutor(4) as ex:
+        codes = list(ex.map(lambda _: _set(world, "alice", "Newcomer@Example.test", role="grader").status_code, range(4)))
+    assert set(codes) <= {200, 409} and 200 in codes
+    with new_session() as db:
+        uid = db.query(m.User).filter_by(email="newcomer@example.test").one().id
+        assert db.query(m.AssessmentMember).filter_by(user_id=uid).count() == 1

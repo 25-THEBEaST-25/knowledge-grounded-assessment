@@ -206,7 +206,9 @@ With a session, an account works only on assessments it is a member of:
 
 A faculty account that creates an assessment becomes its owner. An assessment created with the faculty key, and every
 assessment from before accounts, has no owner until an admin assigns one with `POST /assessments/{id}/members`
-`{"email": "...", "role": "owner"}`. Owners add and remove graders; only admins assign or remove owners. Admins see the
+`{"email": "...", "role": "owner"}`. Owners add and remove graders and grant or revoke their right to publish; only
+admins assign, change or remove owners, and an admin may revoke a grader's right to publish but never grant it.
+Leaving out `can_publish` keeps a grader's current value. Every change is in the assessment's audit trail. Admins see the
 list of assessments and their members, but no answer sheet or mark. A student account sees the published results of the
 roll number linked to it at registration; the `X-Student-Roll` header is ignored for accounts.
 
@@ -264,7 +266,7 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/assessments/{id}/audit` | Audit trail (`?limit=`, max 1000) |
 | GET | `/students/me/results` | Student: published results only |
 | GET | `/assessments/{id}/members` | Members, roles and publishing rights (members and admins) |
-| POST | `/assessments/{id}/members` | `{"email", "role": "owner" \| "grader", "can_publish"}`: add or change (owner: graders; admin: anyone). Accounts only, never the faculty key |
+| POST | `/assessments/{id}/members` | `{"email", "role": "owner" \| "grader", "can_publish"?}`: add or change (owner: graders, including publishing; admin: anyone, but cannot grant publishing). Accounts only, never the faculty key |
 | DELETE | `/assessments/{id}/members/{user_id}` | Remove a member (owner: graders; admin: anyone) |
 
 `kind` is one of `question_paper`, `model_answer`, `rubric`, `reference`, `notes`, `lecture_notes`, `pyq`.

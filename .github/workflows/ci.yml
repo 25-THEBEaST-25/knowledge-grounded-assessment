@@ -60,7 +60,7 @@ jobs:
           SNAPTIX_TEST_POSTGRES_URL: postgresql+psycopg://snaptix:ci_password@localhost:5432/snaptix_test
         run: |
           python -m pytest -q -rs -k postgres backend/tests/test_accounts.py backend/tests/test_invitations.py backend/tests/test_assessment_access.py backend/tests/test_migrations.py | tee /tmp/pg-accounts.txt
-          grep -qE "^151 passed" /tmp/pg-accounts.txt
+          grep -qE "^164 passed" /tmp/pg-accounts.txt
 
   migrations:
     # Real PostgreSQL: upgrade, downgrade, upgrade again. Verifies JSONB/UUID/FK DDL for real.

@@ -5,9 +5,10 @@ from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.app.api import access
+from backend.app.api import access, accounts
 from backend.app.api.access import GRADE, MANAGE, PUBLISH, VIEW, Caller
 from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
@@ -367,16 +368,25 @@ def list_members(assessment_id: str, db: Session = Depends(get_db), who: Caller 
 def set_member(assessment_id: str, body: MemberIn, db: Session = Depends(get_db),
                who: Caller = Depends(access.account_staff)):
     """Add a member or change their role. Admins: any role, on any assessment, including assigning the owner of an
-    existing one. Owners: graders only, and they may grant a grader the right to publish."""
+    existing one. Owners: graders only. Only an owner grants a grader the right to publish; an admin may only revoke
+    it. Left out, `can_publish` keeps its current value for an existing grader (False for a new one)."""
     a = _for_members(db, who, assessment_id, MANAGE)
     is_admin = who.role == "admin"
-    user = db.query(m.User).filter_by(email=body.email.strip().lower()).first()
+    user = db.query(m.User).filter_by(email=accounts.normalize_email(body.email)).first()
     if user is None or user.role != "faculty" or not user.is_active:
         raise HTTPException(422, "No active faculty account has this email.")
     existing = db.query(m.AssessmentMember).filter_by(assessment_id=a.id, user_id=user.id).first()
     if not is_admin and (body.role == "owner" or (existing is not None and existing.role == "owner")):
         raise HTTPException(403, "Only an admin assigns or changes owners.")
-    can_publish = body.role == "owner" or body.can_publish
+    if body.role == "owner":
+        can_publish = True
+    elif "can_publish" in body.model_fields_set:
+        can_publish = body.can_publish
+    else:  # keep a grader's current right; an owner made a grader starts without it
+        can_publish = existing is not None and existing.role == "grader" and existing.can_publish
+    granted = can_publish and not (existing is not None and existing.role == "grader" and existing.can_publish)
+    if body.role == "grader" and granted and is_admin:
+        raise HTTPException(403, "Only an owner of this assessment grants a grader the right to publish.")
     before = None if existing is None else {"role": existing.role, "can_publish": existing.can_publish}
     if existing is None:
         existing = m.AssessmentMember(assessment_id=a.id, user_id=user.id, role=body.role, can_publish=can_publish,
@@ -386,7 +396,11 @@ def set_member(assessment_id: str, body: MemberIn, db: Session = Depends(get_db)
         existing.role, existing.can_publish = body.role, can_publish
     audit.log(db, who.actor, "member.added" if before is None else "member.changed", "assessment", a.id,
               {"user_id": str(user.id), "role": body.role, "can_publish": can_publish, "before": before})
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # the same person added by two requests at once: the unique index keeps one row
+        db.rollback()
+        raise HTTPException(409, "This member was changed at the same moment; reload and try again.")
     return _member_view(existing, user)
 
 

@@ -10,7 +10,7 @@ merged separately; none is merged without the project owner's approval. Security
 | --- | --- | --- | --- |
 | 1 | Accounts and sessions: login, logout, password change, database sessions, CSRF, `create-admin` | Merged | #45 |
 | 2 | Invitations and sign-up: invitations, registration, password resets, deactivation, case-insensitive roll numbers | Ready for review | #46 |
-| 3 | Per-assessment authorization: owners, graders, permissions on every workflow and older route, audit and review by account | Ready for review (after #46) | #47 |
+| 3 | Per-assessment authorization: owners, graders, permissions on every workflow and older route, audit and review by account | Ready to merge after #46 | #47 |
 | 4 | Frontend accounts: login, registration, account and admin pages, session-aware requests | Not started | — |
 | 5 | Switch-over: remove the role keys and connection bars, full security audit | Not started | — |
 
@@ -50,8 +50,9 @@ Depends on milestone 2: the branch is built on #46, so its diff includes #46 unt
 Decisions taken by the project owner for this milestone: the access rules for the older routes, and nullable account ids
 on audit and review rows with names kept as snapshots.
 
-Choices made within those decisions (change them if they are wrong):
-- Owners may add and remove graders and grant them publishing; only admins assign, change or remove owners.
+Choices made within those decisions, approved by the project owner:
+- Owners may add and remove graders and grant or revoke publishing; only admins assign, change or remove owners. A
+  grader publishes only with a right granted by an owner: an admin may revoke it but never grant it.
 - Admins are not members of any assessment, so they see titles and members but no answer sheet or mark.
 - Graders may process, confirm OCR, evaluate, correct text and review; uploading answer sheets and material is for owners.
 - `/handwritten/evaluate`, `/materials/ingest` and `/materials/approve` need ownership: the first and last record the
