@@ -42,15 +42,45 @@ class BodySizeLimitMiddleware:
         await self.app(scope, limited_receive, send)
 
 
+AUTH_PREFIX = "/auth/"
+AUTH_BODY_LIMIT = 8 * 1024  # login and password change carry a few short fields; they run before any key or session
+
+
+def _limited(scope, receive, limit: int):
+    """Refuse a request body over `limit` bytes, declared or streamed."""
+    declared = Headers(scope=scope).get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        return None
+    received = 0
+
+    async def limited_receive():
+        nonlocal received
+        message = await receive()
+        received += len(message.get("body", b""))
+        if received > limit:
+            raise HTTPException(413, TOO_LARGE)
+        return message
+
+    return limited_receive
+
+
 class KeyBeforeBodyMiddleware:
     """FastAPI parses the whole body before it runs an endpoint's auth dependency. Every route that writes is for
     faculty, so the key is checked here first. The endpoints keep their own checks. A future write route for students
-    would be refused here until this is extended."""
+    would be refused here until this is extended.
+
+    The one exception is /auth/ (login, logout, password change): those requests have no role key by design. They get a
+    small body limit here instead, and their routes check the session and CSRF token themselves."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith(AUTH_PREFIX):
+            limited_receive = _limited(scope, receive, AUTH_BODY_LIMIT)
+            if limited_receive is None:
+                return await JSONResponse({"detail": TOO_LARGE}, status_code=413)(scope, receive, send)
+            return await self.app(scope, limited_receive, send)
         if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
             try:
                 auth.faculty(Request(scope), Headers(scope=scope).get("authorization"), "")

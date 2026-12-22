@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.app.api import auth
+from backend.app.api.accounts import router as accounts_router
 from backend.app.api.assessments import router as assessments_router
 from backend.app.api.evaluation import router as evaluation_router
 from backend.app.api.handwritten import router as handwritten_router
@@ -109,6 +110,7 @@ app.include_router(evaluation_router)
 app.include_router(handwritten_router)
 app.include_router(materials_router)
 app.include_router(assessments_router)
+app.include_router(accounts_router)
 
 
 @app.get("/")

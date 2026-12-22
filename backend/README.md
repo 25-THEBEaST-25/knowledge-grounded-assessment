@@ -103,13 +103,18 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0002 (head))
-alembic -c backend/alembic.ini history            # 0001 initial schema -> 0002 OCR review confirmation
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0003 (head))
+alembic -c backend/alembic.ini history            # 0001 initial schema -> 0002 OCR review confirmation -> 0003 accounts
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
 If `DATABASE_URL` is not exported, Alembic migrates the SQLite fallback file instead. CI runs
 upgrade → downgrade → upgrade against a real PostgreSQL 16 service.
+
+**Back up before upgrading a database that holds real data**, for example
+`sqlite3 snaptix_dev.db ".backup snaptix_dev-backup.db"` with the server stopped, and keep a copy of `STORAGE_DIR`.
+`0003` only adds tables, columns and one index; it changes no existing value and assigns no assessment or student to
+an account. It stops without changing anything if one user account is linked to two students.
 
 ## 6. Start the backend
 
@@ -177,6 +182,23 @@ This is role-level API-key authentication, not per-user accounts.
 - The reviewer name and roll number are self-declared. Do not expose this setup to untrusted users.
 
 In the frontend, enter the keys in the connection bar on `/faculty/workflow` and `/student/workflow`.
+
+### Individual accounts (in progress)
+
+Accounts are being added in five steps; see [security.md](../docs/security.md#individual-accounts). So far only
+login exists. **A session opens none of the endpoints above**: they still need the role keys.
+
+```bash
+# after `alembic ... upgrade head`; asks for the password twice, never takes it as an argument
+backend/.venv312/bin/python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"
+```
+
+| Route | Needs |
+| --- | --- |
+| `POST /auth/login` `{"email", "password"}` | Nothing. Sets the session cookie, returns the user and a CSRF token |
+| `GET /auth/me` | Session. Returns the user and the CSRF token |
+| `POST /auth/logout` | Session and `X-CSRF-Token` |
+| `POST /auth/password` `{"current_password", "new_password"}` | Session and `X-CSRF-Token`. Ends the user's other sessions |
 
 ## 10. API endpoints
 

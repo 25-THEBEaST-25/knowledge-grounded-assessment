@@ -35,6 +35,10 @@ numpy==2.3.5
 # Not imported here: google-genai pulls it in through google-auth. Pinned because 0.6.4 and older have advisories.
 pyasn1==0.6.5
 
+# Individual accounts: Argon2id password hashing (backend/app/services/passwords.py)
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+
 # Assessment module: persistence, migrations, RAG, PDF rendering
 SQLAlchemy==2.0.54
 alembic==1.20.0

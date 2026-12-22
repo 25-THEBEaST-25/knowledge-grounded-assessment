@@ -1,0 +1,104 @@
+"""Administration commands. Run from the repository root:
+
+    backend/.venv312/bin/python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"
+
+It writes to the database DATABASE_URL names (the local SQLite file when it is unset), which must already be migrated
+(`alembic -c backend/alembic.ini upgrade head`). The password is asked for twice without echo, or read from standard
+input with --password-stdin; it is never accepted as an argument, where it would land in the shell history."""
+import argparse
+import getpass
+import sys
+from pathlib import Path
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy import inspect, text
+
+from backend.app.project_env import load_project_env
+
+
+def _fail(message: str) -> int:
+    print(f"error: {message}", file=sys.stderr)
+    return 1
+
+
+def _head_revision() -> str:
+    cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+    return ScriptDirectory.from_config(cfg).get_current_head()
+
+
+def _read_password(from_stdin: bool) -> str | None:
+    if from_stdin:
+        return sys.stdin.readline().rstrip("\r\n")
+    first = getpass.getpass("Password (at least 15 characters): ")
+    if getpass.getpass("Same password again: ") != first:
+        print("error: the two passwords differ", file=sys.stderr)
+        return None
+    return first
+
+
+def create_admin(args) -> int:
+    from backend.app.api.accounts import normalize_email
+    from backend.app.db import models as m
+    from backend.app.db.session import get_engine, new_session
+    from backend.app.services import audit, passwords, sessions
+
+    email, name = normalize_email(args.email), args.name.strip()
+    if "@" not in email or len(email) > 320:
+        return _fail("give a valid email address")
+    if not name or len(name) > 200:
+        return _fail("give a name of 1 to 200 characters")
+
+    engine = get_engine()
+    tables = inspect(engine).get_table_names()
+    current = None
+    if "alembic_version" in tables:
+        with engine.connect() as c:
+            current = c.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    head = _head_revision()
+    if current != head:
+        return _fail(f"the database is at revision {current or 'none'}, not {head}. Back it up, then run "
+                     "`alembic -c backend/alembic.ini upgrade head` first. Nothing was changed.")
+
+    print(f"Database: {engine.url.render_as_string(hide_password=True)}")
+    with new_session() as db:
+        if db.query(m.User).filter_by(email=email).first() is not None:
+            return _fail("an account with this email already exists. Nothing was changed.")
+    if not args.yes and input(f"Create admin account {email}? [y/N] ").strip().lower() != "y":
+        return _fail("cancelled. Nothing was changed.")
+
+    password = _read_password(args.password_stdin)
+    if password is None:
+        return 1
+    try:
+        passwords.check_policy(password, email=email, name=name)
+    except passwords.PasswordPolicyError as exc:
+        return _fail(f"{exc} Nothing was changed.")
+
+    with new_session() as db:
+        user = m.User(email=email, name=name, role="admin", password_hash=passwords.hash_password(password),
+                      is_active=True, password_changed_at=sessions.now())
+        db.add(user)
+        db.flush()
+        audit.log(db, "command line", "user.admin_created", "user", user.id, {"email": email})
+        db.commit()
+    print(f"Admin account created for {email}.")
+    return 0
+
+
+def main(argv=None) -> int:
+    load_project_env()
+    parser = argparse.ArgumentParser(prog="python -m backend.app.cli")
+    commands = parser.add_subparsers(dest="command", required=True)
+    p = commands.add_parser("create-admin", help="create an admin account")
+    p.add_argument("--email", required=True)
+    p.add_argument("--name", required=True)
+    p.add_argument("--password-stdin", action="store_true", help="read the password from the first line of stdin")
+    p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    args = parser.parse_args(argv)
+    return create_admin(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

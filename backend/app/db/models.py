@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid,
+    JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, false, true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -38,17 +38,61 @@ def fk(target: str, **kw):
 
 
 class User(_Row, Base):
+    """An individual account. Accounts are deactivated, never deleted, so audit rows keep pointing at them."""
     __tablename__ = "users"
     name: Mapped[str] = mapped_column(String(200))
-    email: Mapped[str] = mapped_column(String(320), unique=True)
-    role: Mapped[str] = mapped_column(String(20))  # faculty | student
+    email: Mapped[str] = mapped_column(String(320), unique=True)  # stored lower-case
+    role: Mapped[str] = mapped_column(String(20))  # admin | faculty | student
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)  # Argon2id; NULL: cannot log in
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Student(_Row, Base):
     __tablename__ = "students"
     roll_no: Mapped[str] = mapped_column(String(50), unique=True)
     name: Mapped[str] = mapped_column(String(200))
-    user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete="SET NULL", nullable=True)
+    # Linked only by redeeming an invitation issued for this roll number; one account per roll number and back.
+    user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete="SET NULL", nullable=True, unique=True, index=True)
+
+
+class UserSession(_Row, Base):
+    """A login. The cookie holds a random token; only its SHA-256 is stored, so a copy of the database logs nobody in."""
+    __tablename__ = "sessions"
+    user_id: Mapped[uuid.UUID] = fk("users.id", index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # absolute end, whatever the activity
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    user_agent: Mapped[str] = mapped_column(String(200), default="")
+
+
+class Invite(_Row, Base):
+    """Single-use registration code (only its SHA-256 is stored). The role, and for a student the roll number, come from
+    the invitation and never from the person registering. Used from PR 2 on."""
+    __tablename__ = "invites"
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    role: Mapped[str] = mapped_column(String(20))  # faculty | student
+    roll_no: Mapped[str | None] = mapped_column(String(50), nullable=True)  # student invitations only
+    assessment_id: Mapped[uuid.UUID | None] = fk("assessments.id", ondelete="SET NULL", nullable=True)  # why it was allowed
+    created_by: Mapped[uuid.UUID] = fk("users.id", ondelete="RESTRICT")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    used_by: Mapped[uuid.UUID | None] = fk("users.id", ondelete="RESTRICT", nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AssessmentMember(_Row, Base):
+    """Who may work on an assessment. Never created automatically for existing assessments: an admin assigns them.
+    Owners may publish; a grader only with can_publish. Used from PR 3 on."""
+    __tablename__ = "assessment_members"
+    __table_args__ = (UniqueConstraint("assessment_id", "user_id"),)
+    assessment_id: Mapped[uuid.UUID] = fk("assessments.id", index=True)
+    user_id: Mapped[uuid.UUID] = fk("users.id", ondelete="RESTRICT", index=True)
+    role: Mapped[str] = mapped_column(String(20))  # owner | grader
+    can_publish: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    added_by: Mapped[uuid.UUID | None] = fk("users.id", ondelete="RESTRICT", nullable=True)
 
 
 class Subject(_Row, Base):

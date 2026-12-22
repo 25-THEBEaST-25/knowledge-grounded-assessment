@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from backend.app.http_limits import AUTH_PREFIX
 from backend.app.main import app
 from backend.app.services import document_sandbox, ocr_service, pdf_utils, storage
 from backend.app.services.ingestion_service import UnsupportedDocumentError, extract_text_from_document
@@ -247,6 +248,11 @@ def test_a_slow_document_does_not_block_other_requests(env, monkeypatch, path):
 @pytest.mark.parametrize("headers", [{}, S, {"Authorization": "Bearer wrong"}], ids=["none", "student", "wrong"])
 def test_no_write_route_reads_the_body_without_the_faculty_key(env, headers):
     routes = [(m.upper(), p) for p, ops in app.openapi()["paths"].items() for m in ops if m != "get"]
+    # Login and password change run without a role key by design; they have an 8 KiB body limit instead
+    # (test_accounts.test_login_bodies_are_limited_before_they_are_read). Only these three may be exempt.
+    exempt = {r for r in routes if r[1].startswith(AUTH_PREFIX)}
+    assert exempt == {("POST", "/auth/login"), ("POST", "/auth/logout"), ("POST", "/auth/password")}
+    routes = [r for r in routes if r not in exempt]
     assert len(routes) > 10
     for method, path in routes:
         read = []
