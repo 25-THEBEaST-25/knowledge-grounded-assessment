@@ -152,7 +152,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     user.last_login_at = sessions.now()
     sessions.purge_expired(db)
     cur = _start_session(db, request, response, user)
-    audit.log(db, user.name, "auth.login", "user", user.id, {})
+    audit.log(db, user, "auth.login", "user", user.id, {})
     db.commit()
     return _view(db, cur)
 
@@ -160,7 +160,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
 @router.post("/logout")
 def logout(response: Response, db: Session = Depends(get_db), cur: sessions.Current = Depends(current_for_change)):
     sessions.revoke(db, cur.session)
-    audit.log(db, cur.user.name, "auth.logout", "user", cur.user.id, {})
+    audit.log(db, cur.user, "auth.logout", "user", cur.user.id, {})
     db.commit()
     _clear_cookie(response)
     return {"ok": True}
@@ -194,7 +194,7 @@ def change_password(body: PasswordChangeIn, request: Request, response: Response
     user.password_changed_at = sessions.now()
     ended = sessions.revoke_all(db, user.id)
     new = _start_session(db, request, response, user)
-    audit.log(db, user.name, "auth.password_changed", "user", user.id, {"sessions_ended": ended})
+    audit.log(db, user, "auth.password_changed", "user", user.id, {"sessions_ended": ended})
     db.commit()
     return {**_view(db, new), "sessions_ended": ended}
 
@@ -353,7 +353,7 @@ def revoke_invite(invite_id: str, db: Session = Depends(get_db),
 @router.get("/admin/users")
 def list_users(db: Session = Depends(get_db), cur: sessions.Current = Depends(require("admin"))):
     users = db.query(m.User).order_by(m.User.created_at).limit(5000).all()
-    audit.log(db, cur.user.name, "admin.users_listed", "user", cur.user.id, {"count": len(users)})
+    audit.log(db, cur.user, "admin.users_listed", "user", cur.user.id, {"count": len(users)})
     db.commit()
     return [invitations.user_view(db, u) for u in users]
 

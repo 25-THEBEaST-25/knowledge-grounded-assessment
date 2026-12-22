@@ -1,5 +1,5 @@
-"""Migrations 0003 (accounts and sessions) and 0004 (roll keys, invitation emails, password resets) keep every
-existing row and value, assign nothing, and are undone exactly.
+"""Migrations 0003 (accounts and sessions), 0004 (roll keys, invitation emails, password resets) and 0005 (account
+ids on audit rows and reviews) keep every existing row and value, assign nothing, and are undone exactly.
 
 Every table that exists at 0002 is filled with made-up rows (two per table, foreign keys linked), then compared column
 by column after the upgrade, and compared with its schema after the downgrade. Runs on SQLite, and on PostgreSQL when
@@ -254,7 +254,7 @@ def test_0004_downgrade_restores_the_0003_data_and_schema_exactly(db_url):
     alembic("downgrade", "0003")
     assert version(db_url) == "0003"
     assert snapshot(db_url) == before and schema(db_url) == shape
-    alembic("upgrade", "head")
+    alembic("upgrade", "0004")
     assert version(db_url) == "0004"
 
 
@@ -268,3 +268,54 @@ def test_0004_refuses_roll_numbers_that_differ_only_in_case_or_width_and_changes
         alembic("upgrade", "0004")
     assert version(db_url) == "0003"
     assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0005: account ids on audit rows and reviews ----------
+def _fk_engine(url):
+    engine = sa.create_engine(url)
+    if url.startswith("sqlite"):
+        sa.event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))
+    return engine
+
+
+def test_0005_keeps_every_existing_value_and_links_no_existing_row_to_an_account(db_url):
+    alembic("upgrade", "0004")
+    seed(db_url)
+    before, columns_0004 = snapshot(db_url), _columns(db_url)
+    alembic("upgrade", "0005")
+    assert version(db_url) == "0005"
+    assert snapshot(db_url, columns_0004) == before  # names and everything else exactly as before
+    engine = sa.create_engine(db_url)
+    with engine.connect() as c:
+        assert c.execute(sa.text("SELECT COUNT(*) FROM audit_logs WHERE actor_user_id IS NOT NULL")).scalar() == 0
+        assert c.execute(sa.text("SELECT COUNT(*) FROM human_reviews WHERE reviewer_user_id IS NOT NULL")).scalar() == 0
+        assert c.execute(sa.text("SELECT COUNT(*) FROM audit_logs")).scalar() == len(before["audit_logs"]) > 0
+    engine.dispose()
+
+
+def test_0005_downgrade_restores_the_0004_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0004")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0005")
+    alembic("downgrade", "0004")
+    assert version(db_url) == "0004"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+    alembic("upgrade", "0005")
+    assert version(db_url) == "0005"
+
+
+def test_0005_account_ids_must_name_an_account_and_named_accounts_cannot_be_deleted(db_url):
+    alembic("upgrade", "head")
+    engine = _fk_engine(db_url)
+    uid, now = uuid.uuid4(), datetime.now(timezone.utc)
+    row = {"created_at": now, "actor": "A", "action": "x", "entity": "user", "entity_id": "1", "payload": {}}
+    with engine.begin() as c:
+        c.execute(m.User.__table__.insert(), {"id": uid, "created_at": now, "name": "A", "email": "a@example.test",
+                                              "role": "faculty", "is_active": True})
+        c.execute(m.AuditLog.__table__.insert(), {**row, "id": uuid.uuid4(), "actor_user_id": uid})
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as c:
+        c.execute(m.AuditLog.__table__.insert(), {**row, "id": uuid.uuid4(), "actor_user_id": uuid.uuid4()})
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as c:
+        c.execute(m.User.__table__.delete().where(m.User.__table__.c.id == uid))
+    engine.dispose()

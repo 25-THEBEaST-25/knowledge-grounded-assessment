@@ -103,8 +103,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0004 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR confirmation, 0003 accounts, 0004 invitations
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0005 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -118,6 +118,8 @@ an account. It stops without changing anything if one user account is linked to 
 `0004` adds `students.roll_key` (the roll number without regard to case, width or spaces), filled for every existing
 student while `roll_no` stays exactly as entered. It stops without changing anything if two existing roll numbers differ
 only in case or spacing, such as `R001` and `r001`: decide by hand whether they are one student.
+`0005` adds `audit_logs.actor_user_id` and `human_reviews.reviewer_user_id` (nullable, with a foreign key to `users`,
+added without rebuilding either table). Existing rows keep NULL and their name text: no row is matched to an account.
 
 ## 6. Start the backend
 
@@ -189,8 +191,30 @@ In the frontend, enter the keys in the connection bar on `/faculty/workflow` and
 ### Individual accounts (in progress)
 
 Accounts are being added in five steps; see [security.md](../docs/security.md#individual-accounts) and
-[accounts-roadmap.md](../docs/accounts-roadmap.md). Login, invitations, registration and administration exist.
-**A session opens none of the endpoints above**: they still need the role keys.
+[accounts-roadmap.md](../docs/accounts-roadmap.md). Login, invitations, registration, administration and
+per-assessment access exist. Every endpoint below accepts a session as well as the role keys; the frontend still uses
+the keys until the next step.
+
+With a session, an account works only on assessments it is a member of:
+
+| | Owner | Grader | Grader with `can_publish` | Admin, other faculty |
+| --- | --- | --- | --- | --- |
+| View assessment, answer sheets, dashboard, audit, members | yes | yes | yes | no (404) |
+| Process, confirm OCR, evaluate, correct text, review | yes | yes | yes | no (404) |
+| Publish a result | yes | no (403) | yes | no (404) |
+| Upload material or answer sheets, edit, approve, add graders | yes | no (403) | no (403) | no (404) |
+
+A faculty account that creates an assessment becomes its owner. An assessment created with the faculty key, and every
+assessment from before accounts, has no owner until an admin assigns one with `POST /assessments/{id}/members`
+`{"email": "...", "role": "owner"}`. Owners add and remove graders and grant or revoke their right to publish; only
+admins assign, change or remove owners, and an admin may revoke a grader's right to publish but never grant it.
+Leaving out `can_publish` keeps a grader's current value. Every change is in the assessment's audit trail. Admins see the
+list of assessments and their members, but no answer sheet or mark. A student account sees the published results of the
+roll number linked to it at registration; the `X-Student-Roll` header is ignored for accounts.
+
+Writes with a session need the `X-CSRF-Token` header (from `/auth/me`) and are refused before the body is read without
+it. The older `/handwritten`, `/evaluation` and `/materials` routes need an `assessment_id` of an assessment the account
+belongs to (see below).
 
 ```bash
 # after `alembic ... upgrade head`; asks for the password twice, never takes it as an argument
@@ -201,7 +225,7 @@ backend/.venv312/bin/python -m backend.app.cli invite --by you@college.edu --rol
 
 Nobody can register without an invitation. The role, and for a student the roll number, come from the invitation, never
 from the request. Admins invite faculty and students; a faculty member may invite a student only for a roll number with a
-submission in an assessment they own (owners are assigned from the next step on, so for now only admins invite students).
+submission in an assessment they own.
 Codes are single-use, expire (72 hours by default, at most 30 days) and are stored only as SHA-256 hashes.
 
 | Route | Needs |
@@ -241,10 +265,21 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/assessments/{id}/dashboard` | Per-assessment summary |
 | GET | `/assessments/{id}/audit` | Audit trail (`?limit=`, max 1000) |
 | GET | `/students/me/results` | Student: published results only |
+| GET | `/assessments/{id}/members` | Members, roles and publishing rights (members and admins) |
+| POST | `/assessments/{id}/members` | `{"email", "role": "owner" \| "grader", "can_publish"?}`: add or change (owner: graders, including publishing; admin: anyone, but cannot grant publishing). Accounts only, never the faculty key |
+| DELETE | `/assessments/{id}/members/{user_id}` | Remove a member (owner: graders; admin: anyone) |
 
 `kind` is one of `question_paper`, `model_answer`, `rubric`, `reference`, `notes`, `lecture_notes`, `pyq`.
 
-### Standalone tools (earlier milestones, faculty key required, nothing stored in the database)
+### Standalone tools (earlier milestones, nothing stored in the database)
+
+With the faculty key these work as before. With a faculty account (not admins), each needs an assessment the account
+belongs to: `assessment_id` as a form field (`/ocr`, `/evaluate`, `/materials/ingest`) or JSON field (`/segment`,
+`/evaluation/evaluate`, `/materials/approve`). OCR, segmentation and `/evaluation/evaluate` need grading rights;
+`/handwritten/evaluate`, `/materials/ingest` and `/materials/approve` need ownership, because they write approved
+material that later evaluations of that assessment retrieve. `/materials/types` needs only a faculty account. A trace
+from `/evaluation/trace` is shown only to the account that created it and to members of its assessment; traces made
+with the key, only with the key.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

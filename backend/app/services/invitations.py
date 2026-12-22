@@ -142,7 +142,7 @@ def create_invite(db: Session, creator: m.User, *, role: str, roll_no: str | Non
                    created_by=creator.id, expires_at=sessions.now() + timedelta(hours=hours))
     db.add(inv)
     db.flush()
-    audit.log(db, creator.name, "invite.created", "invite", inv.id,
+    audit.log(db, creator, "invite.created", "invite", inv.id,
               {"role": role, "roll_no": roll_no, "email_bound": bool(email),
                "assessment_id": str(assessment_id) if assessment_id else None, "hours": hours})
     return inv, code
@@ -156,7 +156,7 @@ def revoke_invite(db: Session, actor: m.User, invite_id) -> m.Invite:
         raise Conflict("This invitation has already been used.")
     if inv.revoked_at is None:
         inv.revoked_at = sessions.now()
-        audit.log(db, actor.name, "invite.revoked", "invite", inv.id, {})
+        audit.log(db, actor, "invite.revoked", "invite", inv.id, {})
     return inv
 
 
@@ -203,8 +203,8 @@ def register(db: Session, *, code: str, email: str, name: str, password: str) ->
             db.flush()
         except IntegrityError:
             raise Conflict("This roll number already belongs to an account.")
-        audit.log(db, name, "student.linked", "student", student.id, {"user_id": str(user.id), "roll_no": inv.roll_no})
-    audit.log(db, name, "user.registered", "user", user.id, {"role": inv.role, "invite_id": str(inv.id)})
+        audit.log(db, user, "student.linked", "student", student.id, {"user_id": str(user.id), "roll_no": inv.roll_no})
+    audit.log(db, user, "user.registered", "user", user.id, {"role": inv.role, "invite_id": str(inv.id)})
     return user
 
 
@@ -230,7 +230,7 @@ def set_active(db: Session, actor: m.User, user_id, active: bool) -> m.User:
                 (m.PasswordReset.user_id == user.id) | (m.PasswordReset.created_by == user.id),
                 m.PasswordReset.used_at.is_(None), m.PasswordReset.revoked_at.is_(None))
                 .values(revoked_at=now), execution_options=_DATABASE_DECIDES).rowcount
-        audit.log(db, actor.name, "user.activated" if active else "user.deactivated", "user", user.id, payload)
+        audit.log(db, actor, "user.activated" if active else "user.deactivated", "user", user.id, payload)
     return user
 
 
@@ -249,7 +249,7 @@ def create_reset(db: Session, actor: m.User, user_id) -> tuple[m.PasswordReset, 
                             expires_at=now + timedelta(hours=RESET_HOURS))
     db.add(reset)
     db.flush()
-    audit.log(db, actor.name, "user.reset_code_created", "user", user.id, {"hours": RESET_HOURS})
+    audit.log(db, actor, "user.reset_code_created", "user", user.id, {"hours": RESET_HOURS})
     return reset, code
 
 
@@ -269,7 +269,7 @@ def use_reset(db: Session, *, code: str, new_password: str) -> m.User:
         raise InvalidCode(INVALID_CODE)
     user.password_hash, user.password_changed_at = password_hash, now
     ended = sessions.revoke_all(db, user.id)
-    audit.log(db, user.name, "user.password_reset", "user", user.id, {"sessions_ended": ended})
+    audit.log(db, user, "user.password_reset", "user", user.id, {"sessions_ended": ended})
     return user
 
 

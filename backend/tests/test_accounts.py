@@ -294,13 +294,11 @@ def test_wrong_current_passwords_count_towards_the_limit(client):
 
 
 # ---------- the session opens nothing else yet ----------
-def test_a_session_does_not_open_any_role_key_endpoint(client):
-    make_user(role="admin")
+def test_a_faculty_session_sees_only_its_own_assessments_and_the_keys_still_work(client):
+    make_user()
     login(client)
-    assert client.get("/assessments").status_code == 401
-    assert client.get("/students/me/results").status_code == 401
-    assert client.post("/assessments", json={"subject_code": "X", "subject_name": "X", "title": "X"},
-                       headers=csrf(client)).status_code == 401
+    assert client.get("/assessments").status_code == 200 and client.get("/assessments").json() == []
+    assert client.get("/students/me/results").status_code == 403  # not a student account
     assert client.get("/assessments", headers=FACULTY_HEADERS).status_code == 200  # the keys still work
 
 
@@ -308,7 +306,8 @@ def test_accounts_work_while_the_role_keys_are_refused(client, monkeypatch):
     monkeypatch.delenv("FACULTY_API_KEY")
     make_user()
     assert login(client).status_code == 200
-    assert client.get("/assessments").status_code == 503
+    assert client.get("/assessments").status_code == 200
+    assert client.get("/assessments", headers=FACULTY_HEADERS).status_code == 503
 
 
 def test_login_bodies_are_limited_before_they_are_read(client):
@@ -317,11 +316,23 @@ def test_login_bodies_are_limited_before_they_are_read(client):
     assert r.status_code == 413
 
 
-def test_writes_outside_auth_still_need_the_faculty_key_before_the_body(client):
+def test_writes_outside_auth_need_a_faculty_session_with_csrf_or_the_key_before_the_body(client, monkeypatch):
+    from backend.app.api import assessments
+    read = []
+    monkeypatch.setattr(assessments.mat, "add_document", lambda *a, **k: read.append(1))
+    body = {"content": b"x" * 1000, "headers": {"Content-Type": "application/octet-stream"}}
+    assert client.post("/assessments/x/documents", **body).status_code == 401
     make_user()
+    make_user(email="pupil@example.test", role="student")
     login(client)
-    r = client.post("/assessments/x/documents", content=b"x" * 1000, headers=csrf(client))
-    assert r.status_code == 401
+    assert client.post("/assessments/x/documents", **body).status_code == 403  # no CSRF token
+    pupil = TestClient(app)
+    login(pupil, email="pupil@example.test")
+    assert pupil.post("/assessments/x/documents", content=body["content"], headers={**csrf(pupil),
+                      **body["headers"]}).status_code == 403  # a student
+    assert client.post("/assessments/x/documents", content=body["content"],
+                       headers={**csrf(client), **body["headers"]}).status_code in (404, 422)  # past the check
+    assert read == []
 
 
 # ---------- simultaneous logins ----------

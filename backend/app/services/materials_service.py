@@ -92,7 +92,7 @@ def create_assessment(db: Session, *, subject_code: str, subject_name: str, titl
     subject = db.query(m.Subject).filter_by(code=subject_code).first() or m.Subject(code=subject_code, name=subject_name)
     db.add(subject)
     db.flush()
-    a = m.Assessment(subject_id=subject.id, title=title, created_by=actor, is_demo=is_demo)
+    a = m.Assessment(subject_id=subject.id, title=title, created_by=str(actor), is_demo=is_demo)
     db.add(a)
     db.flush()
     audit.log(db, actor, "assessment.created", "assessment", a.id, {"title": title})

@@ -5,9 +5,11 @@ from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.app.api import auth
+from backend.app.api import access, accounts
+from backend.app.api.access import GRADE, MANAGE, PUBLISH, VIEW, Caller
 from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
 from backend.app.services import materials_service as mat
@@ -25,18 +27,35 @@ def _u(value: str) -> uuid.UUID:
         raise HTTPException(404, "Not found")
 
 
-def _a(db: Session, assessment_id: str) -> m.Assessment:
-    a = db.get(m.Assessment, _u(assessment_id))
-    if a is None:
-        raise HTTPException(404, "Assessment not found")
-    return a
+def _a(db: Session, who: Caller, assessment_id: str, action: str) -> m.Assessment:
+    return access.assessment(db, who, assessment_id, action)
 
 
-def _sub(db: Session, submission_id: str) -> m.Submission:
+def _sub(db: Session, who: Caller, submission_id: str, action: str) -> m.Submission:
+    """The submission if the caller may do `action` on its assessment. Not a member: 404, as for a missing one."""
     s = db.get(m.Submission, _u(submission_id))
     if s is None:
         raise HTTPException(404, "Submission not found")
+    try:
+        access.check(db, who, db.get(m.Assessment, s.assessment_id), action)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(404, "Submission not found")
+        raise
     return s
+
+
+def _response(db: Session, who: Caller, response_id: str, action: str) -> m.StudentResponse:
+    r = db.get(m.StudentResponse, _u(response_id))
+    if r is None:
+        raise HTTPException(404, "Response not found")
+    try:
+        _sub(db, who, str(r.submission_id), action)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(404, "Response not found")
+        raise
+    return r
 
 
 def _wrap(fn, *a, **kw):
@@ -81,21 +100,42 @@ class ReviewIn(BaseModel):
 
 # ---------- faculty: setup ----------
 @router.post("/assessments", status_code=201)
-def create_assessment(body: AssessmentIn, db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    a = mat.create_assessment(db, subject_code=body.subject_code, subject_name=body.subject_name, title=body.title, actor=who.name)
+def create_assessment(body: AssessmentIn, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """A faculty account that creates an assessment becomes its owner."""
+    a = mat.create_assessment(db, subject_code=body.subject_code, subject_name=body.subject_name, title=body.title, actor=who.actor)
+    if not who.is_key:
+        db.flush()
+        db.add(m.AssessmentMember(assessment_id=a.id, user_id=who.user.id, role="owner", can_publish=True,
+                                  added_by=who.user.id))
+        audit.log(db, who.actor, "member.added", "assessment", a.id,
+                  {"user_id": str(who.user.id), "role": "owner", "can_publish": True})
     db.commit()
     return {"id": str(a.id), "status": a.status}
 
 
 @router.get("/assessments")
-def list_assessments(db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    return [{"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name}
-            for a in db.query(m.Assessment).order_by(m.Assessment.created_at.desc())]
+def list_assessments(db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    """The key and admins see every assessment (admins to assign owners: titles only, no marks or answer sheets);
+    a faculty account sees those it is a member of, with its role."""
+    q = db.query(m.Assessment).order_by(m.Assessment.created_at.desc())
+    roles = {}
+    if not who.is_key and who.role == "faculty":
+        rows = db.query(m.AssessmentMember).filter_by(user_id=who.user.id).all()
+        roles = {r.assessment_id: r for r in rows}
+        q = q.filter(m.Assessment.id.in_(list(roles)))
+    out = []
+    for a in q:
+        item = {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name}
+        if a.id in roles:
+            item["my_role"] = roles[a.id].role
+            item["can_publish"] = access.allows(roles[a.id], PUBLISH)
+        out.append(item)
+    return out
 
 
 @router.get("/assessments/{assessment_id}")
-def get_assessment(assessment_id: str, db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    a = _a(db, assessment_id)
+def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    a = _a(db, who, assessment_id, VIEW)
     return {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name,
             "items": mat.review_status(db, a.id),
             "documents": [{"id": str(d.id), "kind": d.kind, "filename": d.filename, "approved": d.approved,
@@ -110,31 +150,31 @@ _upload_lock = threading.Lock()
 
 @router.post("/assessments/{assessment_id}/documents", status_code=201)
 def upload_document(assessment_id: str, kind: str = Form(...), file: UploadFile = File(...),
-                          db: Session = Depends(get_db), who=Depends(auth.faculty)):
+                          db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     content = file.file.read()
     with _upload_lock:
-        out = _wrap(mat.add_document, db, _a(db, assessment_id), kind, file.filename or "upload", content, who.name)
+        out = _wrap(mat.add_document, db, _a(db, who, assessment_id, MANAGE), kind, file.filename or "upload", content, who.actor)
         db.commit()
     return out
 
 
 @router.patch("/assessments/{assessment_id}/subquestions/{subquestion_id}")
 def edit_subquestion(assessment_id: str, subquestion_id: str, body: SubQuestionPatch, db: Session = Depends(get_db),
-                     who=Depends(auth.faculty)):
-    a = _a(db, assessment_id)
+                     who: Caller = Depends(access.staff)):
+    a = _a(db, who, assessment_id, MANAGE)
     sq = db.get(m.SubQuestion, _u(subquestion_id))
     if sq is None or sq.question.assessment_id != a.id:
         raise HTTPException(404, "Subquestion not found")
     _wrap(mat.edit_subquestion, db, sq, text=body.text, max_marks=body.max_marks, model_answer=body.model_answer,
-          criteria=[c.model_dump() for c in body.criteria] if body.criteria is not None else None, actor=who.name)
+          criteria=[c.model_dump() for c in body.criteria] if body.criteria is not None else None, actor=who.actor)
     a.status = "DRAFT"
     db.commit()
     return {"ok": True}
 
 
 @router.post("/assessments/{assessment_id}/approve")
-def approve(assessment_id: str, db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    out = _wrap(mat.approve_assessment, db, _a(db, assessment_id), who.name)
+def approve(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    out = _wrap(mat.approve_assessment, db, _a(db, who, assessment_id, MANAGE), who.actor)
     db.commit()
     return out
 
@@ -142,17 +182,17 @@ def approve(assessment_id: str, db: Session = Depends(get_db), who=Depends(auth.
 # ---------- submissions ----------
 @router.post("/assessments/{assessment_id}/submissions", status_code=201)
 def upload_submission(assessment_id: str, roll_no: str = Form(...), student_name: str = Form(""),
-                            file: UploadFile = File(...), db: Session = Depends(get_db), who=Depends(auth.faculty)):
+                            file: UploadFile = File(...), db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     content = file.file.read()
     with _upload_lock:
-        out = _wrap(subs.upload_submission, db, _a(db, assessment_id), roll_no=roll_no, student_name=student_name,
-                    filename=file.filename or "upload", content=content, actor=who.name)
+        out = _wrap(subs.upload_submission, db, _a(db, who, assessment_id, MANAGE), roll_no=roll_no, student_name=student_name,
+                    filename=file.filename or "upload", content=content, actor=who.actor)
         db.commit()
     return out
 
 
 
-def _bg_process_and_evaluate(submission_id, actor: str, do_eval: bool) -> None:
+def _bg_process_and_evaluate(submission_id, actor, do_eval: bool) -> None:
     """Process a submission already claimed with claim_processing(); on an unexpected error, release the claim
     as FAILED so faculty can retry."""
     try:
@@ -185,8 +225,8 @@ def _bg_process_and_evaluate(submission_id, actor: str, do_eval: bool) -> None:
 
 @router.post("/submissions/{submission_id}/process", status_code=202)
 def process(submission_id: str, bg: BackgroundTasks, evaluate: bool = Query(True), force: bool = Query(False),
-            sync: bool = Query(False), db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    sub = _sub(db, submission_id)
+            sync: bool = Query(False), db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    sub = _sub(db, who, submission_id, GRADE)
     # Claim now (atomically) and commit before scheduling: a refusal (409 being evaluated / already being
     # processed / already reviewed) reaches the client, and no background task exists for a refused request.
     try:
@@ -198,47 +238,47 @@ def process(submission_id: str, bg: BackgroundTasks, evaluate: bool = Query(True
         db.commit()
     if sync:
         if claimed:
-            _bg_process_and_evaluate(sub.id, who.name, evaluate)
+            _bg_process_and_evaluate(sub.id, who.actor, evaluate)
         db.expire_all()
-        return read_models.submission_view(db, _sub(db, submission_id), include_responses=False)
+        return read_models.submission_view(db, _sub(db, who, submission_id, VIEW), include_responses=False)
     if not claimed:
         return {"status": sub.status, "skipped": True,
                 "note": "Already extracted; nothing was scheduled. Use force=true to extract the sheet again."}
-    bg.add_task(_bg_process_and_evaluate, sub.id, who.name, evaluate)
+    bg.add_task(_bg_process_and_evaluate, sub.id, who.actor, evaluate)
     return {"status": "ACCEPTED", "note": "poll GET /submissions/{id} for status"}
 
 @router.post("/submissions/{submission_id}/confirm-ocr")
 def confirm_ocr(
     submission_id: str,
     db: Session = Depends(get_db),
-    who=Depends(auth.faculty),
+    who: Caller = Depends(access.staff),
 ):
-    sub = _sub(db, submission_id)
-    _wrap(subs.confirm_ocr_review, db, sub.id, who.name)
+    sub = _sub(db, who, submission_id, GRADE)
+    _wrap(subs.confirm_ocr_review, db, sub.id, who.actor)
     db.commit()
     return {"confirmed": True, "submission_id": str(sub.id)}
 @router.post("/submissions/{submission_id}/evaluate", status_code=202)
 def evaluate(submission_id: str, bg: BackgroundTasks, force: bool = Query(False), sync: bool = Query(False),
-             db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    sub = _sub(db, submission_id)
+             db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    sub = _sub(db, who, submission_id, GRADE)
     if sync:
-        return _wrap(subs.evaluate_submission, new_session, sub.id, force=force, actor=who.name)
+        return _wrap(subs.evaluate_submission, new_session, sub.id, force=force, actor=who.actor)
     # Claim now (atomically): a refusal (422 not ready / 409 already running) reaches the client, and a
     # second request can never schedule a duplicate run. The background task releases the claim when done.
     _wrap(subs.claim_evaluation, db, sub.id)
     db.commit()
-    bg.add_task(subs.run_claimed_evaluation, new_session, sub.id, force=force, actor=who.name)
+    bg.add_task(subs.run_claimed_evaluation, new_session, sub.id, force=force, actor=who.actor)
     return {"status": "ACCEPTED"}
 
 
 @router.get("/submissions/{submission_id}")
-def get_submission(submission_id: str, db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    return read_models.submission_view(db, _sub(db, submission_id))
+def get_submission(submission_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    return read_models.submission_view(db, _sub(db, who, submission_id, VIEW))
 
 
 @router.get("/submissions/{submission_id}/page/{page}")
-def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    sub = _sub(db, submission_id)
+def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    sub = _sub(db, who, submission_id, VIEW)
     try:
         content = storage.read(sub.storage_path)
     except FileNotFoundError:
@@ -259,46 +299,136 @@ def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who=D
 
 
 @router.patch("/responses/{response_id}/text")
-def correct_text(response_id: str, body: TextPatch, db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    _wrap(subs.correct_response_text, db, _u(response_id), body.text, who.name)
+def correct_text(response_id: str, body: TextPatch, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    _wrap(subs.correct_response_text, db, _response(db, who, response_id, GRADE).id, body.text, who.actor)
     db.commit()
     return {"ok": True, "note": "re-run evaluation for this submission with force=true"}
 
 
 @router.post("/responses/{response_id}/review")
-def review(response_id: str, body: ReviewIn, db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    rid = _u(response_id)
-    if db.get(m.StudentResponse, rid) is None:
-        raise HTTPException(404, "Response not found")
-    _wrap(review_service.record_review, db, rid, reviewer=who.name, action=body.action,
+def review(response_id: str, body: ReviewIn, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    rid = _response(db, who, response_id, GRADE).id
+    _wrap(review_service.record_review, db, rid, reviewer=who.actor, action=body.action,
           final_marks=body.final_marks, comment=body.comment)
     db.commit()
     return read_models.response_view(db, db.get(m.StudentResponse, rid))
 
 
 @router.post("/submissions/{submission_id}/publish")
-def publish(submission_id: str, db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    _wrap(review_service.publish_result, db, _u(submission_id), reviewer=who.name)
+def publish(submission_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    _wrap(review_service.publish_result, db, _sub(db, who, submission_id, PUBLISH).id, reviewer=who.actor)
     db.commit()
     return {"published": True}
 
 
 @router.get("/assessments/{assessment_id}/dashboard")
-def get_dashboard(assessment_id: str, db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    return read_models.dashboard(db, _a(db, assessment_id))
+def get_dashboard(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    return read_models.dashboard(db, _a(db, who, assessment_id, VIEW))
 
 
 @router.get("/assessments/{assessment_id}/audit")
-def get_audit(assessment_id: str, limit: int = Query(200, le=1000), db: Session = Depends(get_db), who=Depends(auth.faculty)):
-    rows = audit.for_assessment(db, _a(db, assessment_id).id, limit)
-    return [{"at": r.created_at, "actor": r.actor, "action": r.action, "entity": r.entity, "entity_id": r.entity_id, "payload": r.payload} for r in rows]
+def get_audit(assessment_id: str, limit: int = Query(200, le=1000), db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    rows = audit.for_assessment(db, _a(db, who, assessment_id, VIEW).id, limit)
+    return [{"at": r.created_at, "actor": r.actor, "actor_user_id": str(r.actor_user_id) if r.actor_user_id else None,
+             "action": r.action, "entity": r.entity, "entity_id": r.entity_id, "payload": r.payload} for r in rows]
+
+
+# ---------- members ----------
+class MemberIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    role: str = Field(pattern="^(owner|grader)$")
+    can_publish: bool = False
+
+
+def _member_view(member: m.AssessmentMember, user: m.User) -> dict:
+    return {"user_id": str(user.id), "name": user.name, "email": user.email, "role": member.role,
+            "can_publish": access.allows(member, PUBLISH), "is_active": user.is_active}
+
+
+def _for_members(db: Session, who: Caller, assessment_id: str, action: str) -> m.Assessment:
+    """Admins manage every assessment's members; members see them; owners change graders. Never the shared key
+    (access.account_staff): a key identifies no account, so it cannot hand out access to accounts."""
+    if who.role == "admin":
+        a = db.get(m.Assessment, _u(assessment_id))
+        if a is None:
+            raise HTTPException(404, "Assessment not found")
+        return a
+    return _a(db, who, assessment_id, action)
+
+
+@router.get("/assessments/{assessment_id}/members")
+def list_members(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.account_staff)):
+    a = _for_members(db, who, assessment_id, VIEW)
+    rows = (db.query(m.AssessmentMember, m.User).join(m.User, m.User.id == m.AssessmentMember.user_id)
+            .filter(m.AssessmentMember.assessment_id == a.id).order_by(m.AssessmentMember.created_at))
+    return [_member_view(member, user) for member, user in rows]
+
+
+@router.post("/assessments/{assessment_id}/members")
+def set_member(assessment_id: str, body: MemberIn, db: Session = Depends(get_db),
+               who: Caller = Depends(access.account_staff)):
+    """Add a member or change their role. Admins: any role, on any assessment, including assigning the owner of an
+    existing one. Owners: graders only. Only an owner grants a grader the right to publish; an admin may only revoke
+    it. Left out, `can_publish` keeps its current value for an existing grader (False for a new one)."""
+    a = _for_members(db, who, assessment_id, MANAGE)
+    is_admin = who.role == "admin"
+    user = db.query(m.User).filter_by(email=accounts.normalize_email(body.email)).first()
+    if user is None or user.role != "faculty" or not user.is_active:
+        raise HTTPException(422, "No active faculty account has this email.")
+    existing = db.query(m.AssessmentMember).filter_by(assessment_id=a.id, user_id=user.id).first()
+    if not is_admin and (body.role == "owner" or (existing is not None and existing.role == "owner")):
+        raise HTTPException(403, "Only an admin assigns or changes owners.")
+    if body.role == "owner":
+        can_publish = True
+    elif "can_publish" in body.model_fields_set:
+        can_publish = body.can_publish
+    else:  # keep a grader's current right; an owner made a grader starts without it
+        can_publish = existing is not None and existing.role == "grader" and existing.can_publish
+    granted = can_publish and not (existing is not None and existing.role == "grader" and existing.can_publish)
+    if body.role == "grader" and granted and is_admin:
+        raise HTTPException(403, "Only an owner of this assessment grants a grader the right to publish.")
+    before = None if existing is None else {"role": existing.role, "can_publish": existing.can_publish}
+    if existing is None:
+        existing = m.AssessmentMember(assessment_id=a.id, user_id=user.id, role=body.role, can_publish=can_publish,
+                                      added_by=who.user.id)
+        db.add(existing)
+    else:
+        existing.role, existing.can_publish = body.role, can_publish
+    audit.log(db, who.actor, "member.added" if before is None else "member.changed", "assessment", a.id,
+              {"user_id": str(user.id), "role": body.role, "can_publish": can_publish, "before": before})
+    try:
+        db.commit()
+    except IntegrityError:  # the same person added by two requests at once: the unique index keeps one row
+        db.rollback()
+        raise HTTPException(409, "This member was changed at the same moment; reload and try again.")
+    return _member_view(existing, user)
+
+
+@router.delete("/assessments/{assessment_id}/members/{user_id}")
+def remove_member(assessment_id: str, user_id: str, db: Session = Depends(get_db),
+                  who: Caller = Depends(access.account_staff)):
+    a = _for_members(db, who, assessment_id, MANAGE)
+    member = db.query(m.AssessmentMember).filter_by(assessment_id=a.id, user_id=_u(user_id)).first()
+    if member is None:
+        raise HTTPException(404, "Member not found")
+    if who.role != "admin" and member.role == "owner":
+        raise HTTPException(403, "Only an admin removes owners.")
+    db.delete(member)
+    audit.log(db, who.actor, "member.removed", "assessment", a.id,
+              {"user_id": str(member.user_id), "role": member.role, "can_publish": member.can_publish})
+    db.commit()
+    return {"removed": True}
 
 
 # ---------- student ----------
 @router.get("/students/me/results")
-def my_results(db: Session = Depends(get_db), who=Depends(auth.student)):
-    """Only PUBLISHED (faculty-finalised) results, with final marks -- never AI-proposed marks."""
-    st = db.query(m.Student).filter_by(roll_key=m.roll_key(who.name)).first()
+def my_results(db: Session = Depends(get_db), who: Caller = Depends(access.student)):
+    """Only PUBLISHED (faculty-finalised) results, with final marks -- never AI-proposed marks. A student account sees
+    the record linked to it at registration; the student key, the roll number in X-Student-Roll."""
+    if who.is_key:
+        st = db.query(m.Student).filter_by(roll_key=m.roll_key(who.roll_no)).first()
+    else:
+        st = db.query(m.Student).filter_by(user_id=who.user.id).first()
     if st is None:
         return []
     out = []

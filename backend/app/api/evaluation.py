@@ -1,14 +1,17 @@
-
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
 
-from backend.app.api import auth
+from backend.app.api import access
+from backend.app.api.access import GRADE, VIEW, Caller
+from backend.app.db.session import get_db
 from backend.app.schemas.evaluation import (
     EvaluationRequest,
     EvaluationResponse,
 )
-from backend.app.services.orchestrator_service import evaluate_with_orchestrator, get_trace
+from backend.app.services import orchestrator_service
+from backend.app.services.orchestrator_service import KEY_OWNER, evaluate_with_orchestrator, get_trace
 from backend.app.services.evaluation_service import (
     GeminiUnavailableError,
     evaluate_answer,
@@ -19,21 +22,27 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/evaluation",
     tags=["Evaluation"],
-    dependencies=[Depends(auth.faculty)],
 )
 
 
+def owner_of(who: Caller) -> str:
+    return KEY_OWNER if who.is_key else orchestrator_service.user_owner(who.user.id)
+
+
 @router.post("/evaluate", response_model=EvaluationResponse)
-def evaluate(request: EvaluationRequest):
-    """Evaluate an answer through the assessment orchestrator."""
+def evaluate(request: EvaluationRequest, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """Evaluate an answer through the assessment orchestrator. An account must name an assessment it may grade: the
+    retrieval uses that assessment's approved material."""
+    assessment_id = access.legacy_scope(db, who, request.assessment_id, GRADE)
     try:
         result = evaluate_with_orchestrator(
-            assessment_id=request.assessment_id,
+            assessment_id=assessment_id,
             question_id=request.question_id,
             question=request.question,
             student_answer=request.student_answer,
             model_answer=request.model_answer,
             rubric=request.rubric,
+            trace_owner=owner_of(who),
         )
         return result
 
@@ -53,14 +62,25 @@ def evaluate(request: EvaluationRequest):
 
 
 @router.get("/trace/{trace_id}")
-def get_evaluation_trace(trace_id: str):
-    """Retrieve the trace for a previous evaluation."""
+def get_evaluation_trace(trace_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """A trace, only to whoever may see it: the account that created it, or a member of the assessment it was created
+    for. Traces made with the shared key are visible only with the key, and the key sees no account's trace."""
     trace = get_trace(trace_id)
-
-    if not trace:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Trace '{trace_id}' not found.",
-        )
-
+    owner, assessment_id = orchestrator_service.trace_owner(trace_id)
+    if trace is None or not _may_see(db, who, owner, assessment_id):
+        raise HTTPException(status_code=404, detail="Trace not found.")
     return trace
+
+
+def _may_see(db: Session, who: Caller, owner: str, assessment_id) -> bool:
+    if who.is_key:
+        return owner == KEY_OWNER
+    if owner == owner_of(who):
+        return True
+    if owner == KEY_OWNER or not assessment_id:
+        return False
+    try:
+        access.assessment(db, who, assessment_id, VIEW)  # an account's trace always names a real assessment
+    except HTTPException:
+        return False
+    return True
