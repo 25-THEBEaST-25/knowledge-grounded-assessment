@@ -1,0 +1,206 @@
+"""Migration 0003 (accounts and sessions) keeps every existing row and value, assigns nothing, and is undone exactly.
+
+Every table that exists at 0002 is filled with made-up rows (two per table, foreign keys linked), then compared column
+by column after the upgrade, and compared with its schema after the downgrade. Runs on SQLite, and on PostgreSQL when
+SNAPTIX_TEST_POSTGRES_URL is set (each run uses its own schema and drops it)."""
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.config import Config
+from alembic.migration import MigrationContext
+
+from backend.app.db import models as m
+from backend.tests.account_helpers import PG_URL
+
+BACKEND = Path(__file__).resolve().parents[1]
+NEW_TABLES = {"sessions", "invites", "assessment_members"}
+NEW_USER_COLUMNS = {"password_hash", "is_active", "password_changed_at", "last_login_at"}
+
+
+@pytest.fixture(params=["sqlite", pytest.param("postgres", marks=pytest.mark.skipif(
+    not PG_URL, reason="set SNAPTIX_TEST_POSTGRES_URL to a scratch database"))])
+def db_url(request, tmp_path, monkeypatch):
+    if request.param == "sqlite":
+        url = f"sqlite:///{tmp_path / 'migrations.db'}"
+        monkeypatch.setenv("DATABASE_URL", url)
+        yield url
+        return
+    schema = f"m_{uuid.uuid4().hex[:12]}"
+    admin = sa.create_engine(PG_URL)
+    with admin.begin() as c:
+        c.execute(sa.text(f'CREATE SCHEMA "{schema}"'))
+    url = f"{PG_URL}{'&' if '?' in PG_URL else '?'}options=-csearch_path%3D{schema}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    try:
+        yield url
+    finally:
+        with admin.begin() as c:
+            c.execute(sa.text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()
+
+
+def alembic(action: str, revision: str) -> None:
+    cfg = Config(str(BACKEND / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND / "alembic"))
+    getattr(command, action)(cfg, revision)
+
+
+def _value(column: sa.Column, i: int, parents: dict, dialect: str):
+    if column.name == "id":  # SQLite stores Uuid as 32 hex characters, which reflection reports as CHAR(32)
+        return uuid.uuid4() if dialect == "postgresql" else uuid.uuid4().hex
+    if column.foreign_keys:
+        target = next(iter(column.foreign_keys)).column.table.name
+        if column.nullable and i == 1:
+            return None
+        return parents[target][i]
+    t = column.type
+    if isinstance(t, sa.Uuid):
+        return uuid.uuid4()
+    if isinstance(t, sa.Boolean):
+        return i == 0
+    if isinstance(t, sa.Integer):
+        return 10 + i
+    if isinstance(t, sa.Float):
+        return 2.25 + i
+    if isinstance(t, sa.DateTime):
+        return datetime(2026, 3, 1 + i, 9, 30, tzinfo=timezone.utc)
+    if isinstance(t, sa.JSON):
+        return {"row": i, "note": "made-up ✓"}
+    if isinstance(t, sa.String) and t.length:
+        return f"{column.table.name[:8]}.{column.name[:12]}.{i}"[: t.length]
+    return f"Made-up text {column.table.name}.{column.name} #{i} — äöü ✓"
+
+
+def seed(url: str) -> None:
+    """Two rows in every table, children linked to parents; the second row leaves nullable links empty."""
+    engine = sa.create_engine(url)
+    meta = sa.MetaData()
+    meta.reflect(engine)
+    parents: dict = {}
+    with engine.begin() as c:
+        for table in meta.sorted_tables:
+            if table.name == "alembic_version":
+                continue
+            rows = [{col.name: _value(col, i, parents, engine.dialect.name) for col in table.columns}
+                    for i in range(2)]
+            c.execute(table.insert(), rows)
+            parents[table.name] = [r["id"] for r in rows]
+    engine.dispose()
+
+
+def snapshot(url: str, columns: dict | None = None) -> dict:
+    """{table: sorted rows} of every table except alembic_version, limited to `columns` when given."""
+    engine = sa.create_engine(url)
+    meta = sa.MetaData()
+    meta.reflect(engine)
+    out = {}
+    with engine.connect() as c:
+        for table in meta.sorted_tables:
+            if table.name == "alembic_version" or (columns is not None and table.name not in columns):
+                continue
+            names = sorted(columns[table.name] if columns else table.columns.keys())
+            rows = c.execute(sa.select(*[table.c[n] for n in names])).all()
+            out[table.name] = sorted((tuple(repr(v) for v in row) for row in rows))
+    engine.dispose()
+    return out
+
+
+def schema(url: str) -> dict:
+    engine = sa.create_engine(url)
+    insp = sa.inspect(engine)
+    out = {t: {"columns": sorted((c["name"], str(c["type"]), c["nullable"]) for c in insp.get_columns(t)),
+               "indexes": sorted((i["name"], tuple(i["column_names"]), bool(i["unique"])) for i in insp.get_indexes(t)),
+               "foreign_keys": sorted((tuple(f["constrained_columns"]), f["referred_table"])
+                                      for f in insp.get_foreign_keys(t))}
+           for t in insp.get_table_names() if t != "alembic_version"}
+    engine.dispose()
+    return out
+
+
+def version(url: str) -> str:
+    engine = sa.create_engine(url)
+    with engine.connect() as c:
+        v = c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
+    engine.dispose()
+    return v
+
+
+def test_upgrade_keeps_every_existing_value_and_assigns_nothing(db_url):
+    alembic("upgrade", "0002")
+    seed(db_url)
+    before = snapshot(db_url)
+    assert len(before) == 20 and all(len(rows) == 2 for rows in before.values())
+    columns_0002 = {t: [c[0] for c in spec["columns"]] for t, spec in schema(db_url).items()}
+
+    alembic("upgrade", "head")
+
+    assert version(db_url) == "0003"
+    assert snapshot(db_url, columns_0002) == before
+    after = snapshot(db_url)
+    assert set(after) == set(before) | NEW_TABLES
+    assert all(after[t] == [] for t in NEW_TABLES)  # no session, invitation or assessment owner was created
+    engine = sa.create_engine(db_url)
+    with engine.connect() as c:
+        users = c.execute(sa.text("SELECT password_hash, is_active, password_changed_at, last_login_at FROM users")).all()
+        linked = c.execute(sa.text("SELECT COUNT(*) FROM students WHERE user_id IS NOT NULL")).scalar()
+    engine.dispose()
+    # Existing users rows get no password (so they cannot log in) and are not deactivated.
+    assert [tuple(u) for u in users] == [(None, True, None, None)] * 2
+    assert linked == 1  # the seeded link is kept as it was; nothing new is linked
+
+
+def test_downgrade_restores_the_0002_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0002")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "head")
+    alembic("downgrade", "0002")
+    assert version(db_url) == "0002"
+    assert snapshot(db_url) == before
+    assert schema(db_url) == shape
+    alembic("upgrade", "head")
+    assert version(db_url) == "0003"
+
+
+def test_upgrade_refuses_an_account_linked_to_two_students_and_changes_nothing(db_url):
+    alembic("upgrade", "0002")
+    seed(db_url)
+    engine = sa.create_engine(db_url)
+    with engine.begin() as c:
+        user_id = c.execute(sa.text("SELECT user_id FROM students WHERE user_id IS NOT NULL")).scalar()
+        c.execute(sa.text("UPDATE students SET user_id = :u"), {"u": user_id})
+    engine.dispose()
+    before, shape = snapshot(db_url), schema(db_url)
+    with pytest.raises(RuntimeError, match="linked to more than one student"):
+        alembic("upgrade", "head")
+    assert version(db_url) == "0002"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+def test_the_migrated_schema_matches_the_models(db_url):
+    alembic("upgrade", "head")
+    engine = sa.create_engine(db_url)
+    with engine.connect() as c:
+        diff = compare_metadata(MigrationContext.configure(c, opts={"compare_type": True}), m.Base.metadata)
+    engine.dispose()
+    assert diff == []
+
+
+def test_one_account_per_roll_number_is_enforced_after_the_upgrade(db_url):
+    alembic("upgrade", "head")
+    engine = sa.create_engine(db_url)
+    uid, now = uuid.uuid4(), datetime.now(timezone.utc)
+    with engine.begin() as c:
+        c.execute(m.User.__table__.insert(), {"id": uid, "created_at": now, "name": "A", "email": "a@example.test",
+                                              "role": "student", "is_active": True})
+        c.execute(m.Student.__table__.insert(), {"id": uuid.uuid4(), "created_at": now, "roll_no": "R1", "name": "A",
+                                                 "user_id": uid})
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as c:
+        c.execute(m.Student.__table__.insert(), {"id": uuid.uuid4(), "created_at": now, "roll_no": "R2", "name": "B",
+                                                 "user_id": uid})
+    engine.dispose()

@@ -54,6 +54,14 @@ jobs:
           python -m pytest -q -rs backend/tests/test_evaluation_concurrency_postgres.py | tee /tmp/pg-tests.txt
           grep -qE "^12 passed" /tmp/pg-tests.txt
 
+      - name: Run account and migration tests on PostgreSQL
+        env:
+          GEMINI_API_KEY: ""
+          SNAPTIX_TEST_POSTGRES_URL: postgresql+psycopg://snaptix:ci_password@localhost:5432/snaptix_test
+        run: |
+          python -m pytest -q -rs -k postgres backend/tests/test_accounts.py backend/tests/test_migrations.py | tee /tmp/pg-accounts.txt
+          grep -qE "^37 passed" /tmp/pg-accounts.txt
+
   migrations:
     # Real PostgreSQL: upgrade, downgrade, upgrade again. Verifies JSONB/UUID/FK DDL for real.
     runs-on: ubuntu-latest
