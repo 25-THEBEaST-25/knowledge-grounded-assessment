@@ -61,11 +61,12 @@ opens no assessment, submission or result endpoint yet**, so everything above ab
 | Risk | Measure | Where |
 | --- | --- | --- |
 | Stolen database or backup | Passwords hashed with Argon2id (64 MiB, 3 passes, 4 lanes); session tokens stored as SHA-256 only | `services/passwords.py`, `services/sessions.py` |
-| Password guessing | 20 wrong passwords per minute and address, 10 per account in 15 minutes, then 429; no permanent lockout. An address where the account logged in during the last 12 hours may still log in; that exemption does not cover the current password at a password change | `api/login_throttle.py` |
+| Password guessing | 20 wrong passwords per minute and address, 10 per account in 15 minutes, then 429; no permanent lockout. Each attempt is counted before its password is checked, so simultaneous requests cannot get past the limit. An address where the account logged in during the last 12 hours may still log in; that exemption does not cover the current password at a password change | `api/login_throttle.py` |
+| Memory exhaustion by simultaneous logins (40 at once used 2.5 GB) | At most 4 Argon2id checks at a time (about 256 MiB); a request that gets no slot within 0.25 s is answered 503 with `Retry-After: 2` and not counted as a wrong password. 40 simultaneous logins now peak at about 375 MiB for the whole process | `services/passwords.py` |
 | Finding out which emails have accounts | One answer for every failed login; an unknown email costs one full Argon2id check against a dummy hash | `api/accounts.py` |
 | Session theft by a script | Cookie `HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` and `__Host-` unless `SESSION_COOKIE_SECURE=false` | `api/accounts.py` |
 | Cross-site requests | `X-CSRF-Token` (an HMAC of the session token) on logout and password change; an `Origin` outside `CORS_ORIGINS` or `Sec-Fetch-Site: cross-site` refused | `api/accounts.py` |
-| Session fixation, sessions that never end | New token at every login, the earlier one revoked; 2 hours idle, 12 hours at most; logout revokes on the server; password change ends the other sessions; a deactivated account's sessions stop at once | `services/sessions.py` |
+| Session fixation, sessions that never end | New token at every login, the earlier one revoked; 2 hours idle, 12 hours at most; logout revokes on the server; a password change ends every session, the one used included, and issues a new cookie; a deactivated account's sessions stop at once | `services/sessions.py` |
 | Login requests read before any check | `/auth/*` bodies limited to 8 KiB; every other writing request still needs the faculty key before its body is read | `http_limits.py` |
 | A route with no access rule | Every route is listed with its rule, and each rule is tested by calling the route | `tests/test_route_policies.py` |
 

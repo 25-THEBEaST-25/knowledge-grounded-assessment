@@ -198,7 +198,7 @@ backend/.venv312/bin/python -m backend.app.cli create-admin --email you@college.
 | `POST /auth/login` `{"email", "password"}` | Nothing. Sets the session cookie, returns the user and a CSRF token |
 | `GET /auth/me` | Session. Returns the user and the CSRF token |
 | `POST /auth/logout` | Session and `X-CSRF-Token` |
-| `POST /auth/password` `{"current_password", "new_password"}` | Session and `X-CSRF-Token`. Ends the user's other sessions |
+| `POST /auth/password` `{"current_password", "new_password"}` | Session and `X-CSRF-Token`. Ends every session of the user, this one included, and returns a new cookie and CSRF token |
 
 ## 10. API endpoints
 

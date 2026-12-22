@@ -98,34 +98,60 @@ class PasswordChangeIn(BaseModel):
     new_password: str = Field(min_length=1, max_length=4 * passwords.MAX_LENGTH)
 
 
+def _start_attempt(address: str, account: str, trust: bool = True) -> login_throttle.Attempt:
+    try:
+        return login_throttle.start(address, account, trust=trust)
+    except login_throttle.Throttled as exc:
+        raise HTTPException(429, f"Too many wrong passwords. Try again in {exc.wait} seconds.",
+                            headers={"Retry-After": str(exc.wait)})
+
+
+def _busy() -> HTTPException:
+    return HTTPException(503, "The server is busy checking other passwords. Try again in a few seconds.",
+                         headers={"Retry-After": str(passwords.RETRY_AFTER_SECONDS)})
+
+
+def _check(attempt: login_throttle.Attempt, stored_hash: str | None, password: str) -> bool:
+    """One Argon2id check inside the concurrency limit. Busy: the attempt is uncounted and the client told to retry."""
+    try:
+        return passwords.verify(stored_hash, password)
+    except passwords.PasswordCheckBusy:
+        attempt.cancel()
+        raise _busy()
+
+
+def _start_session(db: Session, request: Request, response: Response, user: m.User) -> sessions.Current:
+    token = sessions.create(db, user, request.headers.get("user-agent", ""))
+    db.flush()
+    _set_cookie(response, token)
+    return sessions.resolve(db, token)
+
+
 @router.post("/login")
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     refuse_cross_site(request)
     email, address = normalize_email(body.email), _address(request)
-    wait = login_throttle.wait_seconds(address, email)
-    if wait:
-        raise HTTPException(429, f"Too many wrong passwords. Try again in {wait} seconds.",
-                            headers={"Retry-After": str(wait)})
+    attempt = _start_attempt(address, email)  # counted before the expensive check
     user = db.query(m.User).filter_by(email=email).first()
     # Always one full Argon2id check, so the answer time does not tell whether the email has an account.
-    ok = passwords.verify(user.password_hash if user else None, body.password)
+    ok = _check(attempt, user.password_hash if user else None, body.password)
     if not ok or not user.is_active:
-        login_throttle.failed(address, email)
         logger.info("Failed login from %s", address)
         raise HTTPException(401, WRONG_LOGIN)
-    login_throttle.succeeded(address, email)
+    attempt.succeeded()
 
     old = sessions.resolve(db, request.cookies.get(cookie_name()))
     if old is not None:  # a new token at every login: a cookie planted before login is worth nothing after it
         sessions.revoke(db, old.session)
     if passwords.needs_rehash(user.password_hash):
-        user.password_hash = passwords.hash_password(body.password)
+        try:
+            user.password_hash = passwords.hash_password(body.password)
+        except passwords.PasswordCheckBusy:
+            pass  # the old hash still works; it is upgraded at a later login
     user.last_login_at = sessions.now()
-    token = sessions.create(db, user, request.headers.get("user-agent", ""))
+    cur = _start_session(db, request, response, user)
     audit.log(db, user.name, "auth.login", "user", user.id, {})
     db.commit()
-    _set_cookie(response, token)
-    cur = sessions.resolve(db, token)
     return _view(db, cur)
 
 
@@ -144,25 +170,28 @@ def me(db: Session = Depends(get_db), cur: sessions.Current = Depends(current)):
 
 
 @router.post("/password")
-def change_password(body: PasswordChangeIn, request: Request, db: Session = Depends(get_db),
+def change_password(body: PasswordChangeIn, request: Request, response: Response, db: Session = Depends(get_db),
                     cur: sessions.Current = Depends(current_for_change)):
+    """Ends every session of the user, this one included, and starts a new one: a copy of any earlier cookie, also of
+    the one used here, is worthless afterwards. The response carries the new cookie and CSRF token."""
     user, address = cur.user, _address(request)
-    wait = login_throttle.wait_seconds(address, user.email, trust=False)
-    if wait:
-        raise HTTPException(429, f"Too many wrong passwords. Try again in {wait} seconds.",
-                            headers={"Retry-After": str(wait)})
-    if not passwords.verify(user.password_hash, body.current_password):
-        login_throttle.failed(address, user.email)
+    attempt = _start_attempt(address, user.email, trust=False)
+    if not _check(attempt, user.password_hash, body.current_password):
         raise HTTPException(403, "The current password is wrong.")
+    attempt.succeeded()
     if passwords.normalize(body.new_password) == passwords.normalize(body.current_password):
         raise HTTPException(422, "Choose a password different from the current one.")
     try:
         passwords.check_policy(body.new_password, email=user.email, name=user.name)
     except passwords.PasswordPolicyError as exc:
         raise HTTPException(422, str(exc))
-    user.password_hash = passwords.hash_password(body.new_password)
+    try:
+        user.password_hash = passwords.hash_password(body.new_password)
+    except passwords.PasswordCheckBusy:
+        raise _busy()
     user.password_changed_at = sessions.now()
-    revoked = sessions.revoke_all(db, user.id, keep=cur.session.id)
-    audit.log(db, user.name, "auth.password_changed", "user", user.id, {"other_sessions_ended": revoked})
+    ended = sessions.revoke_all(db, user.id)
+    new = _start_session(db, request, response, user)
+    audit.log(db, user.name, "auth.password_changed", "user", user.id, {"sessions_ended": ended})
     db.commit()
-    return {"ok": True, "other_sessions_ended": revoked}
+    return {**_view(db, new), "sessions_ended": ended}

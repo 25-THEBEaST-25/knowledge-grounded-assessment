@@ -4,13 +4,20 @@ Rules follow NIST SP 800-63B: length matters, composition rules do not. Password
 same password typed on two keyboards that encode an accented letter differently still matches. Error messages never
 quote the password: they may be logged."""
 import secrets
+import threading
 import unicodedata
+from contextlib import contextmanager
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 MIN_LENGTH = 15
 MAX_LENGTH = 128  # bounds the hashing work one request can ask for
+
+# Each Argon2id check takes 64 MiB. Without a limit, 40 simultaneous logins (FastAPI's thread pool) used 2.5 GB.
+MAX_CONCURRENT = 4  # about 256 MiB at most
+WAIT_SECONDS = 0.25  # a check takes about 25 ms, so a real user rarely waits; a flood is turned away quickly
+RETRY_AFTER_SECONDS = 2
 
 # Common passwords long enough to pass the length rule. Shorter ones are refused by length already.
 COMMON = frozenset({
@@ -27,6 +34,23 @@ _DUMMY_HASH = _hasher.hash(secrets.token_urlsafe(32))
 
 class PasswordPolicyError(ValueError):
     pass
+
+
+class PasswordCheckBusy(RuntimeError):
+    """MAX_CONCURRENT checks are already running: answer 503 with Retry-After instead of using more memory."""
+
+
+_slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+
+
+@contextmanager
+def _slot():
+    if not _slots.acquire(timeout=WAIT_SECONDS):
+        raise PasswordCheckBusy("Too many password checks at once.")
+    try:
+        yield
+    finally:  # also on an exception inside the check; BoundedSemaphore raises if released twice
+        _slots.release()
 
 
 def normalize(password: str) -> str:
@@ -49,16 +73,20 @@ def check_policy(password: str, *, email: str = "", name: str = "") -> None:
 
 
 def hash_password(password: str) -> str:
-    return _hasher.hash(normalize(password))
+    """Raises PasswordCheckBusy when MAX_CONCURRENT checks are running."""
+    with _slot():
+        return _hasher.hash(normalize(password))
 
 
 def verify(stored_hash: str | None, password: str) -> bool:
     """False for a wrong password, a missing hash or a damaged one. A missing hash is checked against a dummy one, so
-    an unknown or password-less account answers as slowly as a real one."""
+    an unknown or password-less account answers as slowly as a real one. Raises PasswordCheckBusy when MAX_CONCURRENT
+    checks are running."""
     if len(password) > 4 * MAX_LENGTH:  # never hash an arbitrarily long input
         password = ""
     try:
-        matched = _hasher.verify(stored_hash or _DUMMY_HASH, normalize(password))
+        with _slot():
+            matched = _hasher.verify(stored_hash or _DUMMY_HASH, normalize(password))
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
     return matched and bool(stored_hash)  # the dummy hash never counts as a match

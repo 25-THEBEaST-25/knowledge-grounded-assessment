@@ -231,22 +231,49 @@ def test_password_change_checks_the_current_password_and_the_rules(client):
     assert login(TestClient(app)).status_code == 200  # nothing changed
 
 
-def test_password_change_ends_the_other_sessions_and_keeps_this_one(client):
+def test_password_change_ends_every_session_and_starts_a_fresh_one(client):
     uid = make_user()
     other = TestClient(app)
     login(other)
     login(client)
-    r = _change(client)
-    assert r.status_code == 200 and r.json()["other_sessions_ended"] == 1
+    used_cookie, used_csrf = client.cookies[COOKIE], csrf(client)
+    r = _change(client, headers=used_csrf)
+    assert r.status_code == 200 and r.json()["sessions_ended"] == 2
+    new_cookie = client.cookies[COOKIE]
+    assert new_cookie != used_cookie and r.json()["csrf_token"] != used_csrf["X-CSRF-Token"]
+    assert "HttpOnly" in r.headers["set-cookie"]
+    # Every earlier cookie is rejected, the one used for the change included.
     assert other.get("/auth/me").status_code == 401
+    assert TestClient(app, cookies={COOKIE: used_cookie}).get("/auth/me").status_code == 401
+    # The new session works, and only with its own CSRF token.
     assert client.get("/auth/me").status_code == 200
+    assert client.post("/auth/logout", headers=used_csrf).status_code == 403
+    assert client.post("/auth/logout", headers={"X-CSRF-Token": r.json()["csrf_token"]}).status_code == 200
     assert login(TestClient(app)).status_code == 401
     assert login(TestClient(app), password=OTHER_PASSWORD).status_code == 200
     with new_session() as db:
         u = db.get(m.User, uid)
         assert u.password_changed_at is not None and u.password_hash.startswith("$argon2id$")
+        live = db.query(m.UserSession).filter(m.UserSession.revoked_at.is_(None)).count()
         actions = [a.action for a in db.query(m.AuditLog).order_by(m.AuditLog.created_at)]
+    assert live == 1  # the login just made; the session created by the change was logged out above
     assert "auth.password_changed" in actions
+
+
+def test_a_busy_server_refuses_a_password_change_without_changing_anything(client):
+    make_user()
+    login(client)
+    token = csrf(client)
+    for _ in range(passwords.MAX_CONCURRENT):
+        assert passwords._slots.acquire(timeout=1)
+    try:
+        r = _change(client, headers=token)
+    finally:
+        for _ in range(passwords.MAX_CONCURRENT):
+            passwords._slots.release()
+    assert r.status_code == 503 and r.headers["Retry-After"] == str(passwords.RETRY_AFTER_SECONDS)
+    assert client.get("/auth/me").status_code == 200  # session kept
+    assert login(TestClient(app)).status_code == 200  # password kept
 
 
 # ---------- guessing limits ----------
@@ -295,3 +322,55 @@ def test_writes_outside_auth_still_need_the_faculty_key_before_the_body(client):
     login(client)
     r = client.post("/assessments/x/documents", content=b"x" * 1000, headers=csrf(client))
     assert r.status_code == 401
+
+
+# ---------- simultaneous logins ----------
+def _simultaneous_logins(n, hasher, wait_for_done):
+    """n logins at once, each from its own client, for unknown emails (wrong passwords)."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(n) as ex:
+        futures = [ex.submit(login, TestClient(app), f"guess{i}@example.test", OTHER_PASSWORD) for i in range(n)]
+        deadline = time.monotonic() + 15
+        while sum(f.done() for f in futures) < wait_for_done and time.monotonic() < deadline:
+            time.sleep(0.02)
+        hasher.release.set()
+        return [f.result(timeout=10) for f in futures]
+
+
+def test_simultaneous_logins_run_at_most_four_checks_and_the_rest_get_503(client, monkeypatch):
+    from backend.tests.test_passwords import SlowHasher
+    slow = SlowHasher(matches=False)
+    monkeypatch.setattr(passwords, "_hasher", slow)
+    answers = _simultaneous_logins(12, slow, wait_for_done=12 - passwords.MAX_CONCURRENT)
+    codes = sorted(r.status_code for r in answers)
+    assert codes == [401] * passwords.MAX_CONCURRENT + [503] * (12 - passwords.MAX_CONCURRENT)
+    assert slow.peak == passwords.MAX_CONCURRENT
+    assert all(r.headers["Retry-After"] == "2" for r in answers if r.status_code == 503)
+    assert passwords._slots._value == passwords.MAX_CONCURRENT  # every slot released
+    # Refused for being busy, so not counted: 4 wrong passwords so far, 16 more allowed before the address limit.
+    for i in range(login_throttle.ADDRESS_FAILURES - passwords.MAX_CONCURRENT):
+        assert login(client, email=f"more{i}@example.test", password=OTHER_PASSWORD).status_code == 401
+    assert login(client).status_code == 429
+
+
+def test_a_burst_cannot_get_past_the_address_limit(client, monkeypatch):
+    import threading
+    from backend.tests.test_passwords import SlowHasher
+    monkeypatch.setattr(passwords, "_slots", threading.BoundedSemaphore(40))  # only the address limit applies here
+    slow = SlowHasher(matches=False)
+    monkeypatch.setattr(passwords, "_hasher", slow)
+    answers = _simultaneous_logins(30, slow, wait_for_done=30 - login_throttle.ADDRESS_FAILURES)
+    codes = sorted(r.status_code for r in answers)
+    assert codes == [401] * login_throttle.ADDRESS_FAILURES + [429] * (30 - login_throttle.ADDRESS_FAILURES)
+    assert slow.calls == login_throttle.ADDRESS_FAILURES  # the refused ones never reached a password check
+
+
+def test_a_right_password_does_not_count_towards_the_limit(client):
+    make_user()
+    for i in range(login_throttle.ADDRESS_FAILURES - 1):
+        assert login(client, email=f"guess{i}@example.test").status_code == 401
+    for _ in range(5):
+        assert login(client).status_code == 200
+    assert login(client, email="last@example.test").status_code == 401
+    assert login(client).status_code == 429
