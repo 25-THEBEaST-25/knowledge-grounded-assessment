@@ -1,4 +1,5 @@
-"""Migration 0003 (accounts and sessions) keeps every existing row and value, assigns nothing, and is undone exactly.
+"""Migrations 0003 (accounts and sessions) and 0004 (roll keys, invitation emails, password resets) keep every
+existing row and value, assign nothing, and are undone exactly.
 
 Every table that exists at 0002 is filled with made-up rows (two per table, foreign keys linked), then compared column
 by column after the upgrade, and compared with its schema after the downgrade. Runs on SQLite, and on PostgreSQL when
@@ -130,14 +131,14 @@ def version(url: str) -> str:
     return v
 
 
-def test_upgrade_keeps_every_existing_value_and_assigns_nothing(db_url):
+def test_0003_keeps_every_existing_value_and_assigns_nothing(db_url):
     alembic("upgrade", "0002")
     seed(db_url)
     before = snapshot(db_url)
     assert len(before) == 20 and all(len(rows) == 2 for rows in before.values())
     columns_0002 = {t: [c[0] for c in spec["columns"]] for t, spec in schema(db_url).items()}
 
-    alembic("upgrade", "head")
+    alembic("upgrade", "0003")
 
     assert version(db_url) == "0003"
     assert snapshot(db_url, columns_0002) == before
@@ -154,20 +155,20 @@ def test_upgrade_keeps_every_existing_value_and_assigns_nothing(db_url):
     assert linked == 1  # the seeded link is kept as it was; nothing new is linked
 
 
-def test_downgrade_restores_the_0002_data_and_schema_exactly(db_url):
+def test_0003_downgrade_restores_the_0002_data_and_schema_exactly(db_url):
     alembic("upgrade", "0002")
     seed(db_url)
     before, shape = snapshot(db_url), schema(db_url)
-    alembic("upgrade", "head")
+    alembic("upgrade", "0003")
     alembic("downgrade", "0002")
     assert version(db_url) == "0002"
     assert snapshot(db_url) == before
     assert schema(db_url) == shape
-    alembic("upgrade", "head")
+    alembic("upgrade", "0003")
     assert version(db_url) == "0003"
 
 
-def test_upgrade_refuses_an_account_linked_to_two_students_and_changes_nothing(db_url):
+def test_0003_refuses_an_account_linked_to_two_students_and_changes_nothing(db_url):
     alembic("upgrade", "0002")
     seed(db_url)
     engine = sa.create_engine(db_url)
@@ -177,7 +178,7 @@ def test_upgrade_refuses_an_account_linked_to_two_students_and_changes_nothing(d
     engine.dispose()
     before, shape = snapshot(db_url), schema(db_url)
     with pytest.raises(RuntimeError, match="linked to more than one student"):
-        alembic("upgrade", "head")
+        alembic("upgrade", "0003")
     assert version(db_url) == "0002"
     assert snapshot(db_url) == before and schema(db_url) == shape
 
@@ -198,9 +199,72 @@ def test_one_account_per_roll_number_is_enforced_after_the_upgrade(db_url):
     with engine.begin() as c:
         c.execute(m.User.__table__.insert(), {"id": uid, "created_at": now, "name": "A", "email": "a@example.test",
                                               "role": "student", "is_active": True})
-        c.execute(m.Student.__table__.insert(), {"id": uuid.uuid4(), "created_at": now, "roll_no": "R1", "name": "A",
-                                                 "user_id": uid})
+        c.execute(m.Student.__table__.insert(), {"id": uuid.uuid4(), "created_at": now, "roll_no": "R1", "roll_key": "r1",
+                                                 "name": "A", "user_id": uid})
     with pytest.raises(sa.exc.IntegrityError), engine.begin() as c:
-        c.execute(m.Student.__table__.insert(), {"id": uuid.uuid4(), "created_at": now, "roll_no": "R2", "name": "B",
-                                                 "user_id": uid})
+        c.execute(m.Student.__table__.insert(), {"id": uuid.uuid4(), "created_at": now, "roll_no": "R2", "roll_key": "r2",
+                                                 "name": "B", "user_id": uid})
     engine.dispose()
+
+
+# ---------- 0004: roll keys, invitation emails, password resets ----------
+def _columns(url):
+    return {t: [c[0] for c in spec["columns"]] for t, spec in schema(url).items()}
+
+
+def _rename_students(url, first, second):
+    engine = sa.create_engine(url)
+    with engine.begin() as c:
+        ids = [r[0] for r in c.execute(sa.text("SELECT id FROM students ORDER BY roll_no")).all()]
+        for _id, roll in zip(ids, (first, second)):
+            c.execute(sa.text("UPDATE students SET roll_no = :r WHERE id = :i"), {"r": roll, "i": _id})
+    engine.dispose()
+
+
+def _rolls(url):
+    engine = sa.create_engine(url)
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT roll_no, roll_key FROM students ORDER BY roll_no")).all()
+    engine.dispose()
+    return [tuple(r) for r in rows]
+
+
+def test_0004_keeps_every_existing_value_and_fills_the_roll_keys(db_url):
+    alembic("upgrade", "0003")
+    seed(db_url)
+    _rename_students(db_url, " 21CS-ÄB001 ", "Ｒ００２")  # realistic: spaces, a non-ASCII letter, full-width digits
+    before, columns_0003 = snapshot(db_url), _columns(db_url)
+    alembic("upgrade", "0004")
+    assert version(db_url) == "0004"
+    assert snapshot(db_url, columns_0003) == before  # roll_no and everything else exactly as before
+    assert _rolls(db_url) == [(" 21CS-ÄB001 ", "21cs-äb001"), ("Ｒ００２", "r002")]
+    after = snapshot(db_url)
+    assert after["password_resets"] == []
+    engine = sa.create_engine(db_url)
+    with engine.connect() as c:
+        assert c.execute(sa.text("SELECT COUNT(*) FROM invites WHERE email IS NOT NULL")).scalar() == 0
+    engine.dispose()
+
+
+def test_0004_downgrade_restores_the_0003_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0003")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0004")
+    alembic("downgrade", "0003")
+    assert version(db_url) == "0003"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+    alembic("upgrade", "head")
+    assert version(db_url) == "0004"
+
+
+@pytest.mark.parametrize("first, second", [("R001", "r001"), ("Ｒ００１", "r001"), ("R001 ", "r001")])
+def test_0004_refuses_roll_numbers_that_differ_only_in_case_or_width_and_changes_nothing(db_url, first, second):
+    alembic("upgrade", "0003")
+    seed(db_url)
+    _rename_students(db_url, first, second)
+    before, shape = snapshot(db_url), schema(db_url)
+    with pytest.raises(RuntimeError, match="1 roll number.*does not guess"):
+        alembic("upgrade", "0004")
+    assert version(db_url) == "0003"
+    assert snapshot(db_url) == before and schema(db_url) == shape

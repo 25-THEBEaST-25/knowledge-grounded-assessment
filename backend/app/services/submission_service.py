@@ -2,6 +2,7 @@
 to the approved subquestions -> question-wise StudentResponse rows with OCR/mapping confidence,
 page+bbox references, and review flags. Uncertain extraction is never treated as reliable."""
 import hashlib
+import unicodedata
 import logging
 from typing import Callable, Dict, List, Optional
 
@@ -91,7 +92,11 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
                                 ("File name", filename, 500)):  # the column sizes in db/models.py
         if len(value) > limit:
             raise SubmissionError(f"{label} is too long (at most {limit} characters).")
-    student = db.query(m.Student).filter_by(roll_no=roll_no.strip()).first()
+    for label, value in (("Roll number", roll_no), ("Student name", student_name)):
+        if any(unicodedata.category(ch) == "Cc" for ch in value.strip()):  # a NUL made PostgreSQL fail with a 500
+            raise SubmissionError(f"{label} contains a control character.")
+    # Case-insensitive: r001 is the student already on record as R001, whose roll_no keeps its first form.
+    student = db.query(m.Student).filter_by(roll_key=m.roll_key(roll_no)).first()
     if student is None:
         student = m.Student(roll_no=roll_no.strip(), name=student_name.strip() or roll_no.strip())
         db.add(student)

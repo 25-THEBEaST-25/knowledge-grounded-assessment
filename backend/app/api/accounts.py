@@ -1,4 +1,4 @@
-"""Individual accounts: login, logout, the current user and password changes (PR 1 of the accounts milestone).
+"""Individual accounts: login, logout, password changes, invitations, registration and administration.
 
 These routes do not open any other endpoint: the assessment workflow still accepts only the role keys until PR 3/5.
 Session cookie: HttpOnly, SameSite=Lax, Path=/; Secure with the __Host- prefix unless SESSION_COOKIE_SECURE=false
@@ -7,6 +7,7 @@ request whose Origin is not one of CORS_ORIGINS is refused."""
 import hmac
 import logging
 import os
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 from backend.app.api import login_throttle
 from backend.app.db import models as m
 from backend.app.db.session import get_db
-from backend.app.services import audit, passwords, sessions
+from backend.app.services import audit, invitations, passwords, sessions
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Accounts"])
@@ -149,6 +150,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         except passwords.PasswordCheckBusy:
             pass  # the old hash still works; it is upgraded at a later login
     user.last_login_at = sessions.now()
+    sessions.purge_expired(db)
     cur = _start_session(db, request, response, user)
     audit.log(db, user.name, "auth.login", "user", user.id, {})
     db.commit()
@@ -195,3 +197,198 @@ def change_password(body: PasswordChangeIn, request: Request, response: Response
     audit.log(db, user.name, "auth.password_changed", "user", user.id, {"sessions_ended": ended})
     db.commit()
     return {**_view(db, new), "sessions_ended": ended}
+
+
+# ---------- invitations, registration, password resets, administration (PR 2) ----------
+def require(*roles: str):
+    """Session of an active user with one of these roles; 403 for other roles. Reads only."""
+    def dependency(cur: sessions.Current = Depends(current)) -> sessions.Current:
+        if cur.user.role not in roles:
+            raise HTTPException(403, "Your account cannot do this.")
+        return cur
+    return dependency
+
+
+def require_for_change(*roles: str):
+    """As require(), plus the CSRF token and Origin check, for requests that change something."""
+    def dependency(cur: sessions.Current = Depends(current_for_change)) -> sessions.Current:
+        if cur.user.role not in roles:
+            raise HTTPException(403, "Your account cannot do this.")
+        return cur
+    return dependency
+
+
+def _uuid(value: str | None, what: str):
+    if value is None:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        raise HTTPException(404, f"{what} not found.")
+
+
+def _refusal(exc: Exception) -> HTTPException:
+    if isinstance(exc, invitations.InvalidCode):
+        return HTTPException(400, invitations.INVALID_CODE)
+    if isinstance(exc, (invitations.AccountError, passwords.PasswordPolicyError)):
+        return HTTPException(422, str(exc))
+    if isinstance(exc, invitations.NotAllowed):
+        return HTTPException(403, str(exc))
+    if isinstance(exc, invitations.Conflict):
+        return HTTPException(409, str(exc))
+    if isinstance(exc, LookupError):
+        return HTTPException(404, str(exc))
+    raise exc
+
+
+REFUSED = (invitations.InvalidCode, invitations.AccountError, passwords.PasswordPolicyError, invitations.NotAllowed,
+           invitations.Conflict, LookupError)
+
+
+class RegisterIn(BaseModel):
+    code: str = Field(min_length=1, max_length=200)
+    email: str = Field(min_length=1, max_length=320)
+    name: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=4 * passwords.MAX_LENGTH)
+
+
+class ResetIn(BaseModel):
+    code: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=1, max_length=4 * passwords.MAX_LENGTH)
+
+
+class InviteIn(BaseModel):
+    role: str = Field(min_length=1, max_length=20)
+    roll_no: str | None = Field(default=None, max_length=200)
+    email: str | None = Field(default=None, max_length=320)
+    assessment_id: str | None = Field(default=None, max_length=64)
+    expires_in_hours: int = Field(default=invitations.INVITE_HOURS_DEFAULT, ge=1, le=invitations.INVITE_HOURS_MAX)
+
+
+def _code_attempt(request: Request, code: str, run):
+    """Registration and password resets: counted like wrong passwords, so codes cannot be tried quickly. The limit is
+    per address and per code, never one shared counter: ten wrong codes must not block everyone's registration. An
+    attempt with a valid code that fails for another reason (weak password, email taken, busy server) is not counted."""
+    refuse_cross_site(request)
+    attempt = _start_attempt(_address(request), "code:" + invitations.code_hash(code)[:32])
+    try:
+        result = run()
+    except invitations.InvalidCode as exc:
+        raise _refusal(exc)
+    except passwords.PasswordCheckBusy:
+        attempt.cancel()
+        raise _busy()
+    except REFUSED as exc:
+        attempt.cancel()
+        raise _refusal(exc)
+    attempt.cancel()
+    return result
+
+
+@router.post("/register")
+def register(body: RegisterIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    """Create an account with an invitation code and log in. The role and roll number come from the invitation."""
+    try:
+        user = _code_attempt(request, body.code, lambda: invitations.register(
+            db, code=body.code, email=body.email, name=body.name, password=body.password))
+    except HTTPException:
+        db.rollback()
+        raise
+    login_throttle.trust(_address(request), user.email)  # the next login from here is not limited per account
+    user.last_login_at = sessions.now()
+    cur = _start_session(db, request, response, user)
+    db.commit()
+    return _view(db, cur)
+
+
+@router.post("/reset-password")
+def reset_password(body: ResetIn, request: Request, db: Session = Depends(get_db)):
+    """Set a new password with an admin-issued reset code. Every session of the account ends; log in again."""
+    try:
+        _code_attempt(request, body.code,
+                      lambda: invitations.use_reset(db, code=body.code, new_password=body.new_password))
+    except HTTPException:
+        db.rollback()
+        raise
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/invites", status_code=201)
+def create_invite(body: InviteIn, db: Session = Depends(get_db),
+                  cur: sessions.Current = Depends(require_for_change("admin", "faculty"))):
+    """Returns the code once. Only its hash is stored: if it is lost, revoke the invitation and create a new one."""
+    try:
+        inv, code = invitations.create_invite(db, cur.user, role=body.role, roll_no=body.roll_no, email=body.email,
+                                              assessment_id=_uuid(body.assessment_id, "Assessment"),
+                                              hours=body.expires_in_hours)
+    except REFUSED as exc:
+        db.rollback()
+        raise _refusal(exc)
+    db.commit()
+    return {**invitations.invite_view(inv), "code": code}
+
+
+@router.get("/invites")
+def list_invites(db: Session = Depends(get_db), cur: sessions.Current = Depends(require("admin", "faculty"))):
+    """Admins see every invitation, faculty their own. Codes are never shown again."""
+    q = db.query(m.Invite).order_by(m.Invite.created_at.desc())
+    if cur.user.role != "admin":
+        q = q.filter_by(created_by=cur.user.id)
+    return [invitations.invite_view(i) for i in q.limit(500)]
+
+
+@router.post("/invites/{invite_id}/revoke")
+def revoke_invite(invite_id: str, db: Session = Depends(get_db),
+                  cur: sessions.Current = Depends(require_for_change("admin", "faculty"))):
+    try:
+        inv = invitations.revoke_invite(db, cur.user, _uuid(invite_id, "Invitation"))
+    except REFUSED as exc:
+        db.rollback()
+        raise _refusal(exc)
+    db.commit()
+    return invitations.invite_view(inv)
+
+
+@router.get("/admin/users")
+def list_users(db: Session = Depends(get_db), cur: sessions.Current = Depends(require("admin"))):
+    users = db.query(m.User).order_by(m.User.created_at).limit(5000).all()
+    audit.log(db, cur.user.name, "admin.users_listed", "user", cur.user.id, {"count": len(users)})
+    db.commit()
+    return [invitations.user_view(db, u) for u in users]
+
+
+def _admin_user_change(user_id: str, db: Session, cur: sessions.Current, change):
+    try:
+        out = change(_uuid(user_id, "User"))
+    except REFUSED as exc:
+        db.rollback()
+        raise _refusal(exc)
+    db.commit()
+    return out
+
+
+@router.post("/admin/users/{user_id}/deactivate")
+def deactivate_user(user_id: str, db: Session = Depends(get_db),
+                    cur: sessions.Current = Depends(require_for_change("admin"))):
+    """Every session of the account ends at once; reactivating does not bring them back."""
+    return _admin_user_change(user_id, db, cur, lambda uid: invitations.user_view(
+        db, invitations.set_active(db, cur.user, uid, False)))
+
+
+@router.post("/admin/users/{user_id}/activate")
+def activate_user(user_id: str, db: Session = Depends(get_db),
+                  cur: sessions.Current = Depends(require_for_change("admin"))):
+    return _admin_user_change(user_id, db, cur, lambda uid: invitations.user_view(
+        db, invitations.set_active(db, cur.user, uid, True)))
+
+
+@router.post("/admin/users/{user_id}/reset-code", status_code=201)
+def create_reset_code(user_id: str, db: Session = Depends(get_db),
+                      cur: sessions.Current = Depends(require_for_change("admin"))):
+    """A single-use code, valid 24 hours, for someone who has forgotten their password. Shown once; any earlier open
+    code for the account is revoked."""
+    def change(uid):
+        reset, code = invitations.create_reset(db, cur.user, uid)
+        return {"user_id": str(uid), "code": code, "expires_at": sessions._aware(reset.expires_at).isoformat()}
+    return _admin_user_change(user_id, db, cur, change)

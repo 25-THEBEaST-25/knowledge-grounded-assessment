@@ -65,7 +65,7 @@ def test_refuses_a_database_that_is_not_migrated(tmp_path, monkeypatch, capsys, 
     engine = sa.create_engine(url)
     set_engine(engine)
     code, out = run(monkeypatch, capsys, "--email", "a@example.test", "--name", "A")
-    assert code == 1 and "revision 0002, not 0003" in out and "Nothing was changed" in out
+    assert code == 1 and f"revision 0002, not {cli._head_revision()}" in out and "Nothing was changed" in out
     with engine.connect() as c:
         assert c.execute(sa.text("SELECT COUNT(*) FROM users")).scalar() == 0
     engine.dispose()
@@ -82,3 +82,28 @@ def test_asks_before_writing_unless_told_not_to(migrated, monkeypatch, capsys):
 def test_the_password_is_never_an_argument():
     with pytest.raises(SystemExit):
         cli.main(["create-admin", "--email", "a@example.test", "--name", "A", "--password", PASSWORD])
+
+
+# ---------- invite ----------
+def _admin(monkeypatch, capsys):
+    assert run(monkeypatch, capsys, "--email", "head@example.test", "--name", "Head of Department")[0] == 0
+
+
+def test_invite_prints_a_code_once_for_an_active_admin(migrated, monkeypatch, capsys):
+    _admin(monkeypatch, capsys)
+    assert cli.main(["invite", "--by", "HEAD@example.test", "--role", "faculty", "--email", "prof@example.test"]) == 0
+    out = capsys.readouterr().out
+    code = out.split("Code (shown once): ")[1].strip()
+    from backend.app.services import invitations
+    with new_session() as db:
+        (inv,) = db.query(m.Invite).all()
+    assert inv.code_hash == invitations.code_hash(code) and inv.role == "faculty" and inv.email == "prof@example.test"
+
+
+def test_invite_refuses_someone_who_is_not_an_active_admin(migrated, monkeypatch, capsys):
+    _admin(monkeypatch, capsys)
+    assert cli.main(["invite", "--by", "nobody@example.test", "--role", "faculty"]) == 1
+    assert cli.main(["invite", "--by", "head@example.test", "--role", "student"]) == 1  # no roll number
+    assert "Nothing was changed" in capsys.readouterr().err
+    with new_session() as db:
+        assert db.query(m.Invite).count() == 0

@@ -1,6 +1,7 @@
 """Administration commands. Run from the repository root:
 
     backend/.venv312/bin/python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"
+    backend/.venv312/bin/python -m backend.app.cli invite --by you@college.edu --role faculty [--email them@college.edu]
 
 It writes to the database DATABASE_URL names (the local SQLite file when it is unset), which must already be migrated
 (`alembic -c backend/alembic.ini upgrade head`). The password is asked for twice without echo, or read from standard
@@ -87,6 +88,49 @@ def create_admin(args) -> int:
     return 0
 
 
+def _migrated_engine():
+    from backend.app.db.session import get_engine
+    engine = get_engine()
+    current = None
+    if "alembic_version" in inspect(engine).get_table_names():
+        with engine.connect() as c:
+            current = c.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    head = _head_revision()
+    if current != head:
+        print(f"error: the database is at revision {current or 'none'}, not {head}. Back it up, then run "
+              "`alembic -c backend/alembic.ini upgrade head` first. Nothing was changed.", file=sys.stderr)
+        return None
+    return engine
+
+
+def invite(args) -> int:
+    """Create an invitation as an existing admin and print its code once. Hand it over in person or by a private
+    message: whoever has it can create the account."""
+    from backend.app.api.accounts import normalize_email
+    from backend.app.db import models as m
+    from backend.app.db.session import new_session
+    from backend.app.services import invitations
+
+    engine = _migrated_engine()
+    if engine is None:
+        return 1
+    print(f"Database: {engine.url.render_as_string(hide_password=True)}")
+    with new_session() as db:
+        admin = db.query(m.User).filter_by(email=normalize_email(args.by), role="admin", is_active=True).first()
+        if admin is None:
+            return _fail("--by must be the email of an active admin. Nothing was changed.")
+        try:
+            inv, code = invitations.create_invite(db, admin, role=args.role, roll_no=args.roll_no, email=args.email,
+                                                  hours=args.hours)
+        except (invitations.AccountError, invitations.NotAllowed, invitations.Conflict) as exc:
+            return _fail(f"{exc} Nothing was changed.")
+        db.commit()
+        print(f"Invitation for a {inv.role}" + (f", roll number {inv.roll_no}" if inv.roll_no else "")
+              + (f", only for {inv.email}" if inv.email else "") + f", valid until {inv.expires_at:%Y-%m-%d %H:%M} UTC.")
+        print(f"Code (shown once): {code}")
+    return 0
+
+
 def main(argv=None) -> int:
     load_project_env()
     parser = argparse.ArgumentParser(prog="python -m backend.app.cli")
@@ -96,8 +140,14 @@ def main(argv=None) -> int:
     p.add_argument("--name", required=True)
     p.add_argument("--password-stdin", action="store_true", help="read the password from the first line of stdin")
     p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    p = commands.add_parser("invite", help="create an invitation code as an admin")
+    p.add_argument("--by", required=True, help="email of the admin creating it")
+    p.add_argument("--role", required=True, choices=["faculty", "student"])
+    p.add_argument("--roll-no", help="student invitations: the roll number the account will own")
+    p.add_argument("--email", help="only this address may register with it")
+    p.add_argument("--hours", type=int, default=72, help="how long it stays valid (default 72)")
     args = parser.parse_args(argv)
-    return create_admin(args)
+    return create_admin(args) if args.command == "create-admin" else invite(args)
 
 
 if __name__ == "__main__":

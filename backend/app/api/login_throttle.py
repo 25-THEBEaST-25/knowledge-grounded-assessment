@@ -109,6 +109,12 @@ def start(address: str, account: str, trust: bool = True) -> Attempt:
         return Attempt(address, account, now)
 
 
+def trust(address: str, account: str) -> None:
+    """Trust this address for this account without counting an attempt (after a registration with a valid code)."""
+    with _lock:
+        _put(_trusted, (_network(address), account), _now())
+
+
 def reset() -> None:
     with _lock:
         _by_address.clear()
