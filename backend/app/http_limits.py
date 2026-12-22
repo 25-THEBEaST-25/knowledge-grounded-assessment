@@ -1,5 +1,6 @@
 """ASGI middleware applied to every request: body size limit and security response headers."""
 from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -64,13 +65,25 @@ def _limited(scope, receive, limit: int):
     return limited_receive
 
 
+def _staff_session(scope) -> None:
+    """A faculty or admin session with its CSRF token, checked as the routes check it. Raises HTTPException."""
+    from backend.app.api import access  # imported here: access imports the routers' helpers
+    from backend.app.db.session import new_session
+
+    request = Request(scope)
+    with new_session() as db:
+        access.staff(request, None, "", db)
+        db.commit()  # last_seen_at
+
+
 class KeyBeforeBodyMiddleware:
     """FastAPI parses the whole body before it runs an endpoint's auth dependency. Every route that writes is for
-    faculty, so the key is checked here first. The endpoints keep their own checks. A future write route for students
-    would be refused here until this is extended.
+    faculty, so the caller is checked here first: the faculty key when an Authorization header is sent, otherwise a
+    faculty or admin session with its CSRF token and an allowed Origin. The endpoints keep their own checks, including
+    the per-assessment ones. A future write route for students would be refused here until this is extended.
 
-    The one exception is /auth/ (login, logout, password change): those requests have no role key by design. They get a
-    small body limit here instead, and their routes check the session and CSRF token themselves."""
+    The one exception is /auth/ (login, registration, account administration): those requests may have no session by
+    design. They get a small body limit here instead, and their routes check the session and CSRF token themselves."""
 
     def __init__(self, app):
         self.app = app
@@ -83,7 +96,11 @@ class KeyBeforeBodyMiddleware:
             return await self.app(scope, limited_receive, send)
         if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
             try:
-                auth.faculty(Request(scope), Headers(scope=scope).get("authorization"), "")
+                authorization = Headers(scope=scope).get("authorization")
+                if authorization is not None:
+                    auth.faculty(Request(scope), authorization, "")
+                else:
+                    await run_in_threadpool(_staff_session, scope)  # a database lookup: not on the event loop
             except HTTPException as exc:
                 return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
                                           headers=exc.headers)(scope, receive, send)

@@ -257,6 +257,7 @@ def evaluate_segments(
     ocr_confidence: float,
     evaluator: Evaluator = _default_evaluator,
     ocr: Optional[OCRResult] = None,
+    trace_owner: str = "key",
 ) -> List[QuestionResult]:
     """Evaluate every question, with bounded concurrency (A8).
 
@@ -356,6 +357,7 @@ def evaluate_segments(
                 ocr_confidence=seg_ocr_confidence,
                 mapping_confidence=mapping_confidence,
                 max_score=float(authoritative_max),
+                trace_owner=trace_owner,
             )
             raw.setdefault("criteria_breakdown", orch_res["criteria_breakdown"])
             raw.setdefault("evaluation_trace", orch_res["evaluation_trace"])
@@ -414,12 +416,13 @@ def evaluate_handwritten_image(
     image_bytes: bytes,
     questions: Sequence[QuestionSpec],
     evaluator: Evaluator = _default_evaluator,
+    trace_owner: str = "key",
 ) -> HandwrittenEvaluationResponse:
     deduped = deduplicate_questions(questions)
     ocr = extract_text(image_bytes)
     expected = [q.question_id for q in deduped]
     segmentation = segment_answers(ocr.text, expected_question_ids=expected)
     results = evaluate_segments(
-        segmentation.segments, deduped, ocr.mean_confidence, evaluator=evaluator, ocr=ocr
+        segmentation.segments, deduped, ocr.mean_confidence, evaluator=evaluator, ocr=ocr, trace_owner=trace_owner
     )
     return build_response(ocr, segmentation.segments, results)

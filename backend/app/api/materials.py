@@ -5,8 +5,10 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from backend.app.api import auth
+from backend.app.api import access
+from backend.app.api.access import MANAGE, VIEW, Caller
 from backend.app.db.session import get_db
+from backend.app.services import audit
 from backend.app.schemas.materials import (
     IngestedQuestionOut,
     MaterialApprovalRequest,
@@ -29,11 +31,13 @@ from backend.app.services.retrieval_service import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/materials", tags=["Materials"], dependencies=[Depends(auth.faculty)])
+# With an account: /types for any faculty account; the others for a real assessment the caller belongs to, since the
+# knowledge repository is keyed by assessment id (api/access.py). The shared faculty key keeps its old, free-text use.
+router = APIRouter(prefix="/materials", tags=["Materials"])
 
 
 @router.get("/types")
-def get_supported_material_types():
+def get_supported_material_types(who: Caller = Depends(access.faculty)):
     """Return supported academic material categories, formats, and limits."""
     return {
         "supported_kinds": [
@@ -77,6 +81,8 @@ def ingest(
         description='"question_paper", "model_answer", "rubric", "notes", "lecture_notes", "reference", or "pyq"',
     ),
     assessment_id: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
+    who: Caller = Depends(access.faculty),
 ):
     """Faculty material ingestion: upload an academic resource and get back structured,
     question-wise or section-wise content for faculty review -- never auto-published."""
@@ -85,6 +91,7 @@ def ingest(
             status_code=422,
             detail=f'`kind` must be one of: {", ".join(sorted(SUPPORTED_KINDS))}.',
         )
+    access.legacy_scope(db, who, assessment_id, MANAGE)
 
     content = file.file.read()
     filename = file.filename or "upload"
@@ -121,7 +128,8 @@ def ingest(
 
 
 @router.post("/approve", response_model=MaterialApprovalResponse)
-def approve_material(request: MaterialApprovalRequest):
+def approve_material(request: MaterialApprovalRequest, db: Session = Depends(get_db),
+                     who: Caller = Depends(access.faculty)):
     """Faculty approval and indexing of extracted academic material into the knowledge repository.
 
     Only approved content is indexed and made eligible for grounded retrieval during evaluation.
@@ -131,6 +139,7 @@ def approve_material(request: MaterialApprovalRequest):
             status_code=422,
             detail=f'Invalid document_type. Must be one of: {", ".join(sorted(SUPPORTED_KINDS))}.',
         )
+    request.assessment_id = access.legacy_scope(db, who, request.assessment_id, MANAGE)
 
     repo = get_knowledge_repository()
     indexed_count = 0
@@ -186,6 +195,9 @@ def approve_material(request: MaterialApprovalRequest):
             indexed_count += 1
             knowledge_ids.append(f"{request.assessment_id}:{q.question_id}")
 
+    audit.log(db, who.actor, "material.approved", "assessment", str(request.assessment_id)[:64],
+              {"document_type": request.document_type, "filename": request.filename[:200], "items": indexed_count})
+    db.commit()
     return MaterialApprovalResponse(
         status="approved",
         assessment_id=request.assessment_id,
@@ -197,8 +209,10 @@ def approve_material(request: MaterialApprovalRequest):
 
 
 @router.get("/status/{assessment_id}")
-def get_assessment_materials_status(assessment_id: str):
+def get_assessment_materials_status(assessment_id: str, db: Session = Depends(get_db),
+                                    who: Caller = Depends(access.faculty)):
     """Retrieve indexing and approval status of academic resources for an assessment."""
+    assessment_id = access.legacy_scope(db, who, assessment_id, VIEW)
     repo = get_knowledge_repository()
     items = repo.retrieve_by_assessment(assessment_id)
 

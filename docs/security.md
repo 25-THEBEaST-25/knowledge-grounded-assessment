@@ -56,8 +56,9 @@ stored file names, generic responses for unhandled errors, CORS (no credentials)
 ## Individual accounts
 
 Being added in five pull requests, replacing the role keys (progress: [accounts-roadmap.md](accounts-roadmap.md)). Login,
-invitations, registration and administration exist; **a session opens no assessment, submission or result endpoint
-yet**, so everything above about the role keys still applies.
+invitations, registration, administration and per-assessment access exist. Every workflow route accepts a session or
+a role key; **the role keys keep their full, unscoped access until they are removed in the fifth step**, so everything
+above about them still applies to anyone who holds one.
 
 | Risk | Measure | Where |
 | --- | --- | --- |
@@ -68,7 +69,7 @@ yet**, so everything above about the role keys still applies.
 | Session theft by a script | Cookie `HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` and `__Host-` unless `SESSION_COOKIE_SECURE=false` | `api/accounts.py` |
 | Cross-site requests | `X-CSRF-Token` (an HMAC of the session token) on logout and password change; an `Origin` outside `CORS_ORIGINS` or `Sec-Fetch-Site: cross-site` refused | `api/accounts.py` |
 | Session fixation, sessions that never end | New token at every login, the earlier one revoked; 2 hours idle, 12 hours at most; logout revokes on the server; a password change ends every session, the one used included, and issues a new cookie; a deactivated account's sessions stop at once | `services/sessions.py` |
-| Login requests read before any check | `/auth/*` bodies limited to 8 KiB; every other writing request still needs the faculty key before its body is read | `http_limits.py` |
+| Requests read before any check | `/auth/*` bodies limited to 8 KiB; every other writing request needs the faculty key, or a faculty or admin session with its CSRF token and an allowed Origin, before its body is read | `http_limits.py` |
 | A route with no access rule | Every route is listed with its rule, and each rule is tested by calling the route | `tests/test_route_policies.py` |
 | Self-registration, chosen roles or roll numbers | Registration needs a single-use invitation; role and roll number come from it, never from the request | `services/invitations.py` |
 | One code used twice, one roll number claimed twice | Codes consumed and roll numbers linked by compare-and-set updates, backed by unique indexes; tested with simultaneous requests | `services/invitations.py` |
@@ -76,6 +77,15 @@ yet**, so everything above about the role keys still applies.
 | Faculty claiming any student's roll number | A faculty member may invite only for a roll number with a submission in an assessment they own; admins for any | `services/invitations.py` |
 | Deactivated or compromised accounts | Deactivation ends every session at once, revokes the open invitations and reset codes the account issued, and does not bring sessions back on reactivation; the last active admin cannot be deactivated | `services/invitations.py` |
 | `r001` and `R001` treated as two students | Roll numbers compared by `roll_key` (NFKC, trimmed, case-folded); the first form entered is kept for display | `db/models.py`, migration `0004` |
+| One faculty member reading or changing another's assessment (IDOR) | Every route that takes an assessment, submission, response or subquestion id resolves it to its assessment and checks the caller's membership there; non-members get 404, as for an id that does not exist. Ids in the URL, form or body grant nothing | `api/access.py`, `tests/test_assessment_access.py` |
+| Graders exceeding their role | Graders view, process, evaluate and review; publishing needs `can_publish`; materials, answer-sheet uploads and members need ownership | `api/access.py` |
+| Admins reading student work | Admins manage accounts and members but are not members, so they get 404 on answer sheets and marks. An admin who adds themselves as a member is in the audit log | `api/access.py`, `api/assessments.py` |
+| Guessing ownership for existing data | Nothing is assigned automatically: an assessment created before accounts, or with the faculty key, has no owner until an admin assigns one (audited) | `api/assessments.py` |
+| Shared key handing out access | Membership changes need an admin or owner account; the faculty key is refused | `api/access.py` |
+| A student reading another student's results | A student account sees only the student record linked to it at registration; `X-Student-Roll` is ignored | `api/assessments.py` |
+| Free-text assessment ids on the older routes | With an account, `/handwritten`, `/evaluation` and `/materials` need the id of a real assessment the caller belongs to; `/handwritten/evaluate` and material approval need ownership, because they write approved material that later evaluations retrieve; every question sent must belong to the checked assessment | `api/handwritten.py`, `api/materials.py`, `api/evaluation.py` |
+| Evaluation traces shared between faculty | Each trace records its creator and assessment; it is shown only to its creator and the assessment's members. The key sees only key traces, accounts never see them | `services/orchestrator_service.py`, `api/evaluation.py` |
+| Claimed reviewer names | For accounts, the reviewer and audit actor are the account (id and name); `X-Reviewer` is ignored. Names stay as historical snapshots | `services/audit.py`, `services/review_service.py` |
 
 Weak passwords are refused: fewer than 15 characters, more than 128, common or repetitive, or containing the user's name
 or email. The first admin is created with `python -m backend.app.cli create-admin` (see `backend/README.md`), which
@@ -85,8 +95,14 @@ Admins are trusted: an admin can invite a student for any roll number and could 
 invitation, registration, link, deactivation, reset code and user listing is in the audit log. An invitation without an
 email binding can be used by whoever holds the code: bind faculty invitations to an address where possible.
 
-Not yet done: per-assessment access, the frontend login, and removal of the role keys. Until then sessions are only for
-the account routes themselves.
+Audit rows and reviews record the account in `actor_user_id` and `reviewer_user_id` (migration `0005`). These are
+nullable: rows from before accounts, and rows made with a role key or the command line, identify nobody, and no
+existing row is matched to an account by its name, because a name is no proof of identity. The names stay as they were,
+as snapshots of who acted then. Both columns have a foreign key to `users`, so an account they name cannot be deleted;
+accounts are deactivated, never deleted (no route deletes one), and ids are random UUIDs, so an id is never reused.
+Audit rows and reviews are never deleted or updated by the application.
+
+Not yet done: the frontend login, and removal of the role keys.
 
 ## Remaining risks
 

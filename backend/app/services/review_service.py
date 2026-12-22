@@ -114,8 +114,8 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
     if not 0 <= final <= cap + 1e-9:
         raise ReviewError(f"final_marks must be between 0 and {cap:g}")
     _hold_submission_unless_processing(db, resp.submission_id)
-    review = m.HumanReview(response_id=resp.id, reviewer=reviewer, action=action, ai_marks=ai,
-                           final_marks=final, comment=comment.strip())
+    review = m.HumanReview(response_id=resp.id, reviewer=str(reviewer), reviewer_user_id=audit.user_id_of(reviewer),
+                           action=action, ai_marks=ai, final_marks=final, comment=comment.strip())
     db.add(review)
     audit.log(db, reviewer, f"review.{action.lower()}", "student_response", resp.id,
               {"ai_marks": ai, "final_marks": final, "comment": comment.strip()})

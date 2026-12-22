@@ -5,9 +5,13 @@ from typing import List
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import TypeAdapter, ValidationError
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from backend.app.api import auth
+from backend.app.api import access
+from backend.app.api.access import GRADE, MANAGE, Caller
+from backend.app.api.evaluation import owner_of
+from backend.app.db.session import get_db
 from backend.app.schemas.handwritten import (
     HandwrittenEvaluationResponse,
     OCRLineOut,
@@ -28,10 +32,12 @@ from backend.app.services.segmentation_service import segment_answers
 
 logger = logging.getLogger(__name__)
 
+# With an account, every route here needs an assessment the caller belongs to (api/access.py): OCR and segmentation
+# need GRADE, and /evaluate needs MANAGE, because it records the request's model answers and rubrics as approved
+# material of that assessment, which later evaluations retrieve. The shared faculty key keeps its old, free-text use.
 router = APIRouter(
     prefix="/handwritten",
     tags=["Handwritten"],
-    dependencies=[Depends(auth.faculty)],
 )
 
 _questions_adapter = TypeAdapter(List[QuestionSpec])
@@ -65,8 +71,10 @@ async def _read_image(image: UploadFile) -> bytes:
 
 
 @router.post("/ocr", response_model=OCRResponse)
-async def ocr(image: UploadFile = File(...)):
+async def ocr(image: UploadFile = File(...), assessment_id: str | None = Form(None),
+              db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     """Step 1: run OCR on a handwritten answer image."""
+    await run_in_threadpool(access.legacy_scope, db, who, assessment_id, GRADE)
     data = await _read_image(image)
 
     try:
@@ -98,8 +106,9 @@ async def ocr(image: UploadFile = File(...)):
 
 
 @router.post("/segment", response_model=SegmentResponse)
-async def segment(request: SegmentRequest):
+async def segment(request: SegmentRequest, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     """Step 2: split extracted text into per-question answers."""
+    await run_in_threadpool(access.legacy_scope, db, who, request.assessment_id, GRADE)
     try:
         result = await run_in_threadpool(
             segment_answers,
@@ -145,8 +154,15 @@ async def evaluate(
         default=None,
         description="Answer-sheet image pages.",
     ),
+    assessment_id: str | None = Form(
+        default=None,
+        description="Required with an account: an assessment you own. Every question must name it or none.",
+    ),
+    db: Session = Depends(get_db),
+    who: Caller = Depends(access.faculty),
 ):
     """Run OCR, segmentation, and evaluation for a handwritten answer sheet."""
+    scope = await run_in_threadpool(access.legacy_scope, db, who, assessment_id, MANAGE)
     try:
         parsed_questions = json.loads(questions)
         specs = _questions_adapter.validate_python(parsed_questions)
@@ -161,6 +177,12 @@ async def evaluate(
             status_code=422,
             detail="`questions` must contain at least one question.",
         )
+
+    if not who.is_key:  # the checked assessment, never one named only inside the questions
+        for spec in specs:
+            if "assessment_id" in spec.model_fields_set and spec.assessment_id not in (None, assessment_id, scope):
+                raise HTTPException(status_code=422, detail="Every question must belong to the assessment_id sent.")
+            spec.assessment_id = scope
 
     # Prefer the plural field when supplied, otherwise use the legacy field.
     uploads = images if images else ([image] if image is not None else [])
@@ -188,6 +210,7 @@ async def evaluate(
             evaluate_handwritten_image,
             data,
             specs,
+            trace_owner=owner_of(who),
         )
     except InvalidImageError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

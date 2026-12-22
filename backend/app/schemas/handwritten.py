@@ -22,6 +22,10 @@ class OCRResponse(BaseModel):
 class SegmentRequest(BaseModel):
     text: str
     expected_question_ids: Optional[List[str]] = None
+    assessment_id: Optional[str] = Field(
+        default=None,
+        description="Required with an account: an assessment you may grade.",
+    )
 
 
 class SegmentOut(BaseModel):

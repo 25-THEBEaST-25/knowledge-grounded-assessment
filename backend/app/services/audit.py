@@ -1,8 +1,30 @@
+import uuid
 from typing import Dict, List
 
 from sqlalchemy import and_, or_
 
 from backend.app.db import models as m
+
+
+class Actor(str):
+    """Who acted: the display name recorded as a snapshot, plus the account id when an account acted. It is a str, so
+    the services that record a name keep working unchanged; audit rows and reviews also store `user_id`."""
+    user_id: uuid.UUID | None
+
+    def __new__(cls, name: str, user_id: uuid.UUID | None = None):
+        actor = super().__new__(cls, name)
+        actor.user_id = user_id
+        return actor
+
+
+def by(user: m.User) -> Actor:
+    return Actor(user.name, user.id)
+
+
+def user_id_of(actor) -> uuid.UUID | None:
+    if isinstance(actor, m.User):
+        return actor.id
+    return getattr(actor, "user_id", None)
 
 
 def _entity_ids(db, assessment_id) -> Dict[str, List[str]]:
@@ -29,6 +51,9 @@ def for_assessment(db, assessment_id, limit: int) -> List[m.AuditLog]:
             .order_by(m.AuditLog.created_at.desc()).limit(limit).all())
 
 
-def log(db, actor: str, action: str, entity: str, entity_id, payload: dict | None = None) -> None:
-    """Append an audit row inside the caller's transaction (commits/rolls back with it)."""
-    db.add(m.AuditLog(actor=actor or "system", action=action, entity=entity, entity_id=str(entity_id), payload=payload or {}))
+def log(db, actor, action: str, entity: str, entity_id, payload: dict | None = None) -> None:
+    """Append an audit row inside the caller's transaction (commits/rolls back with it). `actor` is a name, an Actor or
+    a User; the account id is recorded whenever there is one."""
+    name = actor.name if isinstance(actor, m.User) else str(actor or "")
+    db.add(m.AuditLog(actor=name or "system", actor_user_id=user_id_of(actor), action=action, entity=entity,
+                      entity_id=str(entity_id), payload=payload or {}))

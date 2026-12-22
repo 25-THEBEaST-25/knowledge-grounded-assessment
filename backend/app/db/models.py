@@ -110,7 +110,7 @@ class PasswordReset(_Row, Base):
 
 class AssessmentMember(_Row, Base):
     """Who may work on an assessment. Never created automatically for existing assessments: an admin assigns them.
-    Owners may publish; a grader only with can_publish. Used from PR 3 on."""
+    Owners may do everything; graders evaluate and review, and publish only with can_publish. See api/access.py."""
     __tablename__ = "assessment_members"
     __table_args__ = (UniqueConstraint("assessment_id", "user_id"),)
     assessment_id: Mapped[uuid.UUID] = fk("assessments.id", index=True)
@@ -297,7 +297,9 @@ class HumanReview(_Row, Base):
     """Append-only. The AI result is never overwritten; latest review wins for final marks."""
     __tablename__ = "human_reviews"
     response_id: Mapped[uuid.UUID] = fk("student_responses.id", index=True)
-    reviewer: Mapped[str] = mapped_column(String(200))
+    reviewer: Mapped[str] = mapped_column(String(200))  # the name at the time: a snapshot, never updated
+    # The account that reviewed. NULL for reviews made with the shared faculty key, which identifies nobody.
+    reviewer_user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)  # NO ACTION
     action: Mapped[str] = mapped_column(String(10))  # ACCEPT|MODIFY|REJECT
     ai_marks: Mapped[float] = mapped_column(Float)
     final_marks: Mapped[float] = mapped_column(Float)
@@ -319,7 +321,9 @@ class AssessmentResult(_Row, Base):
 
 class AuditLog(_Row, Base):
     __tablename__ = "audit_logs"
-    actor: Mapped[str] = mapped_column(String(200))
+    actor: Mapped[str] = mapped_column(String(200))  # the name at the time: a snapshot, never updated
+    # The account that acted. NULL for the shared keys, the command line and rows from before accounts existed.
+    actor_user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)  # NO ACTION
     action: Mapped[str] = mapped_column(String(80))
     entity: Mapped[str] = mapped_column(String(50))
     entity_id: Mapped[str] = mapped_column(String(64))
