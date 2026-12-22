@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, FileUp, Loader2, Search } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
+import { WorkspacePicker } from "../../../components/WorkspacePicker";
 import { Card, CardBody, CardHeader } from "../../../components/ui/Card";
 import { DemoDataBadge, LocalOnlyBadge } from "../../../components/ui/Badge";
 import { ScoreBar } from "../../../components/ui/ScoreBar";
@@ -71,6 +72,7 @@ export function AssessmentDetailClient({ assessmentId }: { assessmentId: string 
         </Link>
       }
     >
+      <WorkspacePicker need="manage" />
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <span
           className={`rounded-full px-2.5 py-1 text-xs font-medium ${

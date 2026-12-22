@@ -1,5 +1,3 @@
-import os
-
 from backend.app.project_env import load_project_env
 
 load_project_env()
@@ -12,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from backend.app import origins
 from backend.app.api import auth
 from backend.app.api.accounts import router as accounts_router
 from backend.app.api.assessments import router as assessments_router
@@ -52,6 +51,7 @@ def release_interrupted_processing() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     auth.log_configuration_problems()
+    origins.log_problems()
     release_interrupted_evaluations()
     release_interrupted_processing()
     yield
@@ -99,11 +99,14 @@ app.add_middleware(UnhandledErrorMiddleware)
 app.add_middleware(KeyBeforeBodyMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+# Credentials (the session cookie) only for the exact origins in CORS_ORIGINS, never a wildcard: see origins.py.
+# Requests that change something are also checked against the same list, and need the CSRF token (api/accounts.py).
 app.add_middleware(  # added last, so it wraps the middleware above
     CORSMiddleware,
-    allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:3000").split(","),
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=origins.allowed(),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Reviewer", "X-Student-Roll"],
 )
 
 app.include_router(evaluation_router)

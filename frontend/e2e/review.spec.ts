@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   alerts, answerSheet, API_URL, approvedAssessment, auditActions, connectStudent, evaluatedSubmission, extractedSubmission,
   FACULTY_HEADERS, getSubmission, GOOD_ANSWERS, reviewAll, reviewUrl, signInFaculty, unique,
+  STUB_CORS,
 } from "./support";
 
 test.beforeEach(({ page }) => signInFaculty(page));
@@ -105,7 +106,7 @@ test("a run that ends without evaluating anything is reported, not waited for (s
   const sid = await extractedSubmission(request, id, unique("R"));
   // Accepted but never run: the page then reads the real, unevaluated submission.
   await page.route("**/evaluate?force=false", (route) =>
-    route.fulfill({ status: 202, headers: { "Access-Control-Allow-Origin": "*" }, json: { status: "ACCEPTED" } }),
+    route.fulfill({ status: 202, headers: STUB_CORS, json: { status: "ACCEPTED" } }),
   );
   await page.goto(reviewUrl(id, sid));
   await confirmButton(page).click();

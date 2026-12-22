@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
+import { WorkspacePicker } from "../../components/WorkspacePicker";
 import { Card, CardBody, CardHeader } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -205,6 +206,7 @@ export default function FacultyMaterialsPage() {
       title="Academic Materials"
       subtitle="Upload, inspect, and approve curriculum materials for knowledge-grounded AI assessment"
     >
+      <WorkspacePicker need="manage" />
       {/* Top Banner Notice */}
       <div className="mb-6 flex items-start gap-3 rounded-xl border border-indigo-100 bg-indigo-50/70 p-4 text-sm text-indigo-950">
         <ShieldCheck size={20} className="mt-0.5 shrink-0 text-indigo-600" />

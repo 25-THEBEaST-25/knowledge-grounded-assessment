@@ -136,7 +136,12 @@ def list_assessments(db: Session = Depends(get_db), who: Caller = Depends(access
 @router.get("/assessments/{assessment_id}")
 def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     a = _a(db, who, assessment_id, VIEW)
+    member = access.membership(db, who, a.id)
     return {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name,
+            # what this caller may do, so the page can hide what the server would refuse (the server still checks)
+            "my_role": member.role if member else ("key" if who.is_key else None),
+            "can_publish": who.is_key or access.allows(member, PUBLISH),
+            "can_manage": who.is_key or access.allows(member, MANAGE),
             "items": mat.review_status(db, a.id),
             "documents": [{"id": str(d.id), "kind": d.kind, "filename": d.filename, "approved": d.approved,
                            "version": d.version, "index_status": d.index_status}

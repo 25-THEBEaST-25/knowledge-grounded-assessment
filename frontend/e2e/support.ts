@@ -8,6 +8,10 @@ export const WEB_URL = "http://localhost:3000";
 export const FACULTY_KEY = "ef-Zk4TnW8bLs2QxV7cRj9HmYd3PgU6aKe";
 export const STUDENT_KEY = "es-9vBqX1oFhM5iNtC0wJzEr7SyGl4DuAp";
 export const FACULTY_HEADERS = { Authorization: `Bearer ${FACULTY_KEY}`, "X-Reviewer": "Dr. E2E" };
+// The admin the test backend creates at start (backend/tests/e2e_server.py), and the password every test account gets.
+export const ADMIN_EMAIL = "admin@e2e.test";
+export const ADMIN_PASSWORD = "e2e head passphrase only 4 tests";
+export const ACCOUNT_PASSWORD = "e2e account passphrase 4 tests";
 
 export const QUESTION_PAPER =
   "Q1(a) Explain the TCP three-way handshake. [4 marks]\nQ1(b) State the purpose of the sliding window. [2 marks]\n";
@@ -170,3 +174,7 @@ export async function auditActions(request: APIRequestContext, assessmentId: str
 export const reviewUrl = (assessmentId: string, sid: string) => `/faculty/workflow/${assessmentId}/review/${sid}`;
 /** App messages; excludes Next.js's own route announcer, which also has role="alert". */
 export const alerts = (page: Page) => page.locator('main [role="alert"]');
+
+/** CORS headers for a stubbed API reply: the page sends credentials, so a wildcard origin would be refused, as the real
+ * server would never send one. */
+export const STUB_CORS = { "Access-Control-Allow-Origin": WEB_URL, "Access-Control-Allow-Credentials": "true" };

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { getFaculty, getStudentById } from "../lib/repository";
 import { DEMO_STUDENT_ID } from "../lib/demoData";
+import { useAccount } from "../lib/session";
 
 interface NavItem {
   label: string;
@@ -53,6 +54,12 @@ export function AppSidebar({ role }: { role: "faculty" | "student" }) {
   const items = role === "faculty" ? FACULTY_NAV : STUDENT_NAV;
   const faculty = getFaculty();
   const student = getStudentById(DEMO_STUDENT_ID);
+  const { me } = useAccount();
+  // The signed-in account when there is one; otherwise the demo persona of the prototype pages.
+  const shownName = me ? me.name : role === "faculty" ? faculty.name : student?.name ?? "Student";
+  const shownDetail = me
+    ? me.roll_no ? `Roll No. ${me.roll_no}` : me.role === "admin" ? "Administrator" : "Faculty account"
+    : role === "faculty" ? faculty.title : `Roll No. ${student?.rollNumber}`;
 
   const isActive = (href: string) =>
     href === `/${role}` ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
@@ -104,7 +111,7 @@ export function AppSidebar({ role }: { role: "faculty" | "student" }) {
 
       <div className="flex items-center gap-3 border-t border-slate-800/60 px-4 py-4">
         <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-700 text-sm font-semibold text-white">
-          {(role === "faculty" ? faculty.name : student?.name ?? "Student")
+          {shownName
             .split(" ")
             .map((p) => p[0])
             .slice(0, 2)
@@ -112,10 +119,10 @@ export function AppSidebar({ role }: { role: "faculty" | "student" }) {
         </div>
         <div className="min-w-0">
           <p className="truncate text-sm font-medium text-white">
-            {role === "faculty" ? faculty.name : student?.name}
+            {shownName}
           </p>
           <p className="truncate text-xs text-slate-400">
-            {role === "faculty" ? faculty.title : `Roll No. ${student?.rollNumber}`}
+            {shownDetail}
           </p>
         </div>
       </div>

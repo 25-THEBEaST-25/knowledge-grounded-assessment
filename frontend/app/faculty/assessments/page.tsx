@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, FileUp, Loader2, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
+import { WorkspacePicker } from "../../components/WorkspacePicker";
 import { Card, CardBody, CardHeader } from "../../components/ui/Card";
 import { Badge, DemoDataBadge, LocalOnlyBadge } from "../../components/ui/Badge";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -105,6 +106,7 @@ export default function AssessmentsPage() {
         )
       }
     >
+      <WorkspacePicker need="manage" />
       {creating ? (
         <CreateAssessmentForm
           onCancel={() => setCreating(false)}

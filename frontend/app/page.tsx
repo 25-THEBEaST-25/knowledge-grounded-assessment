@@ -50,6 +50,13 @@ export default function Home() {
           </Link>
         </div>
 
+        <p className="mt-6 text-sm text-slate-600">
+          <Link href="/login" className="font-semibold text-indigo-600 hover:underline">Sign in</Link>
+          {" "}with your account, or{" "}
+          <Link href="/register" className="font-semibold text-indigo-600 hover:underline">create one</Link>
+          {" "}with an invitation.
+        </p>
+
         <div className="mt-10 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-slate-500">
           <span className="flex items-center gap-1.5">
             <ScanText size={14} /> PaddleOCR + Gemini evaluation pipeline

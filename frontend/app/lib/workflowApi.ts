@@ -1,9 +1,15 @@
 /**
  * Client for the REAL assessment-workflow backend (/assessments, /submissions, /responses).
- * Auth is a per-role API key + a self-declared reviewer name / roll number, stored in this
- * browser's localStorage (demo-grade; see backend/app/api/auth.py). Nothing here is demo data.
+ *
+ * Two ways in, until the role keys are removed:
+ * - an account (lib/session.ts): the session cookie, the CSRF token on writes, and the server decides from the
+ *   account's memberships what it may see and do;
+ * - the shared role keys from the connection bar, kept in this browser's localStorage (demo-grade; see
+ *   backend/app/api/auth.py), with a self-declared reviewer name or roll number.
+ * When an account is signed in, no key is sent. Nothing here is demo data.
  */
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { accountFetch, accountMode, AccountError } from "./session";
+
 const KEY = "snaptix.conn.v1";
 
 export interface Conn {
@@ -48,16 +54,25 @@ function headers(role: Role): Record<string, string> {
     : { Authorization: `Bearer ${c.studentKey}`, "X-Student-Roll": c.roll };
 }
 
-/** Faculty auth headers for the older /handwritten and /materials calls in api.ts. */
-export const facultyHeaders = (): Record<string, string> => headers("faculty");
+/** A request as the signed-in account (cookie and CSRF token), or else with the saved role key. Used here and by
+ * the older /handwritten and /materials calls in api.ts. Throws WorkflowError(0) when the backend cannot be reached. */
+export async function authedFetch(role: Role, path: string, init: RequestInit = {}): Promise<Response> {
+  const account = await accountMode();
+  const auth = account ? {} : headers(role);
+  try {
+    return await accountFetch(path, { ...init, headers: { ...auth, ...(init.headers ?? {}) } });
+  } catch (e) {
+    if (e instanceof AccountError) {
+      throw new WorkflowError(0, "Cannot reach the backend. Is it running and is NEXT_PUBLIC_API_URL correct?");
+    }
+    throw e;
+  }
+}
+
+export const NOT_SIGNED_IN = "Not authorised: sign in (again, if your session ended), or check the API key in the connection bar.";
 
 async function call<T>(role: Role, path: string, init: RequestInit = {}): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(`${API_URL}${path}`, { ...init, headers: { ...headers(role), ...(init.headers ?? {}) } });
-  } catch {
-    throw new WorkflowError(0, "Cannot reach the backend. Is it running and is NEXT_PUBLIC_API_URL correct?");
-  }
+  const res = await authedFetch(role, path, init);
   if (!res.ok) {
     let detail = "";
     try {
@@ -67,7 +82,7 @@ async function call<T>(role: Role, path: string, init: RequestInit = {}): Promis
       /* non-JSON error body */
     }
     const msg =
-      res.status === 401 ? "Not authorised: check your API key in the connection bar."
+      res.status === 401 ? NOT_SIGNED_IN
         : res.status === 503 ? detail || "Service unavailable."
           : detail || `Request failed (${res.status}).`;
     throw new WorkflowError(res.status, msg);
@@ -87,8 +102,15 @@ export interface Item {
   model_answer: string | null; rubric: Criterion[] | null;
 }
 export interface DocRow { id?: string; kind: string; filename: string; approved: boolean; version: number; index_status: string }
-export interface AssessmentDetail { id: string; title: string; status: string; subject: string; items: Item[]; documents: DocRow[] }
-export interface AssessmentRow { id: string; title: string; status: string; subject: string; is_demo: boolean }
+export interface AssessmentDetail {
+  id: string; title: string; status: string; subject: string; items: Item[]; documents: DocRow[];
+  /** What this caller may do; "key" for the shared faculty key. The server checks again on every request. */
+  my_role: "owner" | "grader" | "key" | null; can_publish: boolean; can_manage: boolean;
+}
+export interface AssessmentRow {
+  id: string; title: string; status: string; subject: string; is_demo: boolean;
+  my_role?: "owner" | "grader"; can_publish?: boolean;
+}
 export interface Dashboard {
   assessment: { id: string; title: string; status: string; subject: string; is_demo: boolean };
   documents: DocRow[];
@@ -155,7 +177,7 @@ export const wf = {
   correctText: (rid: string, text: string) => call("faculty", `/responses/${rid}/text`, { ...json({ text }), method: "PATCH" }),
   publish: (sid: string) => call("faculty", `/submissions/${sid}/publish`, { method: "POST" }),
   pageUrl: async (sid: string, page: number): Promise<string> => {
-    const res = await fetch(`${API_URL}/submissions/${sid}/page/${page}`, { headers: headers("faculty") });
+    const res = await authedFetch("faculty", `/submissions/${sid}/page/${page}`);
     if (!res.ok) throw new WorkflowError(res.status, "Could not load the answer-sheet page.");
     return URL.createObjectURL(await res.blob());
   },

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { ConnectionBar } from "../../../components/ConnectionBar";
+import { TeamCard } from "../../../components/TeamCard";
 import { Card, CardBody, CardHeader } from "../../../components/ui/Card";
 import { Badge } from "../../../components/ui/Badge";
 import {
@@ -270,6 +271,7 @@ export default function AssessmentHub({
   }
 
   const approved = detail?.status === "MATERIALS_APPROVED";
+  const manage = detail?.can_manage ?? false;
 
   return (
     <AppShell
@@ -286,6 +288,14 @@ export default function AssessmentHub({
       }
     >
       <ConnectionBar role="faculty" onChange={load} />
+
+      {detail && detail.my_role !== "key" && <TeamCard assessmentId={id} owner={detail.my_role === "owner"} canPublish={detail.can_publish} />}
+
+      {detail && !detail.can_manage && (
+        <p role="note" className="mb-4 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-600" data-testid="grader-note">
+          You grade this assessment. Only its owner uploads materials and answer sheets and approves them.
+        </p>
+      )}
 
       {loadErr && (
         <p
@@ -330,7 +340,7 @@ export default function AssessmentHub({
                   id={`file-${kind}`}
                   type="file"
                   accept=".pdf,.docx,.txt"
-                  disabled={!!busy}
+                  disabled={!!busy || !manage}
                   className={fileInputClass}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
@@ -389,7 +399,7 @@ export default function AssessmentHub({
           action={
             <button
               type="button"
-              disabled={!!busy || !detail?.items.length}
+              disabled={!!busy || !detail?.items.length || !manage}
               onClick={() =>
                 act("approve", async () => {
                   const result = await wf.approve(id);
@@ -491,7 +501,7 @@ export default function AssessmentHub({
                   type="file"
                   accept=".pdf,.png,.jpg,.jpeg"
                   className="sr-only"
-                  disabled={!approved || !roll.trim() || !!busy}
+                  disabled={!approved || !roll.trim() || !!busy || !manage}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (file) {

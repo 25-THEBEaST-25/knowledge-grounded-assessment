@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from backend.app import origins
 from backend.app.api import login_throttle
 from backend.app.db import models as m
 from backend.app.db.session import get_db
@@ -37,7 +38,7 @@ def cookie_name() -> str:
 
 
 def allowed_origins() -> set[str]:
-    return {o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()}
+    return set(origins.allowed())
 
 
 def normalize_email(email: str) -> str:
