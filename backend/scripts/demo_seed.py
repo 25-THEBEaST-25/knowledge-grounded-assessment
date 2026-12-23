@@ -1,5 +1,6 @@
 """DEMONSTRATION DATA ONLY, for a separate demo database. Never run it on real data: it refuses any database whose
-file or database name does not contain "demo".
+file or database name does not contain "demo", and, with --owner, any storage folder (STORAGE_DIR) whose name does
+not either, so demo files never land beside real uploads.
 
 Writes the sample materials and a SYNTHETIC PRINTED-TEXT answer sheet PNG to --out, for uploading live in the demo.
 The sheet is printed text, not handwriting: it demonstrates the pipeline, not handwriting accuracy.
@@ -10,6 +11,7 @@ Run from the repo root, with DATABASE_URL naming the demo database (docs/DEMO.md
     python -m backend.scripts.demo_seed [--out demo_assets] [--owner prof@example.edu]
 Safe to re-run: it reuses an existing demo assessment with the same title."""
 import argparse
+import os
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -50,6 +52,11 @@ def is_demo_database(url) -> bool:
     return "demo" in name
 
 
+def is_demo_storage(path: Path) -> bool:
+    """True only for a storage folder whose own name says "demo" (e.g. ./demo_storage), never the default ./storage."""
+    return "demo" in path.name.lower()
+
+
 def write_samples(out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     for name, text in DOCS.values():
@@ -72,6 +79,11 @@ def main(argv=None) -> int:
     print(f"Sample materials and a synthetic printed-text answer sheet: {out}/")
     if not args.owner:
         return 0
+    folder = Path(os.getenv("STORAGE_DIR", "./storage")).resolve()  # as storage.root() reads it, without creating it
+    if not is_demo_storage(folder):
+        print(f"error: the storage folder {folder.name}/ is not a demo one (its name must contain \"demo\"). "
+              "Set STORAGE_DIR, e.g. ./demo_storage, or use scripts/demo.sh; see docs/DEMO.md.")
+        return 2
     with session_scope() as db:
         owner = db.query(m.User).filter_by(email=args.owner.strip().lower(), role="faculty", is_active=True).first()
         if owner is None:
