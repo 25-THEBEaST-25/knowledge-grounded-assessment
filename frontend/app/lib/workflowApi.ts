@@ -106,6 +106,20 @@ export interface StudentResult {
   questions: { subquestion: string; question_text: string; final_marks: number; max_marks: number; comment: string; criteria: { description: string; max_marks: number }[] }[];
 }
 
+export interface RosterRow { roll_no: string; name: string; on_roster: boolean; has_account: boolean; submitted: boolean }
+export interface StudentAccess {
+  instructions: string; questions_visible: boolean; student_uploads_open: boolean; uploads_close_at: string | null;
+  uploads: "open" | "closed" | "deadline_passed" | "not_ready";
+}
+export interface MySubmission { id: string; filename: string; submitted_at: string; by_you: boolean; status: string; published: boolean }
+export interface MyAssessment {
+  id: string; title: string; subject: string; instructions: string; questions_available: boolean;
+  uploads: StudentAccess["uploads"]; uploads_close_at: string | null; can_upload: boolean; submissions: MySubmission[];
+  questions?: { id: string; text: string; max_marks: number | null }[];
+}
+
+const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
+
 export const wf = {
   list: () => call<AssessmentRow[]>("/assessments"),
   create: (b: { subject_code: string; subject_name: string; title: string }) => call<{ id: string }>("/assessments", json(b)),
@@ -139,4 +153,20 @@ export const wf = {
     return URL.createObjectURL(await res.blob());
   },
   myResults: () => call<StudentResult[]>("/students/me/results"),
+  // Students: assigned assessments and their own upload (services/student_portal.py)
+  myAssessments: () => call<MyAssessment[]>("/students/me/assessments"),
+  myAssessment: (id: string) => call<MyAssessment>(`/students/me/assessments/${id}`),
+  uploadMine: (id: string, file: File) => {
+    const f = new FormData(); f.append("file", file);
+    return call<{ submission_id: string; status: string }>(`/students/me/assessments/${id}/submissions`, { method: "POST", body: f });
+  },
+  // Owners: roster and what students see
+  roster: (id: string) => call<RosterRow[]>(`/assessments/${id}/students`),
+  addToRoster: (id: string, students: { roll_no: string; name?: string }[]) =>
+    call<{ added: string[]; already_on_roster: string[] }>(`/assessments/${id}/students`, json({ students })),
+  removeFromRoster: (id: string, roll: string) =>
+    call(`/assessments/${id}/students/${encodeURIComponent(roll)}`, { method: "DELETE" }),
+  studentAccess: (id: string) => call<StudentAccess>(`/assessments/${id}/student-access`),
+  setStudentAccess: (id: string, b: Partial<Omit<StudentAccess, "uploads">>) =>
+    call<StudentAccess>(`/assessments/${id}/student-access`, patch(b)),
 };

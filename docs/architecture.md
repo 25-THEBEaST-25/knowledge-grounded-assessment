@@ -152,7 +152,7 @@ backend/app/
   db/                SQLAlchemy models and session management
   schemas/           Pydantic request/response models for the standalone endpoints
 backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirmation), 0003 (accounts), 0004 (invitations),
-                     0005 (account ids on audit rows and reviews), 0006 (no AI marks when an evaluation failed)
+                     0005 (account ids on audit rows and reviews), 0006 (no AI marks when an evaluation failed), 0007 (student access and roster)
 backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
                      preflight.py: startup checks (scripts/start.sh), changes nothing
 scripts/             start.sh / stop.sh (both servers, background), demo.sh, demo_env.sh

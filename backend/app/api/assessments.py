@@ -1,6 +1,7 @@
 import logging
 import threading
 import uuid
+from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
@@ -14,6 +15,7 @@ from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
 from backend.app.services import materials_service as mat
 from backend.app.services import audit, document_sandbox, read_models, review_service, storage, submission_service as subs
+from backend.app.services import student_portal as portal
 from backend.app.services.pdf_utils import render_pdf_pages
 
 logger = logging.getLogger(__name__)
@@ -190,7 +192,7 @@ def upload_submission(assessment_id: str, roll_no: str = Form(...), student_name
     content = file.file.read()
     with _upload_lock:
         out = _wrap(subs.upload_submission, db, _a(db, who, assessment_id, MANAGE), roll_no=roll_no, student_name=student_name,
-                    filename=file.filename or "upload", content=content, actor=who.actor)
+                    filename=file.filename or "upload", content=content, actor=who.actor, submitted_by=who.user.id)
         db.commit()
     return out
 
@@ -357,6 +359,71 @@ def _for_members(db: Session, who: Caller, assessment_id: str, action: str) -> m
             raise HTTPException(404, "Assessment not found")
         return a
     return _a(db, who, assessment_id, action)
+
+
+# ---------- students: roster and what they see (services/student_portal.py) ----------
+class RosterEntry(BaseModel):
+    roll_no: str = Field(min_length=1, max_length=50)
+    name: str = Field(default="", max_length=200)
+
+
+class RosterIn(BaseModel):
+    students: List[RosterEntry] = Field(min_length=1, max_length=portal.ROSTER_BATCH_LIMIT)
+
+
+class StudentAccessIn(BaseModel):
+    instructions: Optional[str] = Field(default=None, max_length=portal.INSTRUCTIONS_LIMIT)
+    questions_visible: Optional[bool] = None
+    student_uploads_open: Optional[bool] = None
+    uploads_close_at: Optional[datetime] = None
+
+
+def _portal(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except portal.StudentPortalError as exc:
+        raise HTTPException(422, str(exc))
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.get("/assessments/{assessment_id}/students")
+def list_roster(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """Students assigned this assessment: on the roster, or with a submission in it."""
+    return portal.roster_view(db, _a(db, who, assessment_id, VIEW))
+
+
+@router.post("/assessments/{assessment_id}/students")
+def add_roster(assessment_id: str, body: RosterIn, db: Session = Depends(get_db),
+               who: Caller = Depends(access.faculty)):
+    a = _a(db, who, assessment_id, MANAGE)
+    out = _portal(portal.add_to_roster, db, a, who.actor, [e.model_dump() for e in body.students])
+    db.commit()
+    return out
+
+
+@router.delete("/assessments/{assessment_id}/students/{roll_no}")
+def remove_roster(assessment_id: str, roll_no: str, db: Session = Depends(get_db),
+                  who: Caller = Depends(access.faculty)):
+    a = _a(db, who, assessment_id, MANAGE)
+    _portal(portal.remove_from_roster, db, a, who.actor, roll_no)
+    db.commit()
+    return {"removed": True}
+
+
+@router.get("/assessments/{assessment_id}/student-access")
+def get_student_access(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    return portal.access_view(_a(db, who, assessment_id, VIEW))
+
+
+@router.patch("/assessments/{assessment_id}/student-access")
+def set_student_access(assessment_id: str, body: StudentAccessIn, db: Session = Depends(get_db),
+                       who: Caller = Depends(access.faculty)):
+    """What students on the roster see and may do. Owners only. Fields left out are unchanged."""
+    a = _a(db, who, assessment_id, MANAGE)
+    out = _portal(portal.update_access, db, a, who.actor, body.model_dump(exclude_unset=True))
+    db.commit()
+    return out
 
 
 @router.get("/assessments/{assessment_id}/members")

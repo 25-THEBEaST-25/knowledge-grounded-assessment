@@ -1,0 +1,243 @@
+"""What a student account sees of an assessment, and the one thing it may do: upload its own answer sheet.
+
+A student is assigned an assessment when its roll number is on the roster (assessment_students) or has a submission in
+it. An assigned student sees the title, subject and instructions; the questions (text and maximum marks only) once the
+owner makes them visible and the materials are approved; the status of its own submissions in plain words; and
+nothing else: no model answer, rubric, reference material, AI proposal or other student's work. Marks are only ever
+read from published results (api/assessments.py, /students/me/results).
+
+Owners manage the roster and these settings. Every change is audited."""
+import re
+import unicodedata
+from datetime import datetime, timezone
+from typing import Dict, List
+
+from sqlalchemy.orm import Session
+
+from backend.app.db import models as m
+from backend.app.services import audit
+from backend.app.services import submission_service as subs
+from backend.app.services.audit import Actor
+
+INSTRUCTIONS_LIMIT = 5000
+ROSTER_BATCH_LIMIT = 500
+
+
+class StudentPortalError(ValueError):
+    """The request cannot be done as asked (422)."""
+
+
+class AlreadySubmitted(ValueError):
+    """The student already has a submission in this assessment (409)."""
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)  # SQLite returns naive values
+
+
+def student_of(db: Session, user: m.User) -> m.Student | None:
+    return db.query(m.Student).filter_by(user_id=user.id).first()
+
+
+def assigned_ids(db: Session, student: m.Student) -> set:
+    roster = {r.assessment_id for r in db.query(m.AssessmentStudent.assessment_id).filter_by(student_id=student.id)}
+    submitted = {r.assessment_id for r in db.query(m.Submission.assessment_id).filter_by(student_id=student.id)}
+    return roster | submitted
+
+
+def is_assigned(db: Session, student: m.Student, assessment_id) -> bool:
+    return bool(
+        db.query(m.AssessmentStudent.id).filter_by(student_id=student.id, assessment_id=assessment_id).first()
+        or db.query(m.Submission.id).filter_by(student_id=student.id, assessment_id=assessment_id).first())
+
+
+def uploads_state(a: m.Assessment, now: datetime | None = None) -> str:
+    """open | closed | deadline_passed | not_ready (materials not approved)."""
+    if not a.student_uploads_open:
+        return "closed"
+    if a.status != "MATERIALS_APPROVED":
+        return "not_ready"
+    close = _aware(a.uploads_close_at)
+    if close is not None and (now or _now()) >= close:
+        return "deadline_passed"
+    return "open"
+
+
+# Plain words for students. Internal states, errors and confidence values are for faculty only.
+_STATUS = {
+    "UPLOADED": "Received", "PROCESSING": "Received: being read",
+    "EXTRACTED": "Being marked by your faculty", "NEEDS_REVIEW": "Being marked by your faculty",
+    "EVALUATING": "Being marked by your faculty", "EVALUATED": "Being marked by your faculty",
+    "FINAL": "Marked: waiting to be published",
+    "FAILED": "Received: your faculty is checking it",
+}
+
+
+def _submission_view(db: Session, sub: m.Submission, user: m.User) -> Dict:
+    res = db.query(m.AssessmentResult).filter_by(submission_id=sub.id).first()
+    published = bool(res and res.published)
+    return {
+        "id": str(sub.id), "filename": sub.filename, "submitted_at": sub.created_at.isoformat(),
+        "by_you": sub.submitted_by_user_id == user.id,
+        "status": "Result published" if published else _STATUS.get(sub.status, "Received"),
+        "published": published,
+    }
+
+
+def _questions(db: Session, a: m.Assessment) -> List[Dict]:
+    """Approved question text and maximum marks only: never the model answer or the rubric."""
+    rows = (db.query(m.SubQuestion).join(m.Question, m.SubQuestion.question_id == m.Question.id)
+            .filter(m.Question.assessment_id == a.id, m.SubQuestion.approved.is_(True)).all())
+    return [{"id": sq.full_id, "text": sq.text, "max_marks": sq.max_marks}
+            for sq in sorted(rows, key=lambda sq: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", sq.full_id)])]
+
+
+def assessment_view(db: Session, a: m.Assessment, student: m.Student, user: m.User, *, detail: bool) -> Dict:
+    state = uploads_state(a)
+    mine = (db.query(m.Submission).filter_by(assessment_id=a.id, student_id=student.id)
+            .order_by(m.Submission.created_at).all())
+    view = {
+        "id": str(a.id), "title": a.title, "subject": a.subject.name if a.subject else "",
+        "instructions": a.instructions or "",
+        "questions_available": bool(a.questions_visible and a.status == "MATERIALS_APPROVED"),
+        "uploads": state, "uploads_close_at": _aware(a.uploads_close_at).isoformat() if a.uploads_close_at else None,
+        "can_upload": state == "open" and not mine,
+        "submissions": [_submission_view(db, s, user) for s in mine],
+    }
+    if detail:
+        view["questions"] = _questions(db, a) if view["questions_available"] else []
+    return view
+
+
+def my_assessments(db: Session, user: m.User) -> List[Dict]:
+    student = student_of(db, user)
+    if student is None:
+        return []
+    rows = db.query(m.Assessment).filter(m.Assessment.id.in_(assigned_ids(db, student))).all()
+    return [assessment_view(db, a, student, user, detail=False) for a in sorted(rows, key=lambda a: a.created_at,
+                                                                              reverse=True)]
+
+
+def assigned_assessment(db: Session, user: m.User, assessment_id) -> tuple[m.Assessment, m.Student]:
+    """The assessment if this student is assigned it. LookupError otherwise, the same for a missing one."""
+    student = student_of(db, user)
+    a = db.get(m.Assessment, assessment_id) if student is not None else None
+    if a is None or not is_assigned(db, student, a.id):
+        raise LookupError("Assessment not found")
+    return a, student
+
+
+def student_upload(db: Session, a: m.Assessment, student: m.Student, user: m.User, *, filename: str,
+                   content: bytes) -> Dict:
+    """The student's own answer sheet, checked as a faculty upload is (type, content, size), once per assessment."""
+    state = uploads_state(a)
+    if state != "open":
+        raise StudentPortalError({
+            "closed": "Uploads are not open for this assessment.",
+            "not_ready": "This assessment is not ready for answers yet.",
+            "deadline_passed": "The deadline for uploads has passed.",
+        }[state])
+    if db.query(m.Submission.id).filter_by(assessment_id=a.id, student_id=student.id).first():
+        raise AlreadySubmitted("You have already submitted an answer sheet for this assessment. "
+                               "Ask your faculty if it needs to be replaced.")
+    out = subs.upload_submission(db, a, roll_no=student.roll_no, student_name=student.name, filename=filename,
+                                 content=content, actor=Actor(user.name, user.id), submitted_by=user.id)
+    return out
+
+
+# ---------- owners ----------
+def _clean_roll(value: str) -> str:
+    roll = (value or "").strip()
+    if not roll:
+        raise StudentPortalError("A roll number is empty.")
+    if len(roll) > 50:
+        raise StudentPortalError(f"Roll number {roll[:20]!r}… is too long (at most 50 characters).")
+    if any(unicodedata.category(ch) == "Cc" for ch in roll):
+        raise StudentPortalError("A roll number contains a control character.")
+    return roll
+
+
+def add_to_roster(db: Session, a: m.Assessment, actor: Actor, entries: List[Dict]) -> Dict:
+    """Add roll numbers (with an optional name for a student not on record yet). Existing students keep their name."""
+    if not entries:
+        raise StudentPortalError("Give at least one roll number.")
+    if len(entries) > ROSTER_BATCH_LIMIT:
+        raise StudentPortalError(f"At most {ROSTER_BATCH_LIMIT} roll numbers at a time.")
+    added, already = [], []
+    for e in entries:
+        roll = _clean_roll(e.get("roll_no", ""))
+        name = (e.get("name") or "").strip()[:200]
+        if any(unicodedata.category(ch) == "Cc" for ch in name):
+            raise StudentPortalError("A student name contains a control character.")
+        student = db.query(m.Student).filter_by(roll_key=m.roll_key(roll)).first()
+        if student is None:
+            student = m.Student(roll_no=roll, name=name or roll)
+            db.add(student)
+            db.flush()
+        if db.query(m.AssessmentStudent.id).filter_by(assessment_id=a.id, student_id=student.id).first():
+            already.append(student.roll_no)
+            continue
+        db.add(m.AssessmentStudent(assessment_id=a.id, student_id=student.id, added_by=actor.user_id))
+        db.flush()
+        added.append(student.roll_no)
+    if added:
+        audit.log(db, actor, "roster.added", "assessment", a.id, {"roll_nos": added})
+    return {"added": added, "already_on_roster": already}
+
+
+def remove_from_roster(db: Session, a: m.Assessment, actor: Actor, roll_no: str) -> None:
+    """Removes the roster row only. A submission the student has stays, and keeps the assessment assigned."""
+    student = db.query(m.Student).filter_by(roll_key=m.roll_key(roll_no or "")).first()
+    row = student and db.query(m.AssessmentStudent).filter_by(assessment_id=a.id, student_id=student.id).first()
+    if not row:
+        raise LookupError("This roll number is not on the roster.")
+    db.delete(row)
+    audit.log(db, actor, "roster.removed", "assessment", a.id, {"roll_no": student.roll_no})
+
+
+def roster_view(db: Session, a: m.Assessment) -> List[Dict]:
+    on_roster = {r.student_id for r in db.query(m.AssessmentStudent).filter_by(assessment_id=a.id)}
+    submitted = {r.student_id for r in db.query(m.Submission.student_id).filter_by(assessment_id=a.id)}
+    out = []
+    for st in db.query(m.Student).filter(m.Student.id.in_(on_roster | submitted)):
+        out.append({"roll_no": st.roll_no, "name": st.name, "on_roster": st.id in on_roster,
+                    "has_account": st.user_id is not None, "submitted": st.id in submitted})
+    return sorted(out, key=lambda r: r["roll_no"].casefold())
+
+
+def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> Dict:
+    """instructions, questions_visible, student_uploads_open, uploads_close_at (ISO time or None)."""
+    before = access_view(a)
+    if "instructions" in changes:
+        text = (changes["instructions"] or "").strip()
+        if len(text) > INSTRUCTIONS_LIMIT:
+            raise StudentPortalError(f"Instructions are too long (at most {INSTRUCTIONS_LIMIT} characters).")
+        a.instructions = text or None
+    for field in ("questions_visible", "student_uploads_open"):
+        if field in changes:
+            setattr(a, field, bool(changes[field]))
+    if "uploads_close_at" in changes:
+        value = changes["uploads_close_at"]
+        if value is not None and value.tzinfo is None:
+            raise StudentPortalError("Give the deadline with its time zone.")
+        a.uploads_close_at = value
+    db.flush()
+    after = access_view(a)
+    if after != before:
+        audit.log(db, actor, "assessment.student_access_changed", "assessment", a.id,
+                  {k: {"from": before[k], "to": after[k]} for k in after if after[k] != before[k]})
+    return after
+
+
+def access_view(a: m.Assessment) -> Dict:
+    return {"instructions": a.instructions or "", "questions_visible": bool(a.questions_visible),
+            "student_uploads_open": bool(a.student_uploads_open),
+            "uploads_close_at": _aware(a.uploads_close_at).isoformat() if a.uploads_close_at else None,
+            "uploads": uploads_state(a)}
+

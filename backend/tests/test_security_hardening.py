@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from backend.app.http_limits import AUTH_PREFIX
+from backend.app.http_limits import AUTH_PREFIX, STUDENT_PREFIX
 from backend.app.main import app
 from backend.app.services import document_sandbox, ocr_service, pdf_utils, storage
 from backend.app.services.ingestion_service import UnsupportedDocumentError, extract_text_from_document
@@ -248,7 +248,23 @@ def test_no_write_route_reads_the_body_without_a_staff_session(env, who, status)
                       ("POST", "/auth/invites/{invite_id}/revoke"), ("POST", "/auth/admin/users/{user_id}/deactivate"),
                       ("POST", "/auth/admin/users/{user_id}/activate"), ("POST", "/auth/admin/users/{user_id}/reset-code")}
     routes = [r for r in routes if r not in exempt]
+    if who == "student":  # a student's own upload is the one write a student session may make
+        routes = [r for r in routes if not r[1].startswith(STUDENT_PREFIX)]
     assert len(routes) > 10
+    _refused_before_body(routes, headers, status)
+
+
+@pytest.mark.parametrize("who,status", [("none", 401), ("faculty", 403), ("old-key", 401), ("no-csrf", 403)])
+def test_student_write_routes_need_a_student_session_before_the_body_is_read(env, who, status):
+    headers = {"none": {}, "faculty": F, "old-key": {"Authorization": "Bearer wrong"},
+               "no-csrf": {"Cookie": S["Cookie"]}}[who]
+    routes = [(m.upper(), p) for p, ops in app.openapi()["paths"].items() for m in ops
+              if m != "get" and p.startswith(STUDENT_PREFIX)]
+    assert routes == [("POST", "/students/me/assessments/{assessment_id}/submissions")]
+    _refused_before_body(routes, headers, status)
+
+
+def _refused_before_body(routes, headers, status):
     for method, path in routes:
         read = []
 

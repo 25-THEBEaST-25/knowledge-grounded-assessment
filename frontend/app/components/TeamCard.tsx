@@ -55,7 +55,7 @@ export function TeamCard({ assessmentId, owner, canPublish }: { assessmentId: st
             <button type="submit" className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700">
               Create student invitation
             </button>
-            <p className="w-full text-xs text-slate-500">Only for a roll number with an answer sheet in this assessment.</p>
+            <p className="w-full text-xs text-slate-500">For a roll number on this assessment&apos;s roster or with an answer sheet here, and in no course you do not own; an administrator can invite anyone.</p>
           </form>
         )}
         {error && <p role="alert" className="mt-2 rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{error}</p>}

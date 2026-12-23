@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { SessionBar } from "../../../components/SessionBar";
+import { StudentsCard } from "../../../components/StudentsCard";
 import { TeamCard } from "../../../components/TeamCard";
 import { Card, CardBody, CardHeader } from "../../../components/ui/Card";
 import { Badge } from "../../../components/ui/Badge";
@@ -290,6 +291,7 @@ export default function AssessmentHub({
       <SessionBar role="faculty" />
 
       {detail && <TeamCard assessmentId={id} owner={detail.my_role === "owner"} canPublish={detail.can_publish} />}
+      {detail && <StudentsCard assessmentId={id} owner={detail.my_role === "owner"} />}
 
       {detail && !detail.can_manage && (
         <p role="note" className="mb-4 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-600" data-testid="grader-note">
