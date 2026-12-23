@@ -12,7 +12,7 @@ merged separately; none is merged without the project owner's approval. Security
 | 2 | Invitations and sign-up: invitations, registration, password resets, deactivation, case-insensitive roll numbers | Merged | #46 |
 | 3 | Per-assessment authorization: owners, graders, permissions on every workflow and older route, audit and review by account | Merged | #47 |
 | 4 | Frontend accounts: login, registration, account and admin pages, session-aware requests | Merged | #48 |
-| 5 | Switch-over: remove the role keys and connection bars, full security audit | Ready for review | this PR |
+| 5 | Switch-over: remove the role keys and connection bars, full security audit | Merged | #49 |
 
 ## Milestone 2: what it contains
 

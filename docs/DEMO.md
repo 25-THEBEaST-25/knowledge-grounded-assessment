@@ -15,12 +15,14 @@ scripts/demo.sh setup                                   # creates or upgrades de
 scripts/demo.sh admin admin@demo.local "Demo Admin"     # asks for a password (15+ characters), never shows it
 ```
 
-Then, in two terminals:
+Then start it (and later stop it):
 
 ```bash
-scripts/demo.sh backend                                 # API on http://localhost:8000
-cd frontend && npm run dev                              # app on http://localhost:3000
+scripts/start.sh --demo                                 # API :8000 and app :3000 on demo.db, in the background
+scripts/stop.sh
 ```
+
+Open http://localhost:3000/login. Only one SNAPTIX can run at a time: stop the normal one first.
 
 Use Chrome. The first OCR request downloads the PaddleOCR models and is slow: try one sheet before an audience.
 
@@ -62,5 +64,5 @@ Optional shortcut for step 3: after the faculty account exists, `scripts/demo.sh
 
 ## Starting again
 
-Stop the backend, then delete `demo.db` and `demo_storage/`. Both hold demo data only; `scripts/demo.sh setup`
+Run `scripts/stop.sh`, then delete `demo.db` and `demo_storage/`. Both hold demo data only; `scripts/demo.sh setup`
 creates them again.
