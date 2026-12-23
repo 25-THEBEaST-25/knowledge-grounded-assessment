@@ -100,19 +100,17 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 
 | Route | Purpose | Data source |
 | --- | --- | --- |
-| `/` | Faculty/Student portal picker | Static |
+| `/` | Sign in, or go to the signed-in account's portal | **Live backend** |
 | `/roadmap` | Implemented vs. planned features | Static |
 | `/login`, `/register`, `/reset-password`, `/account`, `/admin` | Sign-in, registration from an invitation, password reset, the account, administration | **Live backend** |
 | `/faculty/workflow` | List the account's assessments and create one | **Live backend** |
 | `/faculty/workflow/[id]` | Upload materials, review/edit items, approve, upload answer sheets, confirm OCR and evaluate | **Live backend** |
 | `/faculty/workflow/[id]/review/[sid]` | Per-question review: page image, extracted text and OCR correction, OCR confirmation banner, criteria, evidence, sources, confidence, accept/modify/reject, publish | **Live backend** |
 | `/student/workflow` | The signed-in student's published results | **Live backend** |
-| `/faculty/assessments`, `/faculty/assessments/[id]` | Earlier browser-local assessment flow; evaluates via `POST /handwritten/evaluate` | `localStorage` + standalone endpoint |
 | `/faculty/evaluate` | Standalone handwritten-evaluation tool | Standalone endpoint |
-| `/faculty/materials` | Standalone material ingestion | Standalone `/materials/*` |
-| `/faculty`, `/faculty/analytics`, `/faculty/reports`, `/faculty/students`, `/faculty/settings` | Dashboards | Demo dataset (labelled "Demo data") |
-| `/student`, `/student/results`, `/student/feedback`, `/student/learning-gaps`, `/student/assessments`, `/student/profile` | Student dashboards | Demo dataset (labelled "Demo data") |
-| `/dashboard` | Redirects to `/faculty` | — |
+| `/faculty` | Redirects to `/faculty/workflow` | — |
+| `/student` | The signed-in student's dashboard of published results | **Live backend** |
+| `/dashboard` | Redirects to `/` | — |
 
 ### 2.2 Library layer (`frontend/app/lib`)
 
@@ -120,12 +118,7 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | --- | --- |
 | `session.ts` | Sign-in and the `/auth` calls. Sends every request with `credentials: "include"` and, on writes, the session's CSRF token, kept in memory only. |
 | `workflowApi.ts` | Typed client for the live workflow API, through `session.ts`. |
-| `api.ts` | Client for the standalone `/handwritten/*` and `/materials/*` endpoints. |
-| `repository.ts` | Read layer over the demo dataset plus browser-local assessments; computes every derived dashboard number. |
-| `demoData.ts` | Hand-authored sample dataset behind the dashboards. |
-| `localAssessments.ts` | Browser-local (`localStorage`) assessments for the earlier flow. |
-| `useClientData.ts` | Reads browser-only data after hydration to avoid server/client mismatches. |
-| `domain.ts` | Shared TypeScript domain types. |
+| `api.ts` | Client for the standalone `/handwritten/*` endpoint. |
 
 Shared UI lives in `frontend/app/components` (`AppShell`, `AppSidebar`, `ConnectionBar`,
 `BackendStatus`, `HandwrittenEvaluation`, and the `ui/` kit).
@@ -560,7 +553,7 @@ belongs to.
 
 | Endpoint | Behaviour |
 | --- | --- |
-| `POST /handwritten/ocr`, `/segment`, `/evaluate` | Image → PaddleOCR → segmentation → `evaluation_service.evaluate_answer`, one Gemini call per question. Gemini returns scores directly, clamped server-side to the rubric maximum. Supports the gated visual fallback (`VISUAL_FALLBACK_ENABLED`) and bounded concurrency (`MAX_EVALUATION_CONCURRENCY`). Used by `/faculty/evaluate` and `/faculty/assessments`. |
+| `POST /handwritten/ocr`, `/segment`, `/evaluate` | Image → PaddleOCR → segmentation → `evaluation_service.evaluate_answer`, one Gemini call per question. Gemini returns scores directly, clamped server-side to the rubric maximum. Supports the gated visual fallback (`VISUAL_FALLBACK_ENABLED`) and bounded concurrency (`MAX_EVALUATION_CONCURRENCY`). Used by `/faculty/evaluate`. |
 | `POST /evaluation/evaluate`, `GET /evaluation/trace/{id}` | `orchestrator_service` routes to `ConceptEvaluator`, `AccuracyMathEvaluator`, `CodeEvaluator` and `DiagramVisualEvaluator`, then `rubric_scoring_service`. These evaluators use **keyword and heuristic matching**; the endpoint does not pass them a Gemini caller. Traces are held in process memory. |
 | `GET /materials/types`, `POST /materials/ingest`, `/approve`, `GET /materials/status/{id}` | Stateless document → question extraction, with approval into the in-memory knowledge repository. |
 
@@ -714,7 +707,7 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
   during processing can leave work to be retried manually.
 - **Local file storage only**; there is no object-storage adapter.
 - **Rubrics are not versioned**; a rubric used for grading cannot be replaced (409).
-- **Dashboards and analytics are demo data** (`demoData.ts`) and are labelled as such in the UI.
+- **No analytics yet:** the prototype dashboards on a sample dataset were removed; OBE analytics is planned for a later semester.
 - **No automated tests against live Gemini, Qdrant or PaddleOCR**; tests use fakes and SQLite. The CI
   `migrations` job runs the migrations against real PostgreSQL.
 

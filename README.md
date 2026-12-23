@@ -115,8 +115,6 @@ every mark explainable, traceable and faculty-approved.
 - Standalone tools from earlier milestones: `/handwritten/*` (OCR → segmentation → Gemini scoring for one
   sheet), `/materials/*` (document ingestion) and `/evaluation/*` (heuristic text evaluation). They need a
   faculty account and one of its assessments, and store nothing in the database.
-- Faculty and student dashboards, analytics and learning-gap pages, built on a **sample dataset** and labelled
-  **"Demo data"** in the UI.
 - Backend tests, browser end-to-end tests (Playwright), and CI for both plus PostgreSQL migrations and frontend
   lint and build.
 
@@ -370,7 +368,7 @@ backend/
 frontend/
   app/faculty/        Faculty portal (workflow/ is the live assessment workflow)
   app/student/        Student portal (workflow/ shows live published results)
-  app/lib/            API clients, demo dataset, shared types
+  app/lib/            API clients and the session
   app/components/     Shared UI
 docs/                 Architecture, workflow and demo documentation
 scripts/              start.sh, stop.sh, demo.sh
