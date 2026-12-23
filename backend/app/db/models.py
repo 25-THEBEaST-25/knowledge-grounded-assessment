@@ -301,7 +301,7 @@ class HumanReview(_Row, Base):
     # The account that reviewed. NULL for reviews from before accounts (the former shared key identified nobody).
     reviewer_user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)  # NO ACTION
     action: Mapped[str] = mapped_column(String(10))  # ACCEPT|MODIFY|REJECT
-    ai_marks: Mapped[float] = mapped_column(Float)
+    ai_marks: Mapped[float | None] = mapped_column(Float, nullable=True)  # None: the AI proposed no marks
     final_marks: Mapped[float] = mapped_column(Float)
     comment: Mapped[str] = mapped_column(Text, default="")
 
@@ -309,7 +309,7 @@ class HumanReview(_Row, Base):
 class AssessmentResult(_Row, Base):
     __tablename__ = "assessment_results"
     submission_id: Mapped[uuid.UUID] = fk("submissions.id", unique=True)
-    ai_total: Mapped[float] = mapped_column(Float, default=0.0)
+    ai_total: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)  # None: an answer has no AI proposal
     final_total: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_total: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String(20), default="AI_PROPOSED")  # AI_PROPOSED|UNDER_REVIEW|FINAL
@@ -322,7 +322,7 @@ class AssessmentResult(_Row, Base):
 class AuditLog(_Row, Base):
     __tablename__ = "audit_logs"
     actor: Mapped[str] = mapped_column(String(200))  # the name at the time: a snapshot, never updated
-    # The account that acted. NULL for the shared keys, the command line and rows from before accounts existed.
+    # The account that acted. NULL for the command line, the system, and rows from before accounts existed.
     actor_user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)  # NO ACTION
     action: Mapped[str] = mapped_column(String(80))
     entity: Mapped[str] = mapped_column(String(50))
