@@ -198,7 +198,7 @@ def detect_contradictions(evaluator_outputs: Dict[str, EvaluatorOutput]) -> List
 
 # In-memory evaluation trace store for audit trail. Each trace remembers who created it and for which assessment, so
 # that GET /evaluation/trace shows it only to them (api/evaluation.py); a trace id alone grants nothing.
-KEY_OWNER = "key"  # created with the shared faculty key, or by code that names no owner
+NO_OWNER = "none"  # stored by code that names no account: shown to nobody
 _trace_store: Dict[str, EvaluationTrace] = {}
 _trace_owner: Dict[str, Tuple[str, Optional[str]]] = {}
 
@@ -207,7 +207,7 @@ def user_owner(user_id) -> str:
     return f"user:{user_id}"
 
 
-def store_trace(trace: EvaluationTrace, owner: str = KEY_OWNER, assessment_id: Optional[str] = None) -> None:
+def store_trace(trace: EvaluationTrace, owner: str = NO_OWNER, assessment_id: Optional[str] = None) -> None:
     _trace_owner[trace.trace_id] = (owner, assessment_id)
     _trace_store[trace.trace_id] = trace
 
@@ -218,7 +218,7 @@ def get_trace(trace_id: str) -> Optional[EvaluationTrace]:
 
 def trace_owner(trace_id: str) -> Tuple[str, Optional[str]]:
     """(owner, assessment_id) of a stored trace."""
-    return _trace_owner.get(trace_id, (KEY_OWNER, None))
+    return _trace_owner.get(trace_id, (NO_OWNER, None))
 
 
 def evaluate_with_orchestrator(
@@ -233,7 +233,7 @@ def evaluate_with_orchestrator(
     mapping_confidence: float = 1.0,
     max_score: Optional[float] = None,
     orchestrator: Optional[AssessmentOrchestrator] = None,
-    trace_owner: str = KEY_OWNER,
+    trace_owner: str = NO_OWNER,
 ) -> dict:
     """Full orchestrated assessment vertical slice:
 

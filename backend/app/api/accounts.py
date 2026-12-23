@@ -1,6 +1,6 @@
 """Individual accounts: login, logout, password changes, invitations, registration and administration.
 
-These routes do not open any other endpoint: the assessment workflow still accepts only the role keys until PR 3/5.
+The session made here is the only way into the other routes (api/access.py).
 Session cookie: HttpOnly, SameSite=Lax, Path=/; Secure with the __Host- prefix unless SESSION_COOKIE_SECURE=false
 (local development over plain HTTP). Every request that changes something must also carry X-CSRF-Token, and a
 request whose Origin is not one of CORS_ORIGINS is refused."""

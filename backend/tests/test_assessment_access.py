@@ -14,12 +14,12 @@ from qdrant_client import QdrantClient
 from backend.app.db import models as m
 from backend.app.db.session import new_session
 from backend.app.main import app
-from backend.app.services import ocr_service, orchestrator_service, rag_service, text_evaluator
+from backend.app.services import materials_service, ocr_service, orchestrator_service, rag_service, text_evaluator
 from backend.tests.account_helpers import client, csrf, db_engine, fast_hashing, login, make_user  # noqa: F401
 from backend.tests.assessment_helpers import (
     GOOD_SHEET, MODEL_ANSWERS, QUESTION_PAPER, REFERENCE, RUBRIC, FakeOCR, HashEmbedder, fake_llm_factory, png,
 )
-from backend.tests.test_assessment_workflow import F
+from backend.tests.auth_helpers import OLD_KEY
 
 
 class Account:
@@ -190,12 +190,13 @@ def test_each_faculty_account_lists_only_its_assessments_with_its_role(world):
     assert listed("gina") == {"Quiz X": ("grader", False)}
     assert listed("pat") == {"Quiz X": ("grader", True)}
     assert set(listed("admin")) == {"Quiz X", "Quiz Y"}
-    assert {a["title"] for a in world["alice"].c.get("/assessments", headers=F).json()} == {"Quiz X", "Quiz Y"}
 
 
-def test_an_assessment_created_with_the_key_has_no_owner_until_an_admin_assigns_one(world):
-    a = world["alice"].c.post("/assessments", json={"subject_code": "OS", "subject_name": "OS", "title": "Old"},
-                              headers=F).json()["id"]
+def test_an_assessment_from_before_accounts_has_no_owner_until_an_admin_assigns_one(world):
+    with new_session() as db:  # as made with the shared key, before accounts: no member row
+        a = str(materials_service.create_assessment(db, subject_code="OS", subject_name="OS", title="Old",
+                                                    actor="Dr. Rao").id)
+        db.commit()
     assert world["alice"].get(f"/assessments/{a}").status_code == 404  # no guessing who owns it
     assert world["alice"].post(f"/assessments/{a}/members",
                                json={"email": "alice@example.test", "role": "owner"}).status_code == 404
@@ -244,10 +245,12 @@ def test_removing_a_grader_or_deactivating_them_ends_their_access_at_once(world)
         assert db.query(m.AuditLog).filter_by(action="member.removed").one().actor_user_id == world["ids"]["alice"]
 
 
-def test_the_shared_key_cannot_grant_access_to_accounts(world):
-    r = world["alice"].c.post(f"/assessments/{world['Y']['id']}/members",
-                              json={"email": "alice@example.test", "role": "owner"}, headers=F)
-    assert r.status_code == 403
+def test_an_old_key_cannot_grant_access_to_accounts(world, monkeypatch):
+    monkeypatch.setenv("FACULTY_API_KEY", OLD_KEY)
+    r = TestClient(app).post(f"/assessments/{world['Y']['id']}/members",
+                             json={"email": "alice@example.test", "role": "owner"},
+                             headers={"Authorization": f"Bearer {OLD_KEY}"})
+    assert r.status_code == 401
     assert world["alice"].get(f"/assessments/{world['Y']['id']}").status_code == 404
 
 
@@ -297,12 +300,15 @@ def test_reviews_and_audit_rows_record_the_account_and_ignore_a_claimed_reviewer
         assert (row.actor, row.actor_user_id) == ("Pat", world["ids"]["pat"])
 
 
-def test_key_reviews_keep_the_name_and_record_no_account(world):
+def test_reviews_from_before_accounts_keep_their_name_and_are_still_shown(world):
     rid = world["X"]["responses"][0]
-    assert world["alice"].c.post(f"/responses/{rid}/review", json={"action": "ACCEPT"}, headers=F).status_code == 200
-    with new_session() as db:
-        review = db.query(m.HumanReview).order_by(m.HumanReview.created_at.desc()).first()
-        assert (review.reviewer, review.reviewer_user_id) == ("Dr. Rao", None)
+    with new_session() as db:  # as recorded with the shared key: a name, no account
+        db.add(m.HumanReview(response_id=uuid.UUID(rid), reviewer="Dr. Rao", action="ACCEPT", ai_marks=4,
+                             final_marks=4, comment=""))
+        db.commit()
+    view = world["alice"].get(f"/submissions/{world['X']['submission']}").json()
+    reviews = next(r for r in view["responses"] if r["id"] == rid)["reviews"]
+    assert [r["reviewer"] for r in reviews] == ["Dr. Rao"]
 
 
 def test_accounts_referenced_by_audit_rows_cannot_be_deleted(world):
@@ -392,14 +398,11 @@ def test_one_faculty_account_cannot_see_another_accounts_evaluation_traces(world
     assert world["alice"].get(f"/evaluation/trace/{bobs}").status_code == 404
     assert world["gina"].get(f"/evaluation/trace/{alices}").status_code == 200  # a member of X
     assert world["gina"].get(f"/evaluation/trace/{bobs}").status_code == 404
-    assert world["alice"].c.get(f"/evaluation/trace/{alices}", headers=F).status_code == 404  # nor the shared key
     assert orchestrator_service.trace_owner(alices) == (f"user:{world['ids']['alice']}", x)
-    # and a trace made with the key is not shown to accounts
-    keyed = world["alice"].c.post("/evaluation/evaluate", headers=F, json={
-        "assessment_id": x, "question_id": "Q1", "question": "q", "student_answer": "a", "model_answer": "m",
-        "rubric": {"max_score": 2}}).json()["evaluation_trace"]["trace_id"]
-    assert world["alice"].get(f"/evaluation/trace/{keyed}").status_code == 404
-    assert world["alice"].c.get(f"/evaluation/trace/{keyed}", headers=F).status_code == 200
+    # A trace stored without an owner is shown to nobody, even with its assessment named.
+    trace = orchestrator_service.get_trace(alices).model_copy(update={"trace_id": "unowned-trace"})
+    orchestrator_service.store_trace(trace, assessment_id=x)
+    assert world["alice"].get("/evaluation/trace/unowned-trace").status_code == 404
     # Removing Gina from X ends her access to X's traces too.
     world["alice"].request("DELETE", f"/assessments/{x}/members/{world['ids']['gina']}")
     assert world["gina"].get(f"/evaluation/trace/{alices}").status_code == 404

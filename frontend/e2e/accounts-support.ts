@@ -100,3 +100,14 @@ export async function signInOnPage(page: Page, email: string, password = ACCOUNT
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
+
+/** An assessment nobody owns, as one created with the shared key before accounts: made by a throwaway faculty
+ * account, whose ownership the admin then removes. */
+export async function ownerlessAssessment(browser: Browser, head: Person) {
+  const maker = await invited(browser, head, "faculty");
+  const quiz = await ownedAssessment(maker);
+  const me = await maker.call<{ user: { id: string } }>("GET", "/auth/me");
+  await head.call("DELETE", `/assessments/${quiz.id}/members/${me.user.id}`);
+  await maker.context.close();
+  return quiz;
+}

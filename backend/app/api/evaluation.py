@@ -11,7 +11,7 @@ from backend.app.schemas.evaluation import (
     EvaluationResponse,
 )
 from backend.app.services import orchestrator_service
-from backend.app.services.orchestrator_service import KEY_OWNER, evaluate_with_orchestrator, get_trace
+from backend.app.services.orchestrator_service import NO_OWNER, evaluate_with_orchestrator, get_trace
 from backend.app.services.evaluation_service import (
     GeminiUnavailableError,
     evaluate_answer,
@@ -26,14 +26,14 @@ router = APIRouter(
 
 
 def owner_of(who: Caller) -> str:
-    return KEY_OWNER if who.is_key else orchestrator_service.user_owner(who.user.id)
+    return orchestrator_service.user_owner(who.user.id)
 
 
 @router.post("/evaluate", response_model=EvaluationResponse)
 def evaluate(request: EvaluationRequest, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     """Evaluate an answer through the assessment orchestrator. An account must name an assessment it may grade: the
     retrieval uses that assessment's approved material."""
-    assessment_id = access.legacy_scope(db, who, request.assessment_id, GRADE)
+    assessment_id = access.named_assessment(db, who, request.assessment_id, GRADE)
     try:
         result = evaluate_with_orchestrator(
             assessment_id=assessment_id,
@@ -73,11 +73,9 @@ def get_evaluation_trace(trace_id: str, db: Session = Depends(get_db), who: Call
 
 
 def _may_see(db: Session, who: Caller, owner: str, assessment_id) -> bool:
-    if who.is_key:
-        return owner == KEY_OWNER
     if owner == owner_of(who):
         return True
-    if owner == KEY_OWNER or not assessment_id:
+    if owner == NO_OWNER or not assessment_id:
         return False
     try:
         access.assessment(db, who, assessment_id, VIEW)  # an account's trace always names a real assessment

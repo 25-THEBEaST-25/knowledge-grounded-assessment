@@ -10,26 +10,22 @@
  */
 
 import type { Question } from "./domain";
-import { accountMode } from "./session";
 import { authedFetch } from "./workflowApi";
 import { CHOOSE_WORKSPACE, workspace } from "./workspace";
 
-const NOT_AUTHORISED =
-  "Not authorised: sign in, or enter the faculty API key in the connection bar on the Assessment Workflow page (/faculty/workflow).";
+const NOT_AUTHORISED = "Not signed in, or your session has ended: sign in again with your faculty account.";
 const NOT_YOURS = "That assessment is not one of yours, or your role on it does not allow this.";
 
-/** With an account, the assessment chosen on the page (the server checks the account may use it); with the key,
- * whatever the page passes, as before. */
-async function scope(fallback?: string): Promise<{ account: boolean; id?: string }> {
-  if (!(await accountMode())) return { account: false, id: fallback };
+/** The assessment chosen on the page ("Assessment for this work"). The server checks the account may use it. */
+function scope(): string {
   const id = workspace();
   if (!id) throw new ApiError(422, CHOOSE_WORKSPACE);
-  return { account: true, id };
+  return id;
 }
 
 async function send(path: string, init: RequestInit): Promise<Response> {
   try {
-    return await authedFetch("faculty", path, init);
+    return await authedFetch(path, init);
   } catch {
     throw new ApiError(0, "Could not reach the backend API. Is it running?");
   }
@@ -114,9 +110,8 @@ export class ApiError extends Error {
   }
 }
 
-/** Too many wrong keys, or role keys the backend refuses: its message says what to do. */
-const isAuthProblem = (status: number, detail: string) =>
-  status === 429 || (status === 503 && detail.startsWith("Auth is not configured"));
+/** Rate limited: the backend's message says how long to wait. */
+const isAuthProblem = (status: number, detail: string) => status === 429 && !!detail;
 
 /** Maps a raw backend failure into safe, user-facing copy. */
 function friendlyMessage(status: number, detail: string): string {
@@ -207,11 +202,10 @@ export async function evaluateHandwrittenAnswerSheet(
     form.append("images", page, page.name);
   }
 
-  const target = await scope();
-  // With an account every question belongs to the chosen assessment; the server refuses any other.
-  const sent = target.account ? questions.map((q) => ({ ...q, assessment_id: target.id })) : questions;
-  form.append("questions", JSON.stringify(sent));
-  if (target.account && target.id) form.append("assessment_id", target.id);
+  const target = scope();
+  // Every question belongs to the chosen assessment; the server refuses any other.
+  form.append("questions", JSON.stringify(questions.map((q) => ({ ...q, assessment_id: target }))));
+  form.append("assessment_id", target);
 
   const res = await send("/handwritten/evaluate", { method: "POST", body: form });
 
@@ -365,13 +359,11 @@ export async function ingestMaterialDocument(
   kind: MaterialKind,
   assessmentId?: string,
 ): Promise<MaterialIngestionResponse> {
-  const target = await scope(assessmentId);
+  void assessmentId; // the page's own id is not used: the chosen assessment is
   const form = new FormData();
   form.append("file", file);
   form.append("kind", kind);
-  if (target.id) {
-    form.append("assessment_id", target.id);
-  }
+  form.append("assessment_id", scope());
 
   const res = await send("/materials/ingest", { method: "POST", body: form });
 
@@ -400,14 +392,14 @@ export async function ingestMaterialDocument(
 export async function approveMaterial(
   payload: MaterialApprovalPayload,
 ): Promise<MaterialApprovalResponse> {
-  const target = await scope(payload.assessment_id);
+  const target = scope();
   // `actor` is not sent: the server records who approved from the session or key, never from the request.
   const { actor: _actor, ...rest } = payload;
   void _actor;
   const res = await send("/materials/approve", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...rest, assessment_id: target.id ?? payload.assessment_id }),
+    body: JSON.stringify({ ...rest, assessment_id: target }),
   });
 
   if (!res.ok) {
@@ -428,8 +420,8 @@ export async function approveMaterial(
 export async function getAssessmentMaterialsStatus(
   assessmentId: string,
 ): Promise<MaterialStatusResponse> {
-  const target = await scope(assessmentId);
-  const res = await send(`/materials/status/${encodeURIComponent(target.id ?? assessmentId)}`, {});
+  void assessmentId;
+  const res = await send(`/materials/status/${encodeURIComponent(scope())}`, {});
   if (!res.ok) {
     throw new ApiError(res.status, res.status === 401 ? NOT_AUTHORISED
       : res.status === 403 || res.status === 404 ? NOT_YOURS : "Failed to load materials status.");

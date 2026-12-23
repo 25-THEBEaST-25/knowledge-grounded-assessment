@@ -20,27 +20,14 @@ from backend.app.main import app
 from backend.app.services import document_sandbox, ocr_service, pdf_utils, storage
 from backend.app.services.ingestion_service import UnsupportedDocumentError, extract_text_from_document
 from backend.tests.assessment_helpers import png
-from backend.tests.auth_helpers import FACULTY_KEY
 from backend.tests.test_assessment_workflow import F, S, env, setup_assessment  # noqa: F401 (env is a fixture)
 
 
-# ---------------------------------------------------------------- role keys
+# ---------------------------------------------------------------- credentials
 @pytest.mark.parametrize("path", ["/assessments", "/students/me/results"])
-def test_a_non_ascii_key_is_refused_not_a_server_error(env, path):
+def test_a_non_ascii_authorization_header_is_refused_not_a_server_error(env, path):
     headers = {"Authorization": "Bearer caf\u00e9".encode("latin-1"), "X-Student-Roll": "R1"}
     assert TestClient(app, raise_server_exceptions=False).get(path, headers=headers).status_code == 401
-
-
-def test_identical_role_keys_fail_closed(env, monkeypatch):
-    """Otherwise every student holds the faculty key."""
-    monkeypatch.setenv("STUDENT_API_KEY", FACULTY_KEY)
-    assert env.get("/assessments", headers=F).status_code == 503
-
-
-@pytest.mark.parametrize("name", ["FACULTY_API_KEY", "STUDENT_API_KEY"])
-def test_published_placeholder_keys_fail_closed(env, monkeypatch, name):
-    monkeypatch.setenv(name, "change-me-faculty")
-    assert env.get("/assessments", headers={"Authorization": "Bearer change-me-faculty"}).status_code == 503
 
 
 # ---------------------------------------------------------------- request size
@@ -161,7 +148,9 @@ def test_internal_ocr_errors_are_not_shown_to_the_client(env, monkeypatch):
     def broken(_content):
         raise RuntimeError("/srv/secret/path/model.bin")
     monkeypatch.setattr("backend.app.services.ocr_service.extract_text", broken)
-    r = env.post("/materials/ingest", data={"kind": "question_paper"}, files={"file": ("q.png", png())}, headers=F)
+    aid = setup_assessment(env, approve=False)
+    r = env.post("/materials/ingest", data={"kind": "question_paper", "assessment_id": aid},
+                 files={"file": ("q.png", png())}, headers=F)
     assert r.status_code == 400 and "secret" not in r.text
 
 
@@ -233,7 +222,7 @@ def test_a_slow_document_does_not_block_other_requests(env, monkeypatch, path):
     monkeypatch.setattr("backend.app.services.ingestion_service.extract_text_from_document", slow)
     monkeypatch.setattr("backend.app.services.materials_service.extract_text_from_document", slow)
     with TestClient(app) as client, ThreadPoolExecutor(2) as pool:  # one shared event loop, as under uvicorn
-        upload = pool.submit(client.post, path.format(aid=aid), data={"kind": "question_paper"},
+        upload = pool.submit(client.post, path.format(aid=aid), data={"kind": "question_paper", "assessment_id": aid},
                              files={"file": ("slow.txt", b"slow")}, headers=F)
         assert reading.wait(5)
         health = pool.submit(client.get, "/health")
@@ -245,10 +234,13 @@ def test_a_slow_document_does_not_block_other_requests(env, monkeypatch, path):
 
 
 # ---------------------------------------------------------------- no work before authentication
-@pytest.mark.parametrize("headers", [{}, S, {"Authorization": "Bearer wrong"}], ids=["none", "student", "wrong"])
-def test_no_write_route_reads_the_body_without_the_faculty_key(env, headers):
+@pytest.mark.parametrize("who,status", [("none", 401), ("student", 403), ("old-key", 401), ("no-csrf", 403),
+                                        ("wrong-csrf", 403)])
+def test_no_write_route_reads_the_body_without_a_staff_session(env, who, status):
+    headers = {"none": {}, "student": S, "old-key": {"Authorization": "Bearer wrong"},
+               "no-csrf": {"Cookie": F["Cookie"]}, "wrong-csrf": {"Cookie": F["Cookie"], "X-CSRF-Token": "nope"}}[who]
     routes = [(m.upper(), p) for p, ops in app.openapi()["paths"].items() for m in ops if m != "get"]
-    # Account routes run without a role key by design; they have an 8 KiB body limit instead
+    # Account routes run without a session by design; they have an 8 KiB body limit instead
     # (test_accounts.test_login_bodies_are_limited_before_they_are_read). Only these may be exempt.
     exempt = {r for r in routes if r[1].startswith(AUTH_PREFIX)}
     assert exempt == {("POST", "/auth/login"), ("POST", "/auth/logout"), ("POST", "/auth/password"),
@@ -273,13 +265,7 @@ def test_no_write_route_reads_the_body_without_the_faculty_key(env, headers):
         async def send(message):
             received.append(message)
         asyncio.run(app(scope, receive, send))
-        assert received[0]["status"] == 401 and not read, (method, path)
-
-
-@pytest.mark.parametrize("key", ["   ", "CHANGE-ME-faculty", " change-me-faculty"])
-def test_blank_and_disguised_placeholder_keys_fail_closed(env, monkeypatch, key):
-    monkeypatch.setenv("FACULTY_API_KEY", key)
-    assert env.get("/assessments", headers={"Authorization": f"Bearer {key}"}).status_code == 503
+        assert received[0]["status"] == status and not read, (method, path)
 
 
 # ---------------------------------------------------------------- damaged files

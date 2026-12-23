@@ -36,8 +36,8 @@ const IMPLEMENTED = [
     detail: "Faculty accept, modify or reject every answer before results can be published. Students see only published, faculty-final marks. Every action is recorded in an audit trail.",
   },
   {
-    title: "Role-based access and safe failure handling",
-    detail: "Separate faculty and student API keys. Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never replaced with invented results.",
+    title: "Individual accounts and safe failure handling",
+    detail: "Invite-only accounts for admins, faculty and students, with database-backed sessions. Each assessment has owners and graders; students see only their own published results. Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never replaced with invented results.",
   },
   {
     title: "Standalone handwritten evaluation tool",
@@ -67,8 +67,8 @@ const ROADMAP = [
     detail: "Diagram, mathematical, code and MCQ evaluators, and image-aware evaluation. These answer types are currently routed to faculty as not implemented, with no marks simulated.",
   },
   {
-    title: "Per-user accounts and single sign-on",
-    detail: "Access currently uses shared faculty and student keys with a self-declared reviewer name or roll number.",
+    title: "Single sign-on and email delivery",
+    detail: "Accounts are invite-only, and invitation and reset codes are handed over by the person who creates them. College single sign-on and sending codes by email are not built yet.",
   },
   {
     title: "Validation on genuine handwriting",

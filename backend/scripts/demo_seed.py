@@ -1,11 +1,15 @@
-"""DEMONSTRATION DATA ONLY. Creates a clearly-labelled demo assessment (is_demo=True) from sample
-documents, approves it, and writes a SYNTHETIC PRINTED-TEXT answer sheet PNG for the demo upload.
-The sheet is printed text, not handwriting: it demonstrates the pipeline, not handwriting accuracy.
+"""DEMONSTRATION DATA ONLY, for a separate demo database. Never run it on real data: it refuses any database whose
+file or database name does not contain "demo".
 
-Run from the repo root:  python -m backend.scripts.demo_seed [--out demo_assets]
+Writes the sample materials and a SYNTHETIC PRINTED-TEXT answer sheet PNG to --out, for uploading live in the demo.
+The sheet is printed text, not handwriting: it demonstrates the pipeline, not handwriting accuracy.
+With --owner EMAIL it also creates a clearly-labelled demo assessment (is_demo=True) with those materials, owned by
+that existing faculty account, for a demo that starts after setup.
+
+Run from the repo root, with DATABASE_URL naming the demo database (docs/DEMO.md):
+    python -m backend.scripts.demo_seed [--out demo_assets] [--owner prof@example.edu]
 Safe to re-run: it reuses an existing demo assessment with the same title."""
 import argparse
-import os
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -40,25 +44,52 @@ def make_sheet(path: Path) -> None:
     img.save(path)
 
 
-def main() -> None:
+def is_demo_database(url) -> bool:
+    """True only for a database whose file or database name says "demo": the guard against seeding real data."""
+    name = (url.database or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return "demo" in name
+
+
+def write_samples(out: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    for name, text in DOCS.values():
+        (out / name).write_text(text, encoding="utf-8")
+    make_sheet(out / "demo_answer_sheet.png")
+
+
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="demo_assets")
-    out = Path(ap.parse_args().out)
-    from backend.app.db.models import Base
-    if os.getenv("DATABASE_URL", "").startswith("sqlite") or not os.getenv("DATABASE_URL"):
-        Base.metadata.create_all(get_engine())  # dev convenience only; Postgres uses `alembic upgrade head`
+    ap.add_argument("--owner", help="email of an existing faculty account to own a ready-made demo assessment")
+    args = ap.parse_args(argv)
+    out = Path(args.out)
+    engine = get_engine()
+    if not is_demo_database(engine.url):
+        print(f"error: {engine.url.render_as_string(hide_password=True)} is not a demo database (its name must contain "
+              "\"demo\"). Set DATABASE_URL to one, e.g. sqlite:///./demo.db; see docs/DEMO.md.")
+        return 2
+    write_samples(out)
+    print(f"Sample materials and a synthetic printed-text answer sheet: {out}/")
+    if not args.owner:
+        return 0
     with session_scope() as db:
+        owner = db.query(m.User).filter_by(email=args.owner.strip().lower(), role="faculty", is_active=True).first()
+        if owner is None:
+            print(f"error: no active faculty account {args.owner}. Invite and register it first.")
+            return 2
         a = db.query(m.Assessment).filter_by(title=TITLE, is_demo=True).first()
         if a is None:
             a = mat.create_assessment(db, subject_code="DEMO-CN", subject_name="Computer Networks (demo)", title=TITLE,
-                                      actor="demo_seed", is_demo=True)
+                                      actor=owner.name, is_demo=True)
             for kind, (name, text) in DOCS.items():
-                mat.add_document(db, a, kind, name, text.encode(), "demo_seed")
-        print(f"Demo assessment id: {a.id}  (status {a.status})")
-        print("Approve it in the UI (or POST /assessments/<id>/approve), then upload the sheet below.")
-    make_sheet(out / "demo_answer_sheet.png")
-    print(f"Synthetic printed-text answer sheet: {out / 'demo_answer_sheet.png'}")
+                mat.add_document(db, a, kind, name, text.encode(), owner.name)
+            db.flush()
+        if not db.query(m.AssessmentMember).filter_by(assessment_id=a.id, user_id=owner.id).first():
+            db.add(m.AssessmentMember(assessment_id=a.id, user_id=owner.id, role="owner", can_publish=True))
+        print(f"Demo assessment {TITLE!r} (status {a.status}), owned by {owner.email}.")
+        print("Approve its materials in the app, then upload the sheet above.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

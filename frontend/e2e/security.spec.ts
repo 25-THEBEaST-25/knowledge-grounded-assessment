@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { answerSheet, approvedAssessment, signInFaculty } from "./support";
+import { expect } from "@playwright/test";
+import { answerSheet, approvedAssessment, signInFaculty, test } from "./support";
 
 test("pages cannot be framed and the unused image optimizer is off", async ({ request }) => {
   const page = await request.get("/faculty/workflow");
@@ -13,8 +13,8 @@ test("pages cannot be framed and the unused image optimizer is off", async ({ re
 });
 
 test("an answer sheet over the size limit is refused with the reason", async ({ page, request }) => {
-  const { id } = await approvedAssessment(request);
   await signInFaculty(page);
+  const { id } = await approvedAssessment(request);
   await page.goto(`/faculty/workflow/${id}`);
   await page.getByLabel("Student roll number").fill("R-BIG");
   const sheet = answerSheet([]);

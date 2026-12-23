@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend.app.main import app
-from backend.tests.auth_helpers import FACULTY_HEADERS, role_keys  # noqa: F401 (fixture)
+from backend.tests.auth_helpers import owned_assessment  # noqa: F401 (fixture)
 from backend.app.services import ocr_service, pipeline_service
 from backend.app.services.ocr_service import OCRLine, OCRResult
 
@@ -74,9 +74,19 @@ def fakes(monkeypatch):
     ocr_service.clear_ocr_cache()
 
 
-pytestmark = pytest.mark.usefixtures("role_keys")
+client = TestClient(app)
+AID = {"id": ""}  # the assessment the signed-in owner works on, for each test
 
-client = TestClient(app, headers=FACULTY_HEADERS)
+
+def AID_FORM() -> dict:  # noqa: N802
+    return {"assessment_id": AID["id"]}
+
+
+@pytest.fixture(autouse=True)
+def signed_in_owner(owned_assessment):  # noqa: F811
+    headers, AID["id"] = owned_assessment
+    client.headers.clear()
+    client.headers.update(headers)
 
 QUESTIONS = [
     {"question_id": "Q1", "question": "Define photosynthesis", "model_answer": "...", "rubric": {"max_score": 10}},
@@ -148,7 +158,7 @@ def test_evaluation_evaluate_endpoint(monkeypatch):
         "rubric": {"max_score": 10},
     }
 
-    response = client.post("/evaluation/evaluate", json=payload)
+    response = client.post("/evaluation/evaluate", json={**payload, "assessment_id": AID["id"]})
 
     assert response.status_code == 200, response.text
     data = response.json()
@@ -162,7 +172,7 @@ def test_evaluation_evaluate_endpoint(monkeypatch):
 
 
 def test_ocr_endpoint():
-    r = client.post("/handwritten/ocr", files={"image": ("a.png", _synthetic_png(), "image/png")})
+    r = client.post("/handwritten/ocr", files={"image": ("a.png", _synthetic_png(), "image/png")}, data=AID_FORM())
     assert r.status_code == 200, r.text
     data = r.json()
     assert data["extracted_text"].startswith("Q1. Photosynthesis")
@@ -171,12 +181,12 @@ def test_ocr_endpoint():
 
 
 def test_ocr_rejects_bad_image():
-    r = client.post("/handwritten/ocr", files={"image": ("a.png", b"not an image", "image/png")})
+    r = client.post("/handwritten/ocr", files={"image": ("a.png", b"not an image", "image/png")}, data=AID_FORM())
     assert r.status_code == 400
 
 
 def test_segment_endpoint():
-    r = client.post("/handwritten/segment", json={"text": "Q1. a\nQ2. b", "expected_question_ids": ["Q1", "Q2", "Q3"]})
+    r = client.post("/handwritten/segment", json={"text": "Q1. a\nQ2. b", "expected_question_ids": ["Q1", "Q2", "Q3"], "assessment_id": AID["id"]})
     assert r.status_code == 200
     ids = [s["question_id"] for s in r.json()["segments"]]
     assert ids == ["Q1", "Q2", "Q3"]
@@ -186,7 +196,7 @@ def test_full_pipeline():
     r = client.post(
         "/handwritten/evaluate",
         files={"image": ("a.png", _synthetic_png(), "image/png")},
-        data={"questions": json.dumps(QUESTIONS)},
+        data={"questions": json.dumps(QUESTIONS), **AID_FORM()},
     )
     assert r.status_code == 200, r.text
     data = r.json()
@@ -212,7 +222,7 @@ def test_pipeline_invalid_questions():
     r = client.post(
         "/handwritten/evaluate",
         files={"image": ("a.png", _synthetic_png(), "image/png")},
-        data={"questions": "not json"},
+        data={"questions": "not json", **AID_FORM()},
     )
     assert r.status_code == 422
 
@@ -223,5 +233,5 @@ def test_ocr_unavailable_returns_503():
             raise ocr_service.OCRUnavailableError("paddle missing")
 
     ocr_service.set_ocr_backend(Broken())
-    r = client.post("/handwritten/ocr", files={"image": ("a.png", _synthetic_png(), "image/png")})
+    r = client.post("/handwritten/ocr", files={"image": ("a.png", _synthetic_png(), "image/png")}, data=AID_FORM())
     assert r.status_code == 503

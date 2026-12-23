@@ -31,8 +31,8 @@ from backend.app.services.retrieval_service import (
 
 logger = logging.getLogger(__name__)
 
-# With an account: /types for any faculty account; the others for a real assessment the caller belongs to, since the
-# knowledge repository is keyed by assessment id (api/access.py). The shared faculty key keeps its old, free-text use.
+# /types for any faculty account; the others for a real assessment the caller belongs to, since the knowledge
+# repository is keyed by assessment id (api/access.py).
 router = APIRouter(prefix="/materials", tags=["Materials"])
 
 
@@ -91,7 +91,7 @@ def ingest(
             status_code=422,
             detail=f'`kind` must be one of: {", ".join(sorted(SUPPORTED_KINDS))}.',
         )
-    access.legacy_scope(db, who, assessment_id, MANAGE)
+    assessment_id = access.named_assessment(db, who, assessment_id, MANAGE)
 
     content = file.file.read()
     filename = file.filename or "upload"
@@ -139,7 +139,7 @@ def approve_material(request: MaterialApprovalRequest, db: Session = Depends(get
             status_code=422,
             detail=f'Invalid document_type. Must be one of: {", ".join(sorted(SUPPORTED_KINDS))}.',
         )
-    request.assessment_id = access.legacy_scope(db, who, request.assessment_id, MANAGE)
+    request.assessment_id = access.named_assessment(db, who, request.assessment_id, MANAGE)
 
     repo = get_knowledge_repository()
     indexed_count = 0
@@ -212,7 +212,7 @@ def approve_material(request: MaterialApprovalRequest, db: Session = Depends(get
 def get_assessment_materials_status(assessment_id: str, db: Session = Depends(get_db),
                                     who: Caller = Depends(access.faculty)):
     """Retrieve indexing and approval status of academic resources for an assessment."""
-    assessment_id = access.legacy_scope(db, who, assessment_id, VIEW)
+    assessment_id = access.named_assessment(db, who, assessment_id, VIEW)
     repo = get_knowledge_repository()
     items = repo.retrieve_by_assessment(assessment_id)
 

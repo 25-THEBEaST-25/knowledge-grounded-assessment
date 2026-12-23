@@ -103,23 +103,22 @@ class ReviewIn(BaseModel):
 def create_assessment(body: AssessmentIn, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     """A faculty account that creates an assessment becomes its owner."""
     a = mat.create_assessment(db, subject_code=body.subject_code, subject_name=body.subject_name, title=body.title, actor=who.actor)
-    if not who.is_key:
-        db.flush()
-        db.add(m.AssessmentMember(assessment_id=a.id, user_id=who.user.id, role="owner", can_publish=True,
-                                  added_by=who.user.id))
-        audit.log(db, who.actor, "member.added", "assessment", a.id,
-                  {"user_id": str(who.user.id), "role": "owner", "can_publish": True})
+    db.flush()
+    db.add(m.AssessmentMember(assessment_id=a.id, user_id=who.user.id, role="owner", can_publish=True,
+                              added_by=who.user.id))
+    audit.log(db, who.actor, "member.added", "assessment", a.id,
+              {"user_id": str(who.user.id), "role": "owner", "can_publish": True})
     db.commit()
     return {"id": str(a.id), "status": a.status}
 
 
 @router.get("/assessments")
 def list_assessments(db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
-    """The key and admins see every assessment (admins to assign owners: titles only, no marks or answer sheets);
-    a faculty account sees those it is a member of, with its role."""
+    """Admins see every assessment (to assign owners: titles only, no marks or answer sheets); a faculty account sees
+    those it is a member of, with its role."""
     q = db.query(m.Assessment).order_by(m.Assessment.created_at.desc())
     roles = {}
-    if not who.is_key and who.role == "faculty":
+    if who.role == "faculty":
         rows = db.query(m.AssessmentMember).filter_by(user_id=who.user.id).all()
         roles = {r.assessment_id: r for r in rows}
         q = q.filter(m.Assessment.id.in_(list(roles)))
@@ -139,9 +138,9 @@ def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Calle
     member = access.membership(db, who, a.id)
     return {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name,
             # what this caller may do, so the page can hide what the server would refuse (the server still checks)
-            "my_role": member.role if member else ("key" if who.is_key else None),
-            "can_publish": who.is_key or access.allows(member, PUBLISH),
-            "can_manage": who.is_key or access.allows(member, MANAGE),
+            "my_role": member.role if member else None,
+            "can_publish": access.allows(member, PUBLISH),
+            "can_manage": access.allows(member, MANAGE),
             "items": mat.review_status(db, a.id),
             "documents": [{"id": str(d.id), "kind": d.kind, "filename": d.filename, "approved": d.approved,
                            "version": d.version, "index_status": d.index_status}
@@ -351,8 +350,7 @@ def _member_view(member: m.AssessmentMember, user: m.User) -> dict:
 
 
 def _for_members(db: Session, who: Caller, assessment_id: str, action: str) -> m.Assessment:
-    """Admins manage every assessment's members; members see them; owners change graders. Never the shared key
-    (access.account_staff): a key identifies no account, so it cannot hand out access to accounts."""
+    """Admins manage every assessment's members; members see them; owners change graders."""
     if who.role == "admin":
         a = db.get(m.Assessment, _u(assessment_id))
         if a is None:
@@ -362,7 +360,7 @@ def _for_members(db: Session, who: Caller, assessment_id: str, action: str) -> m
 
 
 @router.get("/assessments/{assessment_id}/members")
-def list_members(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.account_staff)):
+def list_members(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     a = _for_members(db, who, assessment_id, VIEW)
     rows = (db.query(m.AssessmentMember, m.User).join(m.User, m.User.id == m.AssessmentMember.user_id)
             .filter(m.AssessmentMember.assessment_id == a.id).order_by(m.AssessmentMember.created_at))
@@ -371,7 +369,7 @@ def list_members(assessment_id: str, db: Session = Depends(get_db), who: Caller 
 
 @router.post("/assessments/{assessment_id}/members")
 def set_member(assessment_id: str, body: MemberIn, db: Session = Depends(get_db),
-               who: Caller = Depends(access.account_staff)):
+               who: Caller = Depends(access.staff)):
     """Add a member or change their role. Admins: any role, on any assessment, including assigning the owner of an
     existing one. Owners: graders only. Only an owner grants a grader the right to publish; an admin may only revoke
     it. Left out, `can_publish` keeps its current value for an existing grader (False for a new one)."""
@@ -411,7 +409,7 @@ def set_member(assessment_id: str, body: MemberIn, db: Session = Depends(get_db)
 
 @router.delete("/assessments/{assessment_id}/members/{user_id}")
 def remove_member(assessment_id: str, user_id: str, db: Session = Depends(get_db),
-                  who: Caller = Depends(access.account_staff)):
+                  who: Caller = Depends(access.staff)):
     a = _for_members(db, who, assessment_id, MANAGE)
     member = db.query(m.AssessmentMember).filter_by(assessment_id=a.id, user_id=_u(user_id)).first()
     if member is None:
@@ -429,11 +427,8 @@ def remove_member(assessment_id: str, user_id: str, db: Session = Depends(get_db
 @router.get("/students/me/results")
 def my_results(db: Session = Depends(get_db), who: Caller = Depends(access.student)):
     """Only PUBLISHED (faculty-finalised) results, with final marks -- never AI-proposed marks. A student account sees
-    the record linked to it at registration; the student key, the roll number in X-Student-Roll."""
-    if who.is_key:
-        st = db.query(m.Student).filter_by(roll_key=m.roll_key(who.roll_no)).first()
-    else:
-        st = db.query(m.Student).filter_by(user_id=who.user.id).first()
+    the record linked to it at registration, never one named in the request."""
+    st = db.query(m.Student).filter_by(user_id=who.user.id).first()
     if st is None:
         return []
     out = []

@@ -1,8 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import {
-  admin, evaluatedSheet, invited, ownedAssessment, reviewAllAs, signIn, signInOnPage,
+  admin, evaluatedSheet, invited, ownedAssessment, ownerlessAssessment, reviewAllAs, signIn, signInOnPage,
 } from "./accounts-support";
-import { ACCOUNT_PASSWORD, ADMIN_EMAIL, ADMIN_PASSWORD, alerts, API_URL, approvedAssessment, reviewUrl, unique } from "./support";
+import { ACCOUNT_PASSWORD, ADMIN_EMAIL, ADMIN_PASSWORD, alerts, API_URL, reviewUrl, unique, test } from "./support";
 
 test("an admin invites a faculty member, who registers from the link and owns what they create", async ({ browser }) => {
   const adminPage = await (await browser.newContext()).newPage();
@@ -52,7 +52,7 @@ test("each faculty account sees only its own assessments; another's page is not 
   const alice = await invited(browser, head, "faculty");
   const bob = await invited(browser, head, "faculty");
   const mine = await ownedAssessment(alice);
-  const keyMade = await approvedAssessment(head.context.request); // created with the shared key: nobody owns it
+  const keyMade = await ownerlessAssessment(browser, head); // as one from before accounts: nobody owns it
 
   const page = await bob.page();
   await page.goto("/faculty/workflow");
@@ -148,7 +148,7 @@ test("students see only their own published result, through their account", asyn
 test("admins assign owners but see no answer sheets or marks", async ({ browser }) => {
   const head = await admin(browser);
   const prof = await invited(browser, head, "faculty", { name: "Prof Later" });
-  const old = await approvedAssessment(head.context.request); // as if from before accounts
+  const old = await ownerlessAssessment(browser, head); // as if from before accounts
 
   const page = await head.page();
   await page.goto(`/faculty/workflow/${old.id}`);
@@ -180,7 +180,7 @@ test("deactivation and sign-out end access at once", async ({ browser }) => {
   await adminPage.getByTestId(`user-${prof.email}`).getByRole("button", { name: "Deactivate" }).click();
   await expect(adminPage.getByTestId(`user-${prof.email}`)).toContainText("deactivated");
   await page.reload();
-  await expect(alerts(page).first()).toContainText("Not authorised");
+  await expect(alerts(page).filter({ hasText: "Not signed in" }).first()).toBeVisible();
   expect((await prof.context.request.get(`${API_URL}/auth/me`)).status()).toBe(401);
 
   const other = await signIn(browser, ADMIN_EMAIL, ADMIN_PASSWORD);

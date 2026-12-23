@@ -24,12 +24,13 @@ def test_an_answer_sheet_for_r001_goes_to_the_student_on_record_as_R001(env):
 
 
 def test_published_results_are_found_whatever_the_case_of_the_roll_number(env):
+    """The student account is linked to R001; the sheet was uploaded as r001."""
     aid = setup_assessment(env)
-    d = run(env, submit(env, aid, roll="R001"))
+    d = run(env, submit(env, aid, roll="r001"))
     for r in d["responses"]:
         env.post(f"/responses/{r['id']}/review", json={"action": "ACCEPT"}, headers=F)
     assert env.post(f"/submissions/{d['id']}/publish", headers=F).status_code == 200
-    assert len(env.get("/students/me/results", headers={**S, "X-Student-Roll": "r001"}).json()) == 1
+    assert len(env.get("/students/me/results", headers=S).json()) == 1
 
 
 @pytest.mark.parametrize("field, value", [("roll_no", "R\x00001"), ("roll_no", "R\n001"), ("student_name", "As\x00ha")])

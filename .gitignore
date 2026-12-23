@@ -111,3 +111,7 @@ storage/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Local demonstration (scripts/demo.sh): demo database files are covered by *.db above
+demo_assets/
+demo_storage/

@@ -30,12 +30,10 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 
 | Risk | Measure | Where |
 | --- | --- | --- |
-| Students holding or guessing the faculty key; published example keys in use | 503 while the role keys are unset, shorter than 32 characters, guessable, repetitive, or equal or similar to each other. Reason logged at startup, without the key | `api/auth.py` |
-| Unlimited key guessing | 20 wrong keys per minute and network address, then 429. Keys that already worked there keep working | `api/auth_throttle.py` |
-| Stray space in a configured key refused every request | Surrounding spaces ignored on both sides | `api/auth.py` |
+| Shared faculty and student keys: one leaked key exposed a whole role, and a student key read any roll number's results | Removed: individual accounts only. A request with only an `Authorization` header is refused with 401; `FACULTY_API_KEY` and `STUDENT_API_KEY` still set in `.env` are named in a startup warning (never their values) and open nothing | `api/access.py`, `main.py`, `tests/test_keys_removed.py` |
 | Tests ran with the developer's real keys, because a service loaded `.env` again | One loader that respects `SNAPTIX_SKIP_DOTENV` | `project_env.py` |
-| Non-ASCII key caused HTTP 500 | Compared as bytes; HTTP 401 | `api/auth.py` |
-| Request bodies were read completely before the key was checked | Every writing request is refused with 401 before its body is read; HTTP 413 above twice `MAX_UPLOAD_MB` (at least 2 MB) | `http_limits.py` |
+| Non-ASCII `Authorization` header caused HTTP 500 | HTTP 401 | `api/access.py` |
+| Request bodies were read completely before the caller was checked | Every writing request without a staff session and its CSRF token is refused before its body is read; HTTP 413 above twice `MAX_UPLOAD_MB` (at least 2 MB) | `http_limits.py` |
 | Small PDF declaring a huge page (a 188-byte file used about 2 GB) | Render scale reduced to stay within the OCR image limits | `services/document_worker.py` |
 | Rare image formats, where most Pillow advisories are | Only JPEG, PNG and WebP are decoded | `services/ocr_service.py` |
 | DOCX that unpacks to a huge size | Refused above 100 MB unpacked | `services/ingestion_service.py` |
@@ -57,10 +55,9 @@ repository.
 
 ## Individual accounts
 
-Being added in five pull requests, replacing the role keys (progress: [accounts-roadmap.md](accounts-roadmap.md)). Login,
-invitations, registration, administration and per-assessment access exist. Every workflow route accepts a session or
-a role key; **the role keys keep their full, unscoped access until they are removed in the fifth step**, so everything
-above about them still applies to anyone who holds one.
+Every protected route needs an individual account's session; the shared role keys were removed (history:
+[accounts-roadmap.md](accounts-roadmap.md)). There is no fallback: no session means 401, whatever else the request
+carries.
 
 | Risk | Measure | Where |
 | --- | --- | --- |
@@ -73,7 +70,7 @@ above about them still applies to anyone who holds one.
 | Another site reading responses with the user's cookie | CORS sends `Access-Control-Allow-Credentials` only with an origin that is exactly one of `CORS_ORIGINS` (scheme, host and port; lower case; no path, no wildcard). `*`, wildcard hosts, paths and other malformed entries are ignored with a warning at startup, never widened. Default: `http://localhost:3000,http://localhost:8000` | `origins.py`, `main.py`, `tests/test_cors.py` |
 | A script in the page reading the session or codes | The frontend never sees the cookie (HttpOnly) and keeps the CSRF token in memory only. Invitation and reset links carry the code in the `#code=` fragment, which is not sent to any server, and the page removes it from the address bar and history as soon as it is read. Codes are shown once and never stored in the browser | `frontend/app/lib/session.ts` |
 | Session fixation, sessions that never end | New token at every login, the earlier one revoked; 2 hours idle, 12 hours at most; logout revokes on the server; a password change ends every session, the one used included, and issues a new cookie; a deactivated account's sessions stop at once | `services/sessions.py` |
-| Requests read before any check | `/auth/*` bodies limited to 8 KiB; every other writing request needs the faculty key, or a faculty or admin session with its CSRF token and an allowed Origin, before its body is read | `http_limits.py` |
+| Requests read before any check | `/auth/*` bodies limited to 8 KiB; every other writing request needs a faculty or admin session with its CSRF token and an allowed Origin before its body is read | `http_limits.py` |
 | A route with no access rule | Every route is listed with its rule, and each rule is tested by calling the route | `tests/test_route_policies.py` |
 | Self-registration, chosen roles or roll numbers | Registration needs a single-use invitation; role and roll number come from it, never from the request | `services/invitations.py` |
 | One code used twice, one roll number claimed twice | Codes consumed and roll numbers linked by compare-and-set updates, backed by unique indexes; tested with simultaneous requests | `services/invitations.py` |
@@ -84,11 +81,10 @@ above about them still applies to anyone who holds one.
 | One faculty member reading or changing another's assessment (IDOR) | Every route that takes an assessment, submission, response or subquestion id resolves it to its assessment and checks the caller's membership there; non-members get 404, as for an id that does not exist. Ids in the URL, form or body grant nothing | `api/access.py`, `tests/test_assessment_access.py` |
 | Graders exceeding their role | Graders view, process, evaluate and review; publishing needs `can_publish`, which only an owner of the assessment grants (an admin may revoke it, never grant it); materials, answer-sheet uploads and members need ownership. Every membership and permission change is audited with the value before and after | `api/access.py`, `api/assessments.py` |
 | Admins reading student work | Admins manage accounts and members but are not members, so they get 404 on answer sheets and marks. An admin who adds themselves as a member is in the audit log | `api/access.py`, `api/assessments.py` |
-| Guessing ownership for existing data | Nothing is assigned automatically: an assessment created before accounts, or with the faculty key, has no owner until an admin assigns one (audited) | `api/assessments.py` |
-| Shared key handing out access | Membership changes need an admin or owner account; the faculty key is refused | `api/access.py` |
+| Guessing ownership for existing data | Nothing is assigned automatically: an assessment created before accounts (with the former shared key) has no owner until an admin assigns one (audited) | `api/assessments.py` |
 | A student reading another student's results | A student account sees only the student record linked to it at registration; `X-Student-Roll` is ignored | `api/assessments.py` |
-| Free-text assessment ids on the older routes | With an account, `/handwritten`, `/evaluation` and `/materials` need the id of a real assessment the caller belongs to; `/handwritten/evaluate` and material approval need ownership, because they write approved material that later evaluations retrieve; every question sent must belong to the checked assessment | `api/handwritten.py`, `api/materials.py`, `api/evaluation.py` |
-| Evaluation traces shared between faculty | Each trace records its creator and assessment; it is shown only to its creator and the assessment's members. The key sees only key traces, accounts never see them | `services/orchestrator_service.py`, `api/evaluation.py` |
+| Free-text assessment ids on the older routes | `/handwritten`, `/evaluation` and `/materials` need the id of a real assessment the caller belongs to; `/handwritten/evaluate` and material approval need ownership, because they write approved material that later evaluations retrieve; every question sent must belong to the checked assessment | `api/handwritten.py`, `api/materials.py`, `api/evaluation.py` |
+| Evaluation traces shared between faculty | Each trace records its creator and assessment; it is shown only to its creator and the assessment's members; a trace stored without an owner, to nobody | `services/orchestrator_service.py`, `api/evaluation.py` |
 | Claimed reviewer names | For accounts, the reviewer and audit actor are the account (id and name); `X-Reviewer` is ignored. Names stay as historical snapshots | `services/audit.py`, `services/review_service.py` |
 
 Weak passwords are refused: fewer than 15 characters, more than 128, common or repetitive, or containing the user's name
@@ -106,24 +102,21 @@ as snapshots of who acted then. Both columns have a foreign key to `users`, so a
 accounts are deactivated, never deleted (no route deletes one), and ids are random UUIDs, so an id is never reused.
 Audit rows and reviews are never deleted or updated by the application.
 
-Not yet done: the frontend login, and removal of the role keys.
-
 ## Remaining risks
 
-- **Shared role keys.** Anyone with the student key can read any roll number's published results, and reviewer names
-  are self-declared. One leaked key exposes the whole role, and keys can only be changed by editing the environment.
-- **Keys in `localStorage`.** Any script injected into the frontend could read them. The Content Security Policy does
-  not restrict scripts.
-- **Rate limiting covers wrong keys only.** Uploads and paid Gemini calls are not throttled. The counters are per process and
-  in memory. Everyone behind one address shares the limit, so one person there can block *new*
-  sign-ins for as long as they keep trying wrong keys.
+- **No email, SSO or multi-factor sign-in.** Invitation and reset codes are handed over by whoever creates them, so
+  that channel must be private. A stolen password works until it is changed or the account is deactivated.
+- **A script injected into the frontend could act as the signed-in user.** It cannot read the HttpOnly cookie, but it
+  could send requests with it. The Content Security Policy does not restrict scripts.
+- **Rate limiting covers wrong passwords and codes only.** Uploads, membership changes and paid Gemini calls are not
+  throttled. The counters are per process and in memory. Everyone behind one address shares the address limit, so one
+  person there can delay *new* sign-ins for as long as they keep trying wrong passwords.
   Uvicorn trusts `X-Forwarded-For` from 127.0.0.1, so programs on the server itself can avoid the limit; behind a proxy on
   another host, set `--forwarded-allow-ips`, or all users count as one address.
 - Accepted uploads are held in memory.
 - **Pillow and PaddleOCR run inside the API process**, so a bug in them would affect the whole server. PDF and DOCX parsers run
   in a child process, but with the same user rights: it limits time and memory, not file or network access. On Windows only
   the time limit applies.
-- **The key check is a set of simple rules**, not proof of randomness: generate keys, do not invent them.
 - **Git history is public and permanent.** A file that is cleaned or deleted later stays readable in earlier commits and clones.
 - Text containing a NUL character in an assessment title or file name is answered with HTTP 500 on PostgreSQL (generic
   message, nothing is stored).
@@ -141,7 +134,7 @@ Files are created readable by every account on the computer. On a shared or mult
 Linux, from the repository root):
 
 ```bash
-chmod 600 .env                    # keys
+chmod 600 .env                    # Gemini key, database password
 chmod 600 snaptix_dev.db          # names, answers and marks
 chmod -R go-rwx storage           # uploaded answer sheets
 ls -l .env snaptix_dev.db         # expected: -rw-------
@@ -154,16 +147,18 @@ but an ignored file can still be added with `git add -f`. Photos contain the pla
 ## Before any deployment
 
 1. Serve frontend and API over HTTPS behind a reverse proxy with rate limits and a request size limit.
-2. Use long random keys and set `CORS_ORIGINS` to the exact frontend origin (never `*`).
+2. Set `CORS_ORIGINS` to the exact frontend origin (never `*`), keep `SESSION_COOKIE_SECURE=true`, and delete any
+   leftover `FACULTY_API_KEY` and `STUDENT_API_KEY` from `.env`.
 3. Set a new PostgreSQL password, a Qdrant API key and a fixed Qdrant version; keep both off public networks.
 4. Run the API as an unprivileged user with a memory limit, and only one Uvicorn worker.
 5. Restrict access to `STORAGE_DIR`, backups and `.env` (`chmod 600 .env`).
 6. Block `/docs` and `/openapi.json` at the proxy.
 
+The full checklist, with backups and restores: [deployment.md](deployment.md).
+
 ## Larger changes, proposed separately
 
-- Per-user accounts or institutional single sign-on, with each student bound to their own roll number. This is needed
-  before real results are published.
-- Server-side sessions in `HttpOnly` cookies instead of keys in `localStorage`, and a nonce-based script policy.
+- Institutional single sign-on and multi-factor sign-in; sending invitation and reset codes by email.
+- A nonce-based script policy.
 - A worker service without file and network access for parsing files and OCR.
 - A hashed Python lockfile and scheduled dependency audits in CI.

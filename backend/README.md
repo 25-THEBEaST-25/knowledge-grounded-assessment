@@ -42,11 +42,9 @@ shell take precedence. Start from the template:
 cp backend/.env.example .env
 ```
 
-Then set at least `GEMINI_API_KEY`, `FACULTY_API_KEY` and `STUDENT_API_KEY`. Generate long random keys, for example:
-
-```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-```
+Then set at least `GEMINI_API_KEY` and `DATABASE_URL`, and `CORS_ORIGINS` if the frontend is not at
+`http://localhost:3000`. Sign-in is by individual accounts (section 9); a `.env` from before accounts may still have
+`FACULTY_API_KEY` and `STUDENT_API_KEY`: delete both lines, they open nothing.
 
 **Alembic and `backend/scripts/demo_seed.py` do not read `.env`.** Export it into your shell before running them:
 
@@ -74,7 +72,8 @@ Never commit `.env`; it is ignored by `.gitignore`. Run `chmod 600 .env` so that
 | `QDRANT_URL` | unset | Unset means retrieval is reported `UNAVAILABLE` |
 | `QDRANT_API_KEY` | empty | Only for secured Qdrant deployments |
 | `QDRANT_COLLECTION` | `snaptix_approved_material` | Collection for approved-material vectors |
-| `FACULTY_API_KEY`, `STUDENT_API_KEY` | — | Role keys; protected endpoints return 503 if either is unset, weak, or equal or similar to the other (see section 9) |
+| `LOG_LEVEL` | `INFO` | Level of the application's own logs. `DEBUG` logs Gemini responses, which contain student answers: never with real data |
+| `SESSION_COOKIE_SECURE` | `true` | Keep `true`: the session cookie is `Secure` and `__Host-`. `false` only for a browser that refuses Secure cookies on plain `http://localhost` |
 | `STORAGE_DIR` | `./storage` | Root for uploaded files (relative to the working directory) |
 | `MAX_UPLOAD_MB` | `15` | Upload size limit; any request above twice this is refused with 413 |
 | `CONF_HIGH`, `CONF_REVIEW_RECOMMENDED`, `CONF_OCR_FLAG` | `0.90`, `0.75`, `0.80` | Provisional workflow confidence thresholds |
@@ -134,19 +133,14 @@ uvicorn backend.app.main:app --reload --port 8000
 | http://localhost:8000/redoc | ReDoc |
 | http://localhost:8000/openapi.json | OpenAPI schema |
 
-Swagger UI lists every endpoint and schema, but it cannot send the `Authorization` header to the protected
-routes (OpenAPI ignores header parameters named `Authorization`). Use the curl examples below or the frontend
-connection bar to call them.
+Swagger UI lists every endpoint and schema. The protected routes need a signed-in session and, for writes, its CSRF
+token: use the app, or the curl walkthrough in section 11.
 
 ### Optional: demo data
 
-```bash
-set -a; source .env; set +a
-python -m backend.scripts.demo_seed     # prints a [DEMO] assessment id; writes demo_assets/demo_answer_sheet.png
-```
-
-The demo assessment is created in `DRAFT` and must be approved. The answer sheet is synthetic **printed** text,
-not handwriting. Re-running reuses the existing demo assessment.
+Only on a separate demo database, never on real data: see [docs/DEMO.md](../docs/DEMO.md). `demo_seed` refuses any
+database whose name does not contain `demo`. It writes sample materials and a synthetic **printed** (not handwritten)
+answer sheet to `demo_assets/`, and with `--owner EMAIL` a `[DEMO]` assessment owned by that faculty account.
 
 ## 7. Gemini configuration
 
@@ -167,35 +161,22 @@ All Gemini calls go through `backend/app/services/evaluation_service.py` (`googl
 - `QDRANT_URL=:memory:` uses an in-process, non-persistent Qdrant (development only; lost on restart).
 - Approving an assessment (re-)indexes its approved material. To re-index after starting Qdrant, approve again.
 
-## 9. Authentication: faculty and student keys
+## 9. Accounts
 
-This is role-level API-key authentication, not per-user accounts.
+Every protected endpoint needs an individual account's session: the cookie set by `POST /auth/login` (or
+registration), and for writes its `X-CSRF-Token` header (from `/auth/me` or the login response) and, from a browser, an
+`Origin` listed in `CORS_ORIGINS`. Writes without them are refused before the body is read. There is no other way in:
+the shared `FACULTY_API_KEY` and `STUDENT_API_KEY` were removed, a request with only an `Authorization` header gets
+401, and the server logs a warning while either variable is still set in `.env` (delete them). `/`, `/health`, the API
+documentation and the sign-in, registration and reset routes are public. See
+[security.md](../docs/security.md#individual-accounts).
 
-| Role | Headers |
-| --- | --- |
-| Faculty | `Authorization: Bearer $FACULTY_API_KEY` and optionally `X-Reviewer: <name>` (recorded in reviews and audit rows) |
-| Student | `Authorization: Bearer $STUDENT_API_KEY` and `X-Student-Roll: <roll number>` |
+Roles: **admin** (accounts, invitations and who works on which assessment; no answer sheets or marks), **faculty**
+(their own assessments) and **student** (their own published results).
 
-- Missing or wrong key → 401. Spaces around a key are ignored.
-- Keys unset or weak → 503 on every protected endpoint (fail closed); the server log names the problem, never the key. A key
-  needs at least 32 characters, no guessable word (such as `faculty`, `student` or `change-me`) and no repetition, and the
-  two keys must not resemble each other. `secrets.token_urlsafe(32)` qualifies.
-- After 20 wrong keys in a minute from one network address → 429 with `Retry-After` (at most 60 seconds). A key that
-  already worked from that address in the last 12 hours keeps working.
-- All `/assessments`, `/submissions`, `/responses`, `/handwritten`, `/materials` and `/evaluation` routes need the
-  faculty key. `/students/me/results` needs the student key. `/` and `/health` are public.
-- The reviewer name and roll number are self-declared. Do not expose this setup to untrusted users.
+### Assessment members
 
-In the frontend, enter the keys in the connection bar on `/faculty/workflow` and `/student/workflow`.
-
-### Individual accounts (in progress)
-
-Accounts are being added in five steps; see [security.md](../docs/security.md#individual-accounts) and
-[accounts-roadmap.md](../docs/accounts-roadmap.md). Login, invitations, registration, administration and
-per-assessment access exist. Every endpoint below accepts a session as well as the role keys; the frontend still uses
-the keys until the next step.
-
-With a session, an account works only on assessments it is a member of:
+A faculty account works only on assessments it is a member of:
 
 | | Owner | Grader | Grader with `can_publish` | Admin, other faculty |
 | --- | --- | --- | --- | --- |
@@ -204,17 +185,18 @@ With a session, an account works only on assessments it is a member of:
 | Publish a result | yes | no (403) | yes | no (404) |
 | Upload material or answer sheets, edit, approve, add graders | yes | no (403) | no (403) | no (404) |
 
-A faculty account that creates an assessment becomes its owner. An assessment created with the faculty key, and every
-assessment from before accounts, has no owner until an admin assigns one with `POST /assessments/{id}/members`
+A faculty account that creates an assessment becomes its owner. An assessment from before accounts (made with the
+former shared key) has no owner until an admin assigns one with `POST /assessments/{id}/members`
 `{"email": "...", "role": "owner"}`. Owners add and remove graders and grant or revoke their right to publish; only
 admins assign, change or remove owners, and an admin may revoke a grader's right to publish but never grant it.
 Leaving out `can_publish` keeps a grader's current value. Every change is in the assessment's audit trail. Admins see the
 list of assessments and their members, but no answer sheet or mark. A student account sees the published results of the
-roll number linked to it at registration; the `X-Student-Roll` header is ignored for accounts.
+roll number linked to it at registration; nothing in the request (a roll number, a reviewer name) changes that.
 
-Writes with a session need the `X-CSRF-Token` header (from `/auth/me`) and are refused before the body is read without
-it. The older `/handwritten`, `/evaluation` and `/materials` routes need an `assessment_id` of an assessment the account
+The older `/handwritten`, `/evaluation` and `/materials` routes need an `assessment_id` of an assessment the account
 belongs to (see below).
+
+### The first admin, and invitations
 
 ```bash
 # after `alembic ... upgrade head`; asks for the password twice, never takes it as an argument
@@ -266,20 +248,18 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/assessments/{id}/audit` | Audit trail (`?limit=`, max 1000) |
 | GET | `/students/me/results` | Student: published results only |
 | GET | `/assessments/{id}/members` | Members, roles and publishing rights (members and admins) |
-| POST | `/assessments/{id}/members` | `{"email", "role": "owner" \| "grader", "can_publish"?}`: add or change (owner: graders, including publishing; admin: anyone, but cannot grant publishing). Accounts only, never the faculty key |
+| POST | `/assessments/{id}/members` | `{"email", "role": "owner" \| "grader", "can_publish"?}`: add or change (owner: graders, including publishing; admin: anyone, but cannot grant publishing) |
 | DELETE | `/assessments/{id}/members/{user_id}` | Remove a member (owner: graders; admin: anyone) |
 
 `kind` is one of `question_paper`, `model_answer`, `rubric`, `reference`, `notes`, `lecture_notes`, `pyq`.
 
 ### Standalone tools (earlier milestones, nothing stored in the database)
 
-With the faculty key these work as before. With a faculty account (not admins), each needs an assessment the account
-belongs to: `assessment_id` as a form field (`/ocr`, `/evaluate`, `/materials/ingest`) or JSON field (`/segment`,
+Each needs a faculty account (not admins) and an assessment the account belongs to: `assessment_id` as a form field (`/ocr`, `/evaluate`, `/materials/ingest`) or JSON field (`/segment`,
 `/evaluation/evaluate`, `/materials/approve`). OCR, segmentation and `/evaluation/evaluate` need grading rights;
 `/handwritten/evaluate`, `/materials/ingest` and `/materials/approve` need ownership, because they write approved
 material that later evaluations of that assessment retrieve. `/materials/types` needs only a faculty account. A trace
-from `/evaluation/trace` is shown only to the account that created it and to members of its assessment; traces made
-with the key, only with the key.
+from `/evaluation/trace` is shown only to the account that created it and to members of its assessment.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -295,12 +275,19 @@ with the key, only with the key.
 
 ## 11. Workflow walkthrough with curl
 
-Uses the demo files from `demo_seed` and assumes `.env` has been exported (`set -a; source .env; set +a`).
-`?sync=true` runs processing and evaluation in the request instead of in the background.
+Signed in as a faculty account, with a cookie file only you can read; the password is typed, not stored or shown.
+Uses the demo answer sheet from `demo_seed`. `?sync=true` runs processing and evaluation in the request instead of in
+the background.
 
 ```bash
 API=http://localhost:8000
-F=(-H "Authorization: Bearer $FACULTY_API_KEY" -H "X-Reviewer: Dr Example")
+JAR=$(mktemp)  # the session cookie; delete it afterwards
+read -rp "Faculty email: " EMAIL; read -rsp "Password: " PASSWORD; echo
+CSRF=$(python3 -c 'import json,sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' "$EMAIL" "$PASSWORD" |
+  curl -s -c "$JAR" -H 'Content-Type: application/json' --data-binary @- $API/auth/login |
+  python3 -c 'import sys,json; print(json.load(sys.stdin)["csrf_token"])')
+unset PASSWORD
+F=(-b "$JAR" -H "X-CSRF-Token: $CSRF")
 
 # 1-3. Create, upload materials, approve
 AID=$(curl -s "${F[@]}" -H 'Content-Type: application/json' \
@@ -330,8 +317,10 @@ curl -s "${F[@]}" -H 'Content-Type: application/json' \
   -d '{"action":"MODIFY","final_marks":3,"comment":"Checked against the sheet."}' $API/responses/$RID/review
 curl -s "${F[@]}" -X POST $API/submissions/$SID/publish
 
-# 12. Student view
-curl -s -H "Authorization: Bearer $STUDENT_API_KEY" -H "X-Student-Roll: R001" $API/students/me/results
+# 12. Student view: sign in the same way as the student account linked to R001, then
+curl -s -b "$STUDENT_JAR" $API/students/me/results
+
+rm -f "$JAR"
 ```
 
 ## 12. Tests

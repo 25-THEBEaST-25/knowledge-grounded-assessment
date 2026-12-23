@@ -22,7 +22,7 @@ from backend.app.main import app
 from backend.app.services import (ocr_service, orchestrator, rag_service, review_service, submission_service as subs,
                                   text_evaluator)
 from backend.tests.assessment_helpers import GOOD_SHEET, FakeOCR, HashEmbedder, fake_llm_factory
-from backend.tests.auth_helpers import FACULTY_KEY, STUDENT_KEY
+from backend.tests.auth_helpers import sign_in
 from backend.tests.test_assessment_workflow import F, run, setup_assessment, submit
 
 PG_URL = os.getenv("SNAPTIX_TEST_POSTGRES_URL")
@@ -34,8 +34,6 @@ BLOCKED = 0.5  # seconds a thread must stay blocked to count as waiting on a row
 
 @pytest.fixture()
 def pg(tmp_path, monkeypatch):
-    monkeypatch.setenv("FACULTY_API_KEY", FACULTY_KEY)
-    monkeypatch.setenv("STUDENT_API_KEY", STUDENT_KEY)
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "store"))
     schema = f"t_{uuid.uuid4().hex[:12]}"
     admin = create_engine(PG_URL)
@@ -44,6 +42,8 @@ def pg(tmp_path, monkeypatch):
     engine = create_engine(PG_URL, connect_args={"options": f"-csearch_path={schema}"})
     set_engine(engine)
     m.Base.metadata.create_all(engine)
+    F.clear()
+    F.update(sign_in("faculty", name="Dr. Rao"))
     rag_service.set_rag(rag_service.RAG(client=QdrantClient(":memory:"), embedder=HashEmbedder(), collection="t"))
     ocr_service.set_ocr_backend(FakeOCR(GOOD_SHEET))
     ocr_service.clear_ocr_cache()

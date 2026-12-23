@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { alerts, createAssessment, MODEL_ANSWERS, QUESTION_PAPER, RUBRIC, signInFaculty, STUB_CORS, textFile, unique } from "./support";
+import { expect, type Page } from "@playwright/test";
+import { alerts, createAssessment, MODEL_ANSWERS, QUESTION_PAPER, RUBRIC, signInFaculty, STUB_CORS, textFile, unique, test } from "./support";
 
 test.beforeEach(({ page }) => signInFaculty(page));
 

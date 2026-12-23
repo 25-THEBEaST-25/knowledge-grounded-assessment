@@ -1,14 +1,10 @@
-"""The older /handwritten, /evaluation and /materials endpoints are faculty-only, like the
-database-backed workflow: no key, a wrong key, or the student key is rejected before any work runs."""
+"""The older /handwritten, /evaluation and /materials endpoints are for faculty accounts, like the database-backed
+workflow: no session, an old role key, a student or an admin session is refused before any work runs."""
 import pytest
-from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from backend.tests.auth_helpers import FACULTY_HEADERS, STUDENT_HEADERS, role_keys  # noqa: F401 (fixture)
-
-pytestmark = pytest.mark.usefixtures("role_keys")
-
-client = TestClient(app)
+from backend.tests.auth_helpers import deactivate, sign_in
+from backend.tests.test_assessment_workflow import F, env, setup_assessment  # noqa: F401 (throwaway database)
 
 LEGACY_ROUTES = [
     ("POST", "/handwritten/ocr"),
@@ -32,25 +28,27 @@ def test_every_legacy_route_is_covered():
 
 
 @pytest.mark.parametrize("method,path", LEGACY_ROUTES)
-@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong-key"}, STUDENT_HEADERS],
-                         ids=["no-key", "wrong-key", "student-key"])
-def test_legacy_routes_reject_non_faculty(method, path, headers):
-    r = client.request(method, path, headers=headers)
-    assert r.status_code == 401
+@pytest.mark.parametrize("caller,status", [("none", 401), ("old-key", 401), ("student", 403), ("admin", 403),
+                                           ("deactivated", 401)])
+def test_legacy_routes_refuse_everyone_but_faculty(env, method, path, caller, status):  # noqa: F811
+    headers = {"none": lambda: {}, "old-key": lambda: {"Authorization": "Bearer tf-Qm7xVb2LkR9sWc4HnZ8pYd3GjT6uEa"},
+               "student": lambda: sign_in("student"), "admin": lambda: sign_in("admin"),
+               "deactivated": lambda: sign_in("faculty")}[caller]()
+    if caller == "deactivated":
+        deactivate(headers)
+    assert env.request(method, path, headers=headers).status_code == status
 
 
-@pytest.mark.parametrize("method,path", LEGACY_ROUTES)
-def test_legacy_routes_fail_closed_when_auth_unconfigured(method, path, monkeypatch):
-    monkeypatch.delenv("FACULTY_API_KEY")
-    assert client.request(method, path, headers=FACULTY_HEADERS).status_code == 503
-
-
-def test_faculty_key_is_accepted():
-    assert client.get("/materials/types", headers=FACULTY_HEADERS).status_code == 200
-    r = client.post("/handwritten/segment", json={"text": "Q1. An answer"}, headers=FACULTY_HEADERS)
+def test_a_faculty_account_is_accepted(env):  # noqa: F811
+    assert env.get("/materials/types", headers=F).status_code == 200
+    aid = setup_assessment(env)
+    assert env.post("/handwritten/segment", json={"text": "Q1. An answer"}, headers=F).status_code == 422  # which one?
+    assert env.post("/handwritten/segment", json={"text": "Q1. An answer", "assessment_id": aid},
+                    headers=sign_in("faculty")).status_code == 404  # not a member
+    r = env.post("/handwritten/segment", json={"text": "Q1. An answer", "assessment_id": aid}, headers=F)
     assert r.status_code == 200
     assert r.json()["segments"][0]["question_id"] == "Q1"
 
 
-def test_health_stays_public():
-    assert client.get("/health").status_code == 200
+def test_health_stays_public(env):  # noqa: F811
+    assert env.get("/health").status_code == 200

@@ -1,7 +1,6 @@
 /**
- * The older tools (answer evaluation, material ingestion and approval) take an assessment id. With the shared key any
- * text works; with an account the server requires a real assessment the account belongs to (owner, or grader for
- * evaluation). The chosen assessment is remembered for this browser tab only; the server checks it on every request.
+ * The older tools (answer evaluation, material ingestion and approval) take an assessment id. The server requires a
+ * real assessment the account belongs to (owner, or grader for evaluation). The chosen assessment is remembered for this browser tab only; the server checks it on every request.
  */
 "use client";
 

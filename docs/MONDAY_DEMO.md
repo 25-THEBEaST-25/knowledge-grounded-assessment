@@ -1,21 +1,19 @@
 # Monday demo runbook (assessment module)
 
-> **Historical runbook, updated.** Written for an earlier Monday demo and kept for reference. The steps below
-> were corrected on 2026-12-15 for the current code: the root `.env` location and the mandatory faculty OCR
-> confirmation before evaluation. See [assessment-workflow.md](assessment-workflow.md) for the authoritative workflow.
+> **Historical runbook.** Written for an earlier demo, when access used shared role keys, which no longer exist. For a
+> demonstration now, with accounts and a separate demo database, follow [DEMO.md](DEMO.md). The talk track and the
+> answers to likely questions below still apply.
 
 ~8 minutes. One repeatable vertical slice. Rehearse it once the night before with the real stack.
 
 ## Pre-flight (do 30 min before, in this order)
 
-- [ ] `docker compose up -d` → Postgres and Qdrant healthy (`docker compose ps`).
-- [ ] Root `.env` (copied from `backend/.env.example`) has real `GEMINI_API_KEY`, `FACULTY_API_KEY`, `STUDENT_API_KEY`, `DATABASE_URL`, `QDRANT_URL`.
-- [ ] `set -a; source .env; set +a` (Alembic and `demo_seed` read the shell environment), then `alembic -c backend/alembic.ini upgrade head` → no errors.
-- [ ] Backend up: `http://localhost:8000/health` → `healthy`. Frontend: `http://localhost:3000/faculty/workflow`.
-- [ ] `python -m backend.scripts.demo_seed` → note the assessment id; `demo_assets/demo_answer_sheet.png` exists.
+- [ ] Root `.env` (copied from `backend/.env.example`) has a real `GEMINI_API_KEY`.
+- [ ] Demo database and accounts ready as in [DEMO.md](DEMO.md) (`scripts/demo.sh setup`, `admin`, `owner`); never the real database.
+- [ ] Backend up (`scripts/demo.sh backend`): `http://localhost:8000/health` → `healthy`. Frontend: `http://localhost:3000/login`.
 - [ ] First OCR request downloads PaddleOCR models and is slow: **upload the demo sheet once now** (as roll `WARMUP`), confirm its OCR and evaluate it, so the live run is fast.
 - [ ] Have a real handwriting scan ready as a *second*, clearly labelled example. Do not hide how it performs.
-- [ ] Browser: faculty key saved in the connection bar; student key + roll `R001` ready in a second window.
+- [ ] Browsers: the faculty account signed in in one; the student account for roll `R001` in a second.
 - [ ] Internet/Gemini reachable. Fallback if not: show the review page of the pre-warmed WARMUP submission.
 
 ## Talk track
@@ -59,4 +57,4 @@
 | Corrected OCR text | Expected: the review page shows "OCR confirmation required". Click **Confirm OCR & evaluate** in the banner. |
 | Evaluation slow | Pre-warmed WARMUP submission's review page. |
 | `UNAVAILABLE` retrieval | Explain the banner; this *is* the graceful-degradation story. |
-| 401 | Re-enter the key in the connection bar. |
+| "Not signed in" | Sign in again: the session ended. |

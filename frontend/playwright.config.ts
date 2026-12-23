@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { ADMIN_EMAIL, ADMIN_PASSWORD, API_URL, FACULTY_KEY, STUDENT_KEY, WEB_URL } from "./e2e/support";
+import { ADMIN_EMAIL, ADMIN_PASSWORD, API_URL, WEB_URL } from "./e2e/support";
 
 /**
  * Browser tests: production frontend build + real FastAPI app on a throwaway SQLite database and storage folder.
@@ -24,8 +24,6 @@ export default defineConfig({
       env: {
         E2E_BACKEND_PORT: new URL(API_URL).port,
         E2E_FRONTEND_URL: WEB_URL,
-        E2E_FACULTY_KEY: FACULTY_KEY,
-        E2E_STUDENT_KEY: STUDENT_KEY,
         E2E_ADMIN_EMAIL: ADMIN_EMAIL,
         E2E_ADMIN_PASSWORD: ADMIN_PASSWORD,
       },
