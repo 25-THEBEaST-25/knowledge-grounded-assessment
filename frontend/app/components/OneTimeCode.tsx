@@ -1,15 +1,21 @@
 "use client";
 
 import { useState } from "react";
-import { codeLink } from "../lib/session";
+import { codeLink, type Delivery } from "../lib/session";
 
 /** A code the server shows once: with a link that fills it in, and a copy button. Hand it over privately. */
-export function OneTimeCode({ code, page, label }: { code: string; page: "register" | "reset-password"; label: string }) {
+const DELIVERY: Partial<Record<Delivery, string>> = {
+  emailed: "It was also emailed to the address on the invitation.",
+  failed: "Emailing it failed: hand it over yourself.",
+};
+
+export function OneTimeCode({ code, page, label, delivery }: { code: string; page: "register" | "reset-password"; label: string; delivery?: Delivery }) {
   const [copied, setCopied] = useState(false);
   const link = codeLink(page, code);
   return (
     <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm" data-testid="one-time-code">
       <p className="font-medium text-amber-900">{label}: shown only now</p>
+      {delivery && DELIVERY[delivery] && <p className="mt-1 text-xs font-medium text-amber-900" data-testid="code-delivery">{DELIVERY[delivery]}</p>}
       <p className="mt-1 text-xs text-amber-800">
         Give it to the person privately. It is stored only as a hash, so it cannot be shown again; revoke it and make a
         new one if it is lost.

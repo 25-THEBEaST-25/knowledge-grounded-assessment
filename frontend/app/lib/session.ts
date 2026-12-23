@@ -137,7 +137,7 @@ export function useAccount(): { me: Me | null; loading: boolean } {
 }
 
 export function homeFor(role: Role): string {
-  return role === "admin" ? "/admin" : role === "faculty" ? "/faculty/workflow" : "/student/workflow";
+  return role === "admin" ? "/admin" : role === "faculty" ? "/faculty/workflow" : "/student";
 }
 
 // ---------- account ----------
@@ -182,7 +182,11 @@ export interface Invite {
   expires_at: string;
   created_at: string;
   code?: string; // only in the answer to creating it, shown once
+  delivery?: Delivery; // only in that answer: whether it was also emailed
 }
+
+/** emailed | failed | not_configured (no SMTP) | no_email (no address to send to). */
+export type Delivery = "emailed" | "failed" | "not_configured" | "no_email";
 
 export interface UserRow {
   id: string;
@@ -221,7 +225,7 @@ export const accounts = {
   users: () => json<UserRow[]>("/auth/admin/users"),
   deactivate: (id: string) => json<UserRow>(`/auth/admin/users/${encodeURIComponent(id)}/deactivate`, { method: "POST" }),
   activate: (id: string) => json<UserRow>(`/auth/admin/users/${encodeURIComponent(id)}/activate`, { method: "POST" }),
-  resetCode: (id: string) => json<{ code: string; expires_at: string }>(
+  resetCode: (id: string) => json<{ code: string; expires_at: string; delivery?: Delivery }>(
     `/auth/admin/users/${encodeURIComponent(id)}/reset-code`, { method: "POST" }),
   assessments: () => json<AssessmentRow[]>("/assessments"),
   members: (assessmentId: string) => json<Member[]>(`/assessments/${encodeURIComponent(assessmentId)}/members`),

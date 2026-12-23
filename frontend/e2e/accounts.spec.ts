@@ -124,7 +124,7 @@ test("students see only their own published result, through their account", asyn
   await a.getByLabel("Password", { exact: true }).fill(ACCOUNT_PASSWORD);
   await a.getByLabel("Password again").fill(ACCOUNT_PASSWORD);
   await a.getByRole("button", { name: "Create account" }).click();
-  await expect(a).toHaveURL(/\/student\/workflow$/);
+  await expect(a).toHaveURL(/\/student$/);
   await expect(a.getByTestId("signed-in-as")).toContainText(rollA); // the form on record
   await expect(a.getByText("No published results yet")).toBeVisible();
 
@@ -133,7 +133,7 @@ test("students see only their own published result, through their account", asyn
   await owner.call("POST", `/submissions/${sidA}/publish`);
   await reviewAllAs(owner, sidB); // final, but not published
 
-  await a.reload();
+  await a.goto("/student/workflow");
   await expect(a.getByText(quiz.title)).toBeVisible();
   const bPage = await b.page();
   await bPage.goto("/student/workflow");

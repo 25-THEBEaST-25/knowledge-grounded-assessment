@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2, UserPlus } from "lucide-react";
 import { Card, CardBody, CardHeader } from "./ui/Card";
 import { OneTimeCode } from "./OneTimeCode";
-import { accounts } from "../lib/session";
+import { accounts, type Delivery } from "../lib/session";
 import { wf, type RosterRow, type StudentAccess } from "../lib/workflowApi";
 
 const input = "mt-1 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -36,7 +36,7 @@ export function StudentsCard({ assessmentId, owner }: { assessmentId: string; ow
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState<{ code: string; label: string } | null>(null);
+  const [code, setCode] = useState<{ code: string; label: string; delivery?: Delivery } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -80,7 +80,7 @@ export function StudentsCard({ assessmentId, owner }: { assessmentId: string; ow
 
   const invite = (roll: string) => run(async () => {
     const inv = await accounts.createInvite({ role: "student", roll_no: roll, assessment_id: assessmentId });
-    setCode({ code: inv.code ?? "", label: `Invitation for roll number ${inv.roll_no}` });
+    setCode({ code: inv.code ?? "", label: `Invitation for roll number ${inv.roll_no}`, delivery: inv.delivery });
   }, "Invitation created: give the code to the student.");
 
   return (
@@ -94,7 +94,7 @@ export function StudentsCard({ assessmentId, owner }: { assessmentId: string; ow
       <CardBody>
         {error && <p role="alert" className="mb-3 rounded-lg bg-rose-50 p-2 text-sm text-rose-700">{error}</p>}
         {note && <p role="status" className="mb-3 rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">{note}</p>}
-        {code && <div className="mb-3"><OneTimeCode code={code.code} page="register" label={code.label} /></div>}
+        {code && <div className="mb-3"><OneTimeCode code={code.code} page="register" label={code.label} delivery={code.delivery} /></div>}
         {rows === null || settings === null ? (
           error ? null : <p className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading…</p>
         ) : (

@@ -17,7 +17,7 @@ from backend.app import origins
 from backend.app.api import login_throttle
 from backend.app.db import models as m
 from backend.app.db.session import get_db
-from backend.app.services import audit, invitations, passwords, sessions
+from backend.app.services import audit, invitations, mailer, passwords, sessions
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Accounts"])
@@ -327,7 +327,26 @@ def create_invite(body: InviteIn, db: Session = Depends(get_db),
         db.rollback()
         raise _refusal(exc)
     db.commit()
-    return {**invitations.invite_view(inv), "code": code}
+    delivery = _deliver(db, cur.user, "invite", inv.id, inv.email,
+                        lambda: mailer.send_invitation(inv.email, code, inv.role, body.expires_in_hours))
+    return {**invitations.invite_view(inv), "code": code, "delivery": delivery}
+
+
+def _deliver(db: Session, actor: m.User, entity: str, entity_id, to: str | None, send) -> str:
+    """Email a code when SMTP is configured and there is an address: emailed | failed | not_configured | no_email.
+    The code is returned to the creator whatever happens, and it is never logged or audited."""
+    if not to:
+        return "no_email"
+    if not mailer.configured():
+        return "not_configured"
+    try:
+        send()
+        outcome = "emailed"
+    except mailer.MailError:
+        outcome = "failed"
+    audit.log(db, actor, f"{entity}.email_{outcome}", entity, entity_id, {})
+    db.commit()
+    return outcome
 
 
 @router.get("/invites")
@@ -392,4 +411,8 @@ def create_reset_code(user_id: str, db: Session = Depends(get_db),
     def change(uid):
         reset, code = invitations.create_reset(db, cur.user, uid)
         return {"user_id": str(uid), "code": code, "expires_at": sessions._aware(reset.expires_at).isoformat()}
-    return _admin_user_change(user_id, db, cur, change)
+    out = _admin_user_change(user_id, db, cur, change)
+    user = db.get(m.User, uuid.UUID(out["user_id"]))
+    out["delivery"] = _deliver(db, cur.user, "password_reset", user.id, user.email,
+                               lambda: mailer.send_reset(user.email, out["code"]))
+    return out

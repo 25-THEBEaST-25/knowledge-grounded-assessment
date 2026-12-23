@@ -6,6 +6,7 @@ load_project_env()
 
 import logging
 from contextlib import asynccontextmanager
+from functools import lru_cache
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -154,4 +155,43 @@ def root():
 
 @app.get("/health")
 def health():
+    """Liveness: the process answers. Does not touch the database."""
     return {"status": "healthy"}
+
+
+@lru_cache(maxsize=1)
+def _schema_head() -> str:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from backend.app.project_env import PROJECT_ROOT
+
+    cfg = Config(str(PROJECT_ROOT / "backend" / "alembic.ini"))
+    cfg.set_main_option("script_location", str(PROJECT_ROOT / "backend" / "alembic"))
+    return ScriptDirectory.from_config(cfg).get_current_head()
+
+
+@app.get("/health/ready")
+def ready():
+    """Readiness, for a load balancer or monitor: the database answers at the current schema revision and the storage
+    folder is writable. 503 otherwise. Says which check failed, never why in detail (that is in the log)."""
+    from sqlalchemy import text
+
+    from backend.app.services import storage
+
+    checks = {}
+    try:
+        with new_session() as db:
+            revision = db.execute(text("SELECT version_num FROM alembic_version")).scalar()
+        checks["database"] = "ok" if revision == _schema_head() else "schema_behind"
+    except Exception:  # noqa: BLE001 -- any failure means not ready; the detail goes to the log only
+        logger.exception("Readiness check: the database did not answer.")
+        checks["database"] = "unavailable"
+    try:
+        folder = storage.root()
+        checks["storage"] = "ok" if folder.is_dir() and os.access(folder, os.W_OK) else "unavailable"
+    except OSError:
+        logger.exception("Readiness check: the storage folder is not usable.")
+        checks["storage"] = "unavailable"
+    ok = all(v == "ok" for v in checks.values())
+    return JSONResponse({"status": "ready" if ok else "not_ready", "checks": checks}, status_code=200 if ok else 503)

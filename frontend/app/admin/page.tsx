@@ -7,7 +7,7 @@ import { AppShell } from "../components/AppShell";
 import { MembersPanel } from "../components/MembersPanel";
 import { OneTimeCode } from "../components/OneTimeCode";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
-import { accounts, useAccount, type AssessmentRow, type Invite, type UserRow } from "../lib/session";
+import { accounts, useAccount, type AssessmentRow, type Delivery, type Invite, type UserRow } from "../lib/session";
 
 const input = "mt-1 block rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const small = "rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50";
@@ -20,7 +20,7 @@ export default function AdminPage() {
   const [assessments, setAssessments] = useState<AssessmentRow[]>([]);
   const [open, setOpen] = useState<string>("");
   const [error, setError] = useState("");
-  const [shown, setShown] = useState<{ code: string; page: "register" | "reset-password"; label: string } | null>(null);
+  const [shown, setShown] = useState<{ code: string; page: "register" | "reset-password"; label: string; delivery?: Delivery } | null>(null);
   const [form, setForm] = useState({ role: "faculty" as "faculty" | "student", email: "", roll_no: "", hours: 72 });
 
   const load = useCallback(async () => {
@@ -62,7 +62,7 @@ export default function AdminPage() {
     <AppShell role="admin" title="Administration" subtitle="Accounts, invitations and who works on which assessment. Every change is in the audit log.">
       <div className="mx-auto max-w-6xl space-y-6">
         {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
-        {shown && <OneTimeCode code={shown.code} page={shown.page} label={shown.label} />}
+        {shown && <OneTimeCode code={shown.code} page={shown.page} label={shown.label} delivery={shown.delivery} />}
 
         <Card>
           <CardHeader title="Invite someone" subtitle="Nobody can register without an invitation. Students are invited for one roll number." />
@@ -78,7 +78,7 @@ export default function AdminPage() {
                     ...(form.email.trim() ? { email: form.email.trim() } : {}),
                     ...(form.role === "student" ? { roll_no: form.roll_no.trim() } : {}),
                   });
-                  setShown({ code: inv.code ?? "", page: "register", label: `Invitation for ${inv.email ?? inv.roll_no ?? inv.role}` });
+                  setShown({ code: inv.code ?? "", page: "register", label: `Invitation for ${inv.email ?? inv.roll_no ?? inv.role}`, delivery: inv.delivery });
                   setForm({ ...form, email: "", roll_no: "" });
                 });
               }}
@@ -148,7 +148,7 @@ export default function AdminPage() {
                       {u.is_active && (
                         <button type="button" className={small} onClick={() => run(async () => {
                           const r = await accounts.resetCode(u.id);
-                          setShown({ code: r.code, page: "reset-password", label: `Password reset code for ${u.email}` });
+                          setShown({ code: r.code, page: "reset-password", label: `Password reset code for ${u.email}`, delivery: r.delivery });
                         })}>Reset code</button>
                       )}
                     </td>

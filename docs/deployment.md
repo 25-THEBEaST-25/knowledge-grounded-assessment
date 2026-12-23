@@ -18,6 +18,27 @@ restores, logging, and the checklist that must be complete first.
 | Vectors | Qdrant (optional) | Rebuilt from approved material by approving again |
 | AI | Google Gemini (`GEMINI_API_KEY`) | Answer text is sent to Google: check this against institutional policy |
 
+### With Docker Compose (one server)
+
+`deploy/` has images for the API and the frontend, and `deploy/compose.yml` runs them with PostgreSQL 17, Qdrant
+(with an API key), and Caddy for HTTPS. Only Caddy publishes ports (80 and 443).
+
+```bash
+cp deploy/production.env.example deploy/production.env && chmod 600 deploy/production.env   # fill it in
+docker compose -f deploy/compose.yml --env-file deploy/production.env up -d --build postgres
+docker compose -f deploy/compose.yml --env-file deploy/production.env run --rm backend \
+  alembic -c backend/alembic.ini upgrade head                   # a new, empty database only; see "First start"
+docker compose -f deploy/compose.yml --env-file deploy/production.env run --rm -it backend \
+  python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"
+docker compose -f deploy/compose.yml --env-file deploy/production.env up -d --build
+```
+
+- The API image is `linux/amd64` (PaddlePaddle 3.3.1 has no Linux ARM wheel). On an ARM computer it runs under
+  emulation, slowly.
+- The API never migrates by itself, and its start runs the preflight check first: it refuses to start on a database
+  behind the current revision.
+- `.dockerignore` keeps `.env`, databases, uploaded files and backups out of the images.
+
 ## Configuration
 
 Copy `backend/.env.example` to `.env` at the repository root and set at least the values below. Keep `.env` readable
@@ -53,7 +74,8 @@ The proxy should:
 - pass the client address, and only then start Uvicorn with `--forwarded-allow-ips=<proxy address>`, so login limits
   count real addresses instead of the proxy's.
 
-Untested example for nginx (API host only):
+`deploy/Caddyfile` (used by `deploy/compose.yml`) does all of this except per-address rate limits, with certificates
+from Let's Encrypt (`CADDY_TLS=<your email>`). For nginx instead, an untested example (API host only):
 
 ```nginx
 server {
@@ -108,58 +130,88 @@ page: have their owner decide those marks with Modify and a comment.
 
 ## Backups
 
-Back up three things together, and keep `.env` (it has the Gemini key and the database password) separately and
-encrypted. Qdrant needs no backup: approving an assessment again rebuilds its vectors.
-
-**PostgreSQL** (with the Docker Compose service; `pg_dump` works the same against any server):
+`scripts/backup.sh` backs up the database and the uploaded files together, then proves the backup restores:
 
 ```bash
-docker compose exec -T postgres pg_dump -U snaptix -Fc snaptix > snaptix-$(date +%F).dump
+scripts/backup.sh                          # to ~/snaptix-backups/<UTC time>/ (or BACKUP_DIR), then verified
+scripts/backup.sh --dest /srv/backups --keep 14    # keep the newest 14 made by the tool; others are never touched
+scripts/backup.sh verify ~/snaptix-backups/2026-12-23_141353   # check an existing backup again
 ```
 
-**SQLite** (development or demonstrations; safe while the API runs). Keep backups outside the repository:
+Each backup folder (mode 700, files 600) holds:
+- `database.sqlite3` (SQLite, through the online backup API, safe while the API runs) or `database.dump`
+  (PostgreSQL, `pg_dump --format=custom`);
+- `storage.tar.gz` (`STORAGE_DIR`);
+- `manifest.json`, which records the schema revision, the row count and a content fingerprint of every table, the
+  SHA-256 of every stored file, and the SHA-256 of both backup files. It holds no row values and no password.
+
+For PostgreSQL the dump and the fingerprints are taken in one snapshot, so a busy server still verifies. The password
+reaches `pg_dump` through `PGPASSWORD`, never its command line.
+
+**Verify** restores into a scratch place and compares everything with the manifest. It reports a damaged or altered
+file, a missing or changed table, and a missing or changed stored file. SQLite is restored to a temporary copy. For
+PostgreSQL, set `RESTORE_CHECK_DATABASE_URL` to an **empty** scratch database: it is refused if it holds tables, and
+emptied again afterwards. The live database and `STORAGE_DIR` are never opened for writing.
+
+With Docker Compose (the API image has `pg_dump` 17):
 
 ```bash
-mkdir -p ~/snaptix-backups && chmod 700 ~/snaptix-backups
-sqlite3 snaptix_dev.db ".backup '$HOME/snaptix-backups/snaptix-$(date +%F_%H%M%S).db'"
-sqlite3 ~/snaptix-backups/snaptix-<time>.db "pragma integrity_check; select version_num from alembic_version;"
+docker compose -f deploy/compose.yml --env-file deploy/production.env exec backend python -m backend.scripts.backup create
 ```
 
-The check must print `ok` and the revision. A plain `cp` is also fine while the API is stopped.
+**On a schedule.** Run it daily, for example from cron: `15 2 * * * cd /srv/snaptix && scripts/backup.sh --keep 14
+>> /var/log/snaptix-backup.log 2>&1`. Copy the folders off the server, encrypted. Keep `.env` (it has the Gemini key
+and the database password) separately, encrypted. Qdrant needs no backup: approving an assessment again rebuilds its
+vectors.
 
-**Uploaded files:**
-
-```bash
-tar -czf storage-$(date +%F).tar.gz -C "$(dirname "$STORAGE_DIR")" "$(basename "$STORAGE_DIR")"
-```
-
-Backups contain names, answers and marks: restrict them (`chmod 600`), encrypt them when they leave the server, and
-decide how long to keep them.
+Backups contain names, answers and marks: restrict them, encrypt them when they leave the server, and decide how long
+to keep them.
 
 ## Restoring
 
-Always try a restore on a **scratch** database first, never over the live one.
+1. Run `scripts/backup.sh verify <folder>` first: it must pass.
+2. Restore to a **new** place, never over the live one:
 
 ```bash
+# SQLite: a copy
+cp <folder>/database.sqlite3 /srv/snaptix/restored.db
 # PostgreSQL: into a new, empty database
-docker compose exec -T postgres createdb -U snaptix snaptix_restore
-docker compose exec -T postgres pg_restore -U snaptix -d snaptix_restore --no-owner < snaptix-2026-12-23.dump
-
-# SQLite: a copy, opened only by a backend pointed at it
-cp snaptix-2026-12-23.db restored.db
-
-# Files: into an empty folder, then point STORAGE_DIR at it
-mkdir restored-storage && tar -xzf storage-2026-12-23.tar.gz -C restored-storage
+createdb -U snaptix snaptix_restored && pg_restore -U snaptix -d snaptix_restored --no-owner <folder>/database.dump
+# Files: into an empty folder
+mkdir /srv/snaptix/restored && tar -xzf <folder>/storage.tar.gz -C /srv/snaptix/restored   # gives restored/storage
 ```
 
-Check the restored copy (`alembic ... current`, sign in, open an assessment and an answer sheet), and only then switch
-`DATABASE_URL` and `STORAGE_DIR` to it. A restored database still has the sessions it had at backup time; they
-end by themselves within 12 hours. To end one account's sessions at once, an admin deactivates and reactivates it (this
-also revokes the open invitations and reset codes that account issued).
+3. Point a backend at the copy (`DATABASE_URL`, `STORAGE_DIR`), sign in, and open an assessment and an answer sheet.
+   Only then switch the live configuration to it.
+
+A restored database still has the sessions it had at backup time; they end by themselves within 12 hours. To end one
+account's sessions at once, an admin deactivates and reactivates it (this also revokes the open invitations and reset
+codes that account issued).
+
+## Email delivery of codes
+
+Without email, the person who creates an invitation or reset code hands it over themselves. Set `SMTP_HOST`,
+`SMTP_FROM` and `APP_URL` (the frontend's address) to also send:
+- an invitation, when it names an email address;
+- a reset code, to the account's address.
+
+The link carries the code in the URL fragment (`/register#code=...`), so it stays out of web server logs.
+
+- `SMTP_SECURITY=starttls` (default, port 587) or `ssl` (465). Certificates are verified. `none` is refused unless the
+  server is on the same computer.
+- `SMTP_USERNAME`, `SMTP_PASSWORD` if the server needs a login; `SMTP_TIMEOUT_SECONDS` (default 10).
+- The creator still sees the code once, with whether it was emailed. A failed email leaves the invitation usable.
+- Codes are never logged. The audit log records `invite.email_emailed` or `invite.email_failed`, without the code.
+
+Not tested against a real mail server yet.
 
 ## Health checks
 
-- `GET /health` returns `{"status": "healthy"}` when the API process is up (it does not query the database).
+- `GET /health` returns `{"status": "healthy"}` when the API process is up (liveness; no database query).
+- `GET /health/ready` returns 200 `{"status": "ready", ...}` only when the database answers at the current schema
+  revision and the storage folder is writable; otherwise 503 with which check failed (`database`: `unavailable` or
+  `schema_behind`; `storage`: `unavailable`). Details go to the log only. Point uptime monitoring here; the API image's
+  `HEALTHCHECK` uses it.
 - `python -m backend.scripts.preflight` checks the configuration, database, schema revision, storage folder and admin
   accounts without changing anything; exit code 0 means the API can start. Use it after every upgrade.
 
@@ -176,17 +228,20 @@ also revokes the open invitations and reset codes that account issued).
 
 None of these is verified yet.
 
-- [ ] Served over HTTPS, HTTP redirected, HSTS on; the API reachable only through the proxy.
+- [ ] Served over HTTPS, HTTP redirected, HSTS on; the API reachable only through the proxy (`deploy/compose.yml`
+  with Caddy does this; tried only on one computer with Caddy's internal certificates).
 - [ ] `CORS_ORIGINS` is exactly the frontend origin; `SESSION_COOKIE_SECURE=true`; no role keys left in `.env`.
 - [ ] PostgreSQL with a new password, not on a public network; Qdrant with an API key and a fixed version.
 - [ ] One Uvicorn worker, run as an unprivileged user with a memory limit; `--forwarded-allow-ips` set to the proxy.
-- [ ] Proxy limits: body size, per-address rate limits, `/docs` and `/openapi.json` blocked.
-- [ ] Backups run on a schedule, are encrypted, and a restore to a scratch database has been **tested**.
-- [ ] Invitation and reset codes have a private delivery channel (email is not built).
+- [ ] Proxy limits: body size and `/docs` blocked (in `deploy/Caddyfile`); per-address rate limits need a Caddy
+  plugin or another proxy (the API limits logins itself).
+- [ ] Backups (`scripts/backup.sh`) run on a schedule, are copied off the server encrypted, and `verify` passes on them.
+- [ ] Invitation and reset codes have a private delivery channel: SMTP configured and tried, or handed over in person.
 - [ ] At least two admin accounts, so losing one password does not lock everyone out.
 - [ ] Gemini use approved for student data; retention periods set for answer sheets, backups and logs.
 - [ ] `.env`, `STORAGE_DIR` and backups readable by the service account only.
 - [ ] A security review of the deployed system (not only the code), including the proxy and server.
 - [ ] `npm audit` and `pip-audit` clean on the deployed versions.
+- [ ] Uptime monitoring on `GET /health/ready`, and someone who is told when it fails.
 
 See also [security.md](security.md) for the measures in place and the remaining risks.
