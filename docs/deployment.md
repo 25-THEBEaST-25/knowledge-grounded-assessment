@@ -147,7 +147,9 @@ Each backup folder (mode 700, files 600) holds:
 
 `pg_dump` and `pg_restore` must be the server's major version (a newer `pg_dump` writes settings an older server
 refuses). The tool looks in `PG_BIN_DIR`, then `/usr/lib/postgresql/<version>/bin` and Homebrew's `postgresql@<version>`,
-then `PATH`, and stops with a clear message if none matches. For PostgreSQL the dump and the fingerprints are taken in one snapshot, so a busy server still verifies. The password
+then `PATH`, and stops with a clear message if none matches. Without client tools on the computer, when PostgreSQL
+runs in Docker: `scripts/pg-tools-from-container.sh <container> <folder>` makes wrappers that run the server's own
+tools, then `PG_BIN_DIR=<folder> scripts/backup.sh`. For PostgreSQL the dump and the fingerprints are taken in one snapshot, so a busy server still verifies. The password
 reaches `pg_dump` through `PGPASSWORD`, never its command line.
 
 **Verify** restores into a scratch place and compares everything with the manifest. It reports a damaged or altered

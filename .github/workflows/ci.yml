@@ -54,12 +54,13 @@ jobs:
           python -m pytest -q -rs backend/tests/test_evaluation_concurrency_postgres.py | tee /tmp/pg-tests.txt
           grep -qE "^12 passed" /tmp/pg-tests.txt
 
-      # The backup test restores a pg_dump: the client must be the server's major version (16 here).
-      - name: Install PostgreSQL 16 client tools
+      # The backup test restores a pg_dump, so the client must be the server's major version. The runner's own
+      # client follows the Ubuntu release (no 16 on 26.04): use the service container's tools, which are the server's.
+      - name: PostgreSQL client tools from the service container
         run: |
-          sudo apt-get install -y --no-install-recommends postgresql-client-16 \
-            || { sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client-16; }
-          /usr/lib/postgresql/16/bin/pg_dump --version
+          scripts/pg-tools-from-container.sh "${{ job.services.postgres.id }}" "$RUNNER_TEMP/pgbin"
+          "$RUNNER_TEMP/pgbin/pg_restore" --version
+          echo "PG_BIN_DIR=$RUNNER_TEMP/pgbin" >> "$GITHUB_ENV"
 
       - name: Run account and migration tests on PostgreSQL
         env:

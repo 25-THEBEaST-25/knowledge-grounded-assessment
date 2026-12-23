@@ -2,7 +2,6 @@
 live database nor STORAGE_DIR is changed. SQLite always; PostgreSQL when SNAPTIX_TEST_POSTGRES_URL is set and the
 PostgreSQL client tools (pg_dump, pg_restore) are installed."""
 import json
-import shutil
 import sqlite3
 import stat
 import uuid
@@ -118,8 +117,8 @@ def test_redacted_urls_hide_the_password():
     assert "s3cret" not in backup.redacted("postgresql+psycopg://snaptix:s3cret@db:5432/snaptix")
 
 
-@pytest.mark.skipif(not (PG_URL and shutil.which("pg_dump") and shutil.which("pg_restore")),
-                    reason="needs SNAPTIX_TEST_POSTGRES_URL and the PostgreSQL client tools")
+# With a PostgreSQL URL this must run: missing or mismatched client tools fail it (pg_tool raises), never skip it.
+@pytest.mark.skipif(not PG_URL, reason="needs SNAPTIX_TEST_POSTGRES_URL")
 def test_postgresql_backup_and_restore_check(tmp_path, monkeypatch):
     admin = sa.create_engine(PG_URL, isolation_level="AUTOCOMMIT")
     live_db, scratch_db = f"b_{uuid.uuid4().hex[:10]}", f"r_{uuid.uuid4().hex[:10]}"
