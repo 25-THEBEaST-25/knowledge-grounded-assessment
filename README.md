@@ -241,6 +241,21 @@ For the frontend, set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` only if the
 
 ## Running the backend and frontend
 
+**One command** (from the repository root, after the installation above):
+
+```bash
+scripts/start.sh          # checks the setup, then starts the API (:8000) and the app (:3000) in the background
+scripts/stop.sh           # stops both
+scripts/start.sh --demo   # the same on the separate demo database (docs/DEMO.md)
+```
+
+Then open **http://localhost:3000/login**. `start.sh` first runs `python -m backend.scripts.preflight`, which checks
+the virtual environment, packages, settings (by name, never their values), the database, its schema revision, the
+storage folder and whether an admin exists. It **never migrates** a database: if the schema is behind, it stops and
+shows the command, to run after a backup. Logs and process ids are in `.run/`.
+
+By hand, in two terminals:
+
 ```bash
 # Terminal 1: repository root
 source backend/.venv/bin/activate
@@ -268,7 +283,8 @@ python -m backend.app.cli create-admin --email you@college.edu --name "Your Name
 
 Faculty who create an assessment own it, and can add graders and invite the students whose answer sheets they hold.
 Details: [backend/README.md](backend/README.md#9-accounts). A whole demonstration on a separate database:
-[docs/DEMO.md](docs/DEMO.md). Deployment, backups and the production checklist: [docs/deployment.md](docs/deployment.md).
+[docs/DEMO.md](docs/DEMO.md). Backups, restores, deployment and the production checklist:
+[docs/deployment.md](docs/deployment.md).
 
 Sample materials and a synthetic printed-text answer sheet (not handwriting) for a demonstration are made by
 `backend.scripts.demo_seed`, which only runs on a database named as a demo one: see [docs/DEMO.md](docs/DEMO.md).
@@ -305,6 +321,9 @@ on every push and pull request to `main`.
 ## Known limitations
 
 - **Not production-ready.** SNAPTIX is a prototype for academic evaluation and demonstration.
+- **A failed AI evaluation can be accepted as 0.** When Gemini fails (`EVALUATOR_FAILED`), **Accept** records 0
+  marks, a rule meant for missing answers; an outage looks the same. Check flagged answers and use **Modify**, or
+  evaluate again, before publishing.
 - **Text answers only.** Only the TEXT evaluator exists. Diagram, mathematical, code and MCQ answers are routed to
   faculty as `NOT_IMPLEMENTED`; no marks are simulated for them.
 - **Handwriting accuracy is unvalidated.** No genuine handwriting set has been evaluated. The demo sheet is
@@ -344,7 +363,7 @@ backend/
   app/services/       Business logic (ingestion, OCR, RAG, orchestrator, evaluator, engine, review, audit)
   app/db/             SQLAlchemy models and session
   alembic/            Database migrations
-  scripts/            demo_seed.py
+  scripts/            demo_seed.py, preflight.py (startup checks)
   tests/              Backend test suite
 frontend/
   app/faculty/        Faculty portal (workflow/ is the live assessment workflow)
@@ -352,6 +371,7 @@ frontend/
   app/lib/            API clients, demo dataset, shared types
   app/components/     Shared UI
 docs/                 Architecture, workflow and demo documentation
+scripts/              start.sh, stop.sh, demo.sh
 docker-compose.yml    PostgreSQL + Qdrant for local development
 ```
 
@@ -364,7 +384,11 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [docs/handwriting-validation.md](docs/handwriting-validation.md) | Handwriting OCR and answer-mapping benchmark: dataset format, metrics, validation plan |
 | [backend/README.md](backend/README.md) | Backend setup, configuration, API, curl walkthrough, tests |
 | [frontend/README.md](frontend/README.md) | Frontend setup and route overview |
-| [docs/MONDAY_DEMO.md](docs/MONDAY_DEMO.md) | Demo runbook |
+| [docs/DEMO.md](docs/DEMO.md) | Demonstration on a separate demo database, all ten steps |
+| [docs/deployment.md](docs/deployment.md) | Configuration, HTTPS, moving older data, backups and restores, production checklist |
+| [docs/security.md](docs/security.md) | Security measures, accounts, remaining risks |
+| [docs/accounts-roadmap.md](docs/accounts-roadmap.md) | How individual accounts were introduced, and remaining debt |
+| [docs/MONDAY_DEMO.md](docs/MONDAY_DEMO.md) | Earlier demo runbook (historical; talk track still useful) |
 | `/roadmap` in the running app | Implemented vs. planned features |
 
 ---

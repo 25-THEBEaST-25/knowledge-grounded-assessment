@@ -13,11 +13,14 @@ audit and the measures below do **not** make it production-secure. See [Remainin
 | `nanoid`, `source-map-js` | 3.3.17, 1.2.1 | 3.3.20, 1.3.0 | Transitive advisories |
 | `cross-spawn`, `brace-expansion`, `minimatch`, `js-yaml`, `semver`, `zod`, `typescript-eslint` | see lockfile | see lockfile | Development tools only; never shipped to users |
 | `pillow` | 12.3.0 (`<13`) | 13.0.0 (`>=13,<14`) | Decodes uploaded images. 13.x needs Python 3.11 |
-| `pypdf` | 6.18.0 | 6.21.4 | Parses uploaded PDFs; first version with all fixes, without the 7.x major upgrade |
+| `pypdf` | 6.18.0, then 6.21.4 | 7.2.0 | Parses uploaded PDFs. 7.2.0 fixes GHSA-vxwm-8m4v-3m2w (memory use on crafted PDFs); the whole backend suite passes on it |
 | `pyasn1` | 0.6.4 (unpinned) | 0.6.5 (pinned) | Transitive, through `google-genai` |
 | `bcrypt`, `mlx`, `openvino`, `openvino-telemetry`, `packaging`, `wheel` | pinned | pins removed | Not imported by the application. Packages that need `packaging` still install it |
 
 React (19.2.4), FastAPI (0.141.1) and Starlette (1.3.1) had no reported advisories and were not changed.
+
+Open advisory (December 2026): Pillow 13.0.0 has GHSA-rr9w-vmjp-9cg9 (a crash in `ImageMath` division) with no fixed
+version yet. SNAPTIX never calls `ImageMath`, so it is not affected; upgrade when a fix is released.
 
 Repeat the audit:
 

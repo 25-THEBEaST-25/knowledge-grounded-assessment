@@ -86,9 +86,12 @@ are shown once: hand them over in person or through a private channel, since the
 ## Moving data from before accounts
 
 Data created with the shared keys keeps working, but nobody can open it until it has an owner. **Back up first**
-([below](#backups)). Then, with the backend stopped:
+([below](#backups)). Then, with the backend stopped (`scripts/stop.sh`):
 
-1. `alembic -c backend/alembic.ini upgrade head`. The account migrations (`0003` to `0005`) only add tables and
+1. Rehearse on a copy first: `cp` the backup to a scratch file, run
+   `DATABASE_URL=sqlite:////absolute/path/copy.db alembic -c backend/alembic.ini upgrade head` on it, and compare row
+   counts with the original. Then `alembic -c backend/alembic.ini upgrade head` on the real one
+   (`scripts/start.sh` refuses to start until this is done, and never runs it itself). The account migrations (`0003` to `0005`) only add tables and
    columns; nothing existing is changed or deleted. Check with `alembic ... current`: `0005 (head)`.
 2. Create the admin (`create-admin`) and start the backend.
 3. Invite each faculty member. On `/admin` → **Assessments and members**, make the right person **owner** of each
@@ -110,11 +113,15 @@ encrypted. Qdrant needs no backup: approving an assessment again rebuilds its ve
 docker compose exec -T postgres pg_dump -U snaptix -Fc snaptix > snaptix-$(date +%F).dump
 ```
 
-**SQLite** (development or demonstrations; safe while the API runs):
+**SQLite** (development or demonstrations; safe while the API runs). Keep backups outside the repository:
 
 ```bash
-sqlite3 snaptix_dev.db ".backup 'snaptix-$(date +%F).db'"
+mkdir -p ~/snaptix-backups && chmod 700 ~/snaptix-backups
+sqlite3 snaptix_dev.db ".backup '$HOME/snaptix-backups/snaptix-$(date +%F_%H%M%S).db'"
+sqlite3 ~/snaptix-backups/snaptix-<time>.db "pragma integrity_check; select version_num from alembic_version;"
 ```
+
+The check must print `ok` and the revision. A plain `cp` is also fine while the API is stopped.
 
 **Uploaded files:**
 
@@ -145,6 +152,12 @@ Check the restored copy (`alembic ... current`, sign in, open an assessment and 
 `DATABASE_URL` and `STORAGE_DIR` to it. A restored database still has the sessions it had at backup time; they
 end by themselves within 12 hours. To end one account's sessions at once, an admin deactivates and reactivates it (this
 also revokes the open invitations and reset codes that account issued).
+
+## Health checks
+
+- `GET /health` returns `{"status": "healthy"}` when the API process is up (it does not query the database).
+- `python -m backend.scripts.preflight` checks the configuration, database, schema revision, storage folder and admin
+  accounts without changing anything; exit code 0 means the API can start. Use it after every upgrade.
 
 ## Logs
 

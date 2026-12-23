@@ -160,7 +160,9 @@ backend/app/
   schemas/           Pydantic request/response models for the standalone endpoints
 backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirmation), 0003 (accounts), 0004 (invitations),
                      0005 (account ids on audit rows and reviews)
-backend/scripts/     demo_seed.py: creates a clearly labelled [DEMO] assessment
+backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
+                     preflight.py: startup checks (scripts/start.sh), changes nothing
+scripts/             start.sh / stop.sh (both servers, background), demo.sh, demo_env.sh
 backend/tests/       Backend tests (fakes for Gemini, OCR, embeddings; SQLite)
 frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e_server.py)
 ```

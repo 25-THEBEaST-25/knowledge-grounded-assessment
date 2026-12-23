@@ -123,8 +123,12 @@ added without rebuilding either table). Existing rows keep NULL and their name t
 ## 6. Start the backend
 
 ```bash
+python -m backend.scripts.preflight                 # optional: checks settings, database and schema; changes nothing
 uvicorn backend.app.main:app --reload --port 8000
 ```
+
+`scripts/start.sh` runs the check and then both the API and the frontend in the background; `scripts/stop.sh` stops
+them (see the root README).
 
 | URL | Purpose |
 | --- | --- |
