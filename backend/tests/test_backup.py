@@ -143,3 +143,24 @@ def test_postgresql_backup_and_restore_check(tmp_path, monkeypatch):
             c.execute(sa.text(f'DROP DATABASE IF EXISTS "{live_db}" WITH (FORCE)'))
             c.execute(sa.text(f'DROP DATABASE IF EXISTS "{scratch_db}" WITH (FORCE)'))
         admin.dispose()
+
+
+def _fake_tool(folder, name, version):
+    folder.mkdir(parents=True, exist_ok=True)
+    tool = folder / name
+    tool.write_text(f"#!/bin/sh\necho '{name} (PostgreSQL) {version}'\n")
+    tool.chmod(0o755)
+    return tool
+
+
+def test_pg_tools_must_match_the_server_version(tmp_path, monkeypatch):
+    """A newer pg_dump writes settings an older server refuses on restore: never mix versions silently."""
+    newer = _fake_tool(tmp_path / "17", "pg_dump", "17.2")
+    monkeypatch.setenv("PATH", str(newer.parent))
+    monkeypatch.delenv("PG_BIN_DIR", raising=False)
+    with pytest.raises(backup.BackupError, match=r"No pg_dump for PostgreSQL 16 .*found only .*\(17\)"):
+        backup.pg_tool("pg_dump", 16)
+    matching = _fake_tool(tmp_path / "16", "pg_dump", "16.6 (Ubuntu 16.6-1)")
+    monkeypatch.setenv("PG_BIN_DIR", str(matching.parent))
+    assert backup.pg_tool("pg_dump", 16) == str(matching)
+    assert backup.pg_tool("pg_dump", 17) == str(newer)

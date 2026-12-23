@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -116,13 +117,38 @@ def _pg_env(url: str) -> tuple[list[str], dict]:
     return args, env
 
 
+def _server_major(conn) -> int:
+    return int(conn.execute(sa.text("SHOW server_version_num")).scalar()) // 10000
+
+
+def pg_tool(name: str, server_major: int) -> str:
+    """The pg_dump/pg_restore whose major version is the server's. A newer pg_dump writes settings an older server
+    rejects on restore (e.g. 17's transaction_timeout on 16), so a backup must be made and checked with matching
+    tools. Looks in PG_BIN_DIR, then where Debian/Ubuntu and Homebrew install each version side by side, then PATH."""
+    places = [os.getenv("PG_BIN_DIR"), f"/usr/lib/postgresql/{server_major}/bin",
+              f"/opt/homebrew/opt/postgresql@{server_major}/bin", f"/usr/local/opt/postgresql@{server_major}/bin"]
+    found = []
+    for tool in [str(Path(d) / name) for d in places if d] + [shutil.which(name)]:
+        if not tool or not os.access(tool, os.X_OK):
+            continue
+        out = subprocess.run([tool, "--version"], capture_output=True, text=True).stdout
+        match = re.search(r"\b(\d+)(?:\.\d+)+", out)
+        major = int(match.group(1)) if match else None
+        if major == server_major:
+            return tool
+        found.append(f"{tool} ({major})")
+    raise BackupError(f"No {name} for PostgreSQL {server_major} was found"
+                      + (f"; found only {', '.join(found)}" if found else "")
+                      + f". Install the PostgreSQL {server_major} client tools, or set PG_BIN_DIR to their folder.")
+
+
 def _run(cmd: list[str], env: dict, what: str, stdout=None) -> None:
-    tool = shutil.which(cmd[0])
-    if tool is None:
-        raise BackupError(f"{cmd[0]} was not found: install the PostgreSQL client tools ({what}).")
+    """cmd[0] is a path from pg_tool()."""
+    tool = cmd[0]
+    name = Path(tool).name
     proc = subprocess.run([tool, *cmd[1:]], env=env, stdout=stdout, stderr=subprocess.PIPE, text=False)
     if proc.returncode != 0:
-        raise BackupError(f"{cmd[0]} failed ({what}): {proc.stderr.decode(errors='replace').strip()[:400]}")
+        raise BackupError(f"{name} failed ({what}): {proc.stderr.decode(errors='replace').strip()[:400]}")
 
 
 # ---------- create ----------
@@ -161,8 +187,11 @@ def create(dest: Path, keep: int | None = None, now: datetime | None = None) -> 
             # One snapshot for both: pg_dump and the fingerprints see exactly the same data, even while users work.
             with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn, conn.begin():
                 snapshot = conn.execute(sa.text("SELECT pg_export_snapshot()")).scalar()
+                major = _server_major(conn)
+                tool = pg_tool("pg_dump", major)
+                manifest["postgres_major"] = major
                 with dump.open("wb") as out:
-                    _run(["pg_dump", "--format=custom", "--no-owner", "--no-privileges", f"--snapshot={snapshot}",
+                    _run([tool, "--format=custom", "--no-owner", "--no-privileges", f"--snapshot={snapshot}",
                           *args], env, "backup", stdout=out)
                 manifest["tables"] = fingerprint(engine, conn)
                 manifest["revision"] = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
@@ -267,8 +296,15 @@ def verify(backup: Path, scratch_url: str | None = None) -> list[str]:
                 engine.dispose()
                 return ["the scratch database is not empty: refusing to restore into it"]
             args, env = _pg_env(url)
+            with engine.connect() as c:
+                major = _server_major(c)
+            if manifest.get("postgres_major", major) != major:
+                problems.append(f"the backup was made from PostgreSQL {manifest['postgres_major']}; the scratch "
+                                f"database is PostgreSQL {major}: restore checks need the same version")
+                engine.dispose()
+                return problems
             try:
-                _run(["pg_restore", "--no-owner", "--no-privileges", "--exit-on-error", *args,
+                _run([pg_tool("pg_restore", major), "--no-owner", "--no-privileges", "--exit-on-error", *args,
                       str(backup / manifest["database_file"])], env, "restore check")
                 _compare(manifest, engine, problems)
             finally:

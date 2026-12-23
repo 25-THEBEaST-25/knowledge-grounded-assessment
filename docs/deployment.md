@@ -145,7 +145,9 @@ Each backup folder (mode 700, files 600) holds:
 - `manifest.json`, which records the schema revision, the row count and a content fingerprint of every table, the
   SHA-256 of every stored file, and the SHA-256 of both backup files. It holds no row values and no password.
 
-For PostgreSQL the dump and the fingerprints are taken in one snapshot, so a busy server still verifies. The password
+`pg_dump` and `pg_restore` must be the server's major version (a newer `pg_dump` writes settings an older server
+refuses). The tool looks in `PG_BIN_DIR`, then `/usr/lib/postgresql/<version>/bin` and Homebrew's `postgresql@<version>`,
+then `PATH`, and stops with a clear message if none matches. For PostgreSQL the dump and the fingerprints are taken in one snapshot, so a busy server still verifies. The password
 reaches `pg_dump` through `PGPASSWORD`, never its command line.
 
 **Verify** restores into a scratch place and compares everything with the manifest. It reports a damaged or altered
