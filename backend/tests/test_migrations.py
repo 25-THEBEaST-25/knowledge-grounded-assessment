@@ -319,3 +319,40 @@ def test_0005_account_ids_must_name_an_account_and_named_accounts_cannot_be_dele
     with pytest.raises(sa.exc.IntegrityError), engine.begin() as c:
         c.execute(m.User.__table__.delete().where(m.User.__table__.c.id == uid))
     engine.dispose()
+
+
+# ---------- 0006: no AI marks when the evaluation failed ----------
+def test_0006_keeps_every_existing_value_and_allows_missing_ai_marks(db_url):
+    alembic("upgrade", "0005")
+    seed(db_url)
+    before = snapshot(db_url)
+    alembic("upgrade", "0006")
+    assert version(db_url) == "0006"
+    assert snapshot(db_url) == before
+    nullable = {(t, c["name"]): c["nullable"] for t in ("human_reviews", "assessment_results")
+                for c in sa.inspect(sa.create_engine(db_url)).get_columns(t)}
+    assert nullable[("human_reviews", "ai_marks")] and nullable[("assessment_results", "ai_total")]
+
+
+def test_0006_downgrade_restores_the_0005_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0005")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0006")
+    alembic("downgrade", "0005")
+    assert version(db_url) == "0005"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+def test_0006_downgrade_refuses_to_invent_zero_marks_and_changes_nothing(db_url):
+    alembic("upgrade", "0005")
+    seed(db_url)
+    alembic("upgrade", "0006")
+    engine = sa.create_engine(db_url)
+    with engine.begin() as c:
+        c.execute(sa.text("UPDATE human_reviews SET ai_marks = NULL WHERE ai_marks = (SELECT MIN(ai_marks) FROM human_reviews)"))
+    engine.dispose()
+    before, shape = snapshot(db_url), schema(db_url)
+    with pytest.raises(RuntimeError, match="invent 0 marks"):
+        alembic("downgrade", "0005")
+    assert version(db_url) == "0006" and snapshot(db_url) == before and schema(db_url) == shape

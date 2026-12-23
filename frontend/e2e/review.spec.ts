@@ -86,16 +86,21 @@ test("saving a correction during evaluation is refused with the reason and keeps
   await expect.poll(async () => (await getSubmission(request, sid)).status).toBe("NEEDS_REVIEW");
 });
 
-test("a Gemini failure is visible, gives no marks, and can be retried", async ({ page, request }) => {
+test("a Gemini failure is visible, gives no AI marks, cannot be accepted, and can be retried", async ({ page, request }) => {
   const { id } = await approvedAssessment(request);
   const marker = `[gemini-fails:1] ${unique("case")}`;
   const sid = await extractedSubmission(request, id, unique("R"), answerSheet([`${GOOD_ANSWERS[0]} ${marker}`, GOOD_ANSWERS[1]]));
   await page.goto(reviewUrl(id, sid));
   await confirmButton(page).click();
-  await expect(alerts(page)).toContainText("1 answer(s) could not be evaluated automatically (Q1a)");
+  // Q1(a) failed; the run then stopped calling the provider, so Q1(b) was not attempted either
+  await expect(alerts(page)).toContainText("2 answer(s) could not be evaluated automatically (Q1a, Q1b)");
   await expect(page.getByText("EVALUATOR_FAILED")).toBeVisible();
-  await expect(page.getByText("Gemini is unavailable (simulated).")).toBeVisible();
-  await expect(page.getByText("AI-proposed marks: 0/4")).toBeVisible();
+  await expect(page.getByTestId("ai-failure-reason")).toContainText("Gemini is unavailable (simulated).");
+  // a failure is no proposal of 0 marks, and cannot be accepted
+  await expect(page.getByTestId("no-ai-marks")).toHaveText("No AI marks: the AI evaluation failed (out of 4)");
+  await expect(page.getByText("AI-proposed marks:")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Accept AI marks" })).toBeDisabled();
+  await expect(page.getByText("There are no AI marks to accept: the AI evaluation failed.")).toBeVisible();
 
   await page.getByRole("link", { name: "← Assessment" }).click();
   await page.getByRole("button", { name: "Confirm OCR & evaluate" }).click();

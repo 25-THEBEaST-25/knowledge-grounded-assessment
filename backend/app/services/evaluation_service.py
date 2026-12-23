@@ -54,8 +54,16 @@ def get_client():
 # inevitable failure, so those are raised immediately instead.
 _RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
-# "2 retries after the initial request" -> 3 attempts total, never unbounded.
-_MAX_RETRIES = int(os.getenv("GEMINI_MAX_RETRIES", "2"))
+# "2 retries after the initial request" -> 3 attempts total, never unbounded: GEMINI_MAX_RETRIES is clamped to 0..5,
+# and a value that is not a number means the default.
+def _max_retries_from_env() -> int:
+    try:
+        return max(0, min(5, int(os.getenv("GEMINI_MAX_RETRIES", "2"))))
+    except ValueError:
+        return 2
+
+
+_MAX_RETRIES = _max_retries_from_env()
 _RETRY_BACKOFF_BASE_SECONDS = 1.0
 
 
@@ -349,8 +357,12 @@ Return ONLY valid JSON in this exact structure:
     if not isinstance(data, dict):
         raise RuntimeError("Gemini output is not a valid JSON object.")
 
-    # Authoritative score clamping and validation
-    raw_score = _clamp(data.get("score", 0.0), 0.0, authoritative_max, default=0.0)
+    # Authoritative score clamping and validation. A response without a numeric score is malformed: never read as 0.
+    try:
+        float(data["score"])
+    except (KeyError, TypeError, ValueError):
+        raise GeminiUnavailableError("AI evaluation returned an invalid result (no numeric score). Please try again.") from None
+    raw_score = _clamp(data.get("score"), 0.0, authoritative_max, default=0.0)
     concept_score = _clamp(data.get("concept_score", 0.0), 0.0, authoritative_max, default=0.0)
     accuracy_score = _clamp(data.get("accuracy_score", 0.0), 0.0, authoritative_max, default=0.0)
     precision_score = _clamp(data.get("precision_score", 0.0), 0.0, authoritative_max, default=0.0)

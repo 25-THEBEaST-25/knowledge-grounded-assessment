@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
 from backend.app.services import audit, orchestrator, policy, review_service, storage
+from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.materials_service import max_upload_bytes
 from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text
 from backend.app.services.pdf_utils import render_pdf_pages
@@ -413,6 +414,7 @@ def run_claimed_evaluation(session_factory, submission_id, *, llm=None, force: b
     """Evaluate every response of a submission already claimed with claim_evaluation(), committing per
     response so one failure never loses the rest. The claim is always released at the end, even on error."""
     outcome = {"evaluated": 0, "blocked": 0, "failed": 0, "skipped": 0, "stale": 0}
+    provider_down = False
     try:
         with session_factory() as db:
             ids = [r.id for r in db.query(m.StudentResponse).filter_by(submission_id=submission_id)]
@@ -435,9 +437,22 @@ def run_claimed_evaluation(session_factory, submission_id, *, llm=None, force: b
                     continue
             key = {"ALREADY_EVALUATED": "skipped", "BLOCKED": "blocked", "FAILED": "failed"}.get(res["status"], "evaluated")
             outcome[key] += 1
+            if res.get("provider_error") and not provider_down:
+                # The provider already failed after its bounded retries: do not call it again for every remaining
+                # answer (an outage or an exhausted quota would only multiply the failed calls). Those answers fail
+                # at once, with the reason, and are evaluated again later.
+                provider_down = True
+                llm = _provider_down(res["provider_error"])
     finally:
         _release_evaluation(session_factory, submission_id)
     return outcome
+
+
+def _provider_down(reason: str):
+    def refuse(_prompt: str) -> str:
+        raise GeminiUnavailableError(f"Not attempted: the AI provider failed earlier in this run ({reason[:200]}). "
+                                     "Evaluate again later.")
+    return refuse
 
 
 def _release_evaluation(session_factory, submission_id) -> None:

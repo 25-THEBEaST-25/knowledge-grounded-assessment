@@ -128,7 +128,7 @@ def check_database(r: Report) -> None:
     r.add(OK, f"schema up to date (revision {head})")
     if not admins:
         how = ('scripts/demo.sh admin you@example.edu "Your Name"' if kind == "DEMO database" else
-               'python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"')
+               'scripts/create-admin.sh you@college.edu "Your Name"')
         r.add(WARN, f"no active admin account in this {kind}. Create one (asks for the password): {how}")
     else:
         r.add(OK, f"{admins} active admin account(s)")

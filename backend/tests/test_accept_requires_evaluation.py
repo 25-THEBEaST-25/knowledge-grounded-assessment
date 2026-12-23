@@ -27,13 +27,17 @@ def test_accept_after_a_correction_needs_a_new_evaluation(env):
     assert _review(env, rid, action="ACCEPT").status_code == 200
 
 
-def test_zero_can_be_accepted_for_an_answer_that_was_not_found(env):
+def test_an_answer_that_was_not_found_has_no_ai_marks_and_a_person_records_the_zero(env):
+    """It used to be possible to ACCEPT 0 here. A failed or blocked evaluation proposes nothing, so a person decides,
+    with a reason."""
     from backend.app.services import ocr_service
     from backend.tests.assessment_helpers import GOOD_SHEET, FakeOCR
     ocr_service.set_ocr_backend(FakeOCR(GOOD_SHEET.split("\n")[0]))  # no Q1(b) on the sheet
     missing = next(r for r in run(env, submit(env, setup_assessment(env)))["responses"] if not r["detected"])
-    assert missing["plan"]["status"] == "FAILED"
-    assert _review(env, missing["id"], action="ACCEPT").json()["final_marks"] == 0
+    assert missing["plan"]["status"] == "FAILED" and missing["ai_marks"] is None
+    r = _review(env, missing["id"], action="ACCEPT")
+    assert r.status_code == 422 and "AI evaluation of this answer failed" in r.json()["detail"]
+    assert _review(env, missing["id"], action="REJECT", comment="no answer on the sheet").json()["final_marks"] == 0
 
 
 def test_an_unevaluated_answer_can_be_marked_zero_by_hand(env):

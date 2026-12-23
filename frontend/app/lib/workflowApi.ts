@@ -76,7 +76,7 @@ export interface Dashboard {
   submissions_by_status: Record<string, number>;
   question_progress: Record<string, { responses: number; evaluated: number; reviewed: number; needs_review: number }>;
   review_queue: { response_id: string; submission_id: string; roll_no: string; subquestion: string; reasons: string[] }[];
-  results: { submission_id: string; roll_no: string; name: string; ai_total: number; final_total: number | null; max_total: number; status: string; published: boolean }[];
+  results: { submission_id: string; roll_no: string; name: string; ai_total: number | null; final_total: number | null; max_total: number; status: string; published: boolean }[];
 }
 export interface CriterionView {
   code: string; description: string; max_marks: number; awarded: number | null; flags: string[];
@@ -87,18 +87,18 @@ export interface ResponseView {
   detected: boolean; extraction_edited: boolean; needs_review: boolean; review_reasons: string[];
   region_ref: { regions?: { page: number; bbox: number[] }[] };
   ocr_confidence: number; mapping_confidence: number; evaluator_confidence: number; overall_confidence: number;
-  confidence_band: string; ai_marks: number; max_marks: number; final_marks: number | null; reviewed: boolean;
+  confidence_band: string; accepted_failed_evaluation: boolean; ai_marks: number | null; max_marks: number; final_marks: number | null; reviewed: boolean;
   criteria: CriterionView[];
   plan: { id: string; type: string; status: string; tasks: { evaluator: string; status: string; reason: string; attempts: number; error: string | null }[] } | null;
   retrieval: { status: string; sources: { ref: string; source: string; doc_type: string; scope: string; score: number }[] } | null;
-  reviews: { reviewer: string; action: string; ai_marks: number; final_marks: number; comment: string; at: string }[];
+  reviews: { reviewer: string; action: string; ai_marks: number | null; final_marks: number; comment: string; at: string }[];
 }
 export interface SubmissionView {
   id: string; assessment_id: string; student: { roll_no: string; name: string }; filename: string; status: string; error: string | null;
   ocr_confidence: number | null;
   /** False after any OCR text correction: faculty must confirm again before evaluation. */
   ocr_review_confirmed: boolean;
-  result: { ai_total: number; final_total: number | null; max_total: number; status: string; overall_confidence: number; review_required: boolean; flags: string[]; published: boolean } | null;
+  result: { ai_total: number | null; final_total: number | null; max_total: number; status: string; overall_confidence: number; review_required: boolean; flags: string[]; published: boolean } | null;
   responses: ResponseView[];
 }
 export interface StudentResult {

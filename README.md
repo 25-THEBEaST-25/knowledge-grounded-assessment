@@ -104,7 +104,9 @@ every mark explainable, traceable and faculty-approved.
 - **Publishing and student access:** results can be published only after every answer is reviewed. Students
   see only published, faculty-final marks and comments.
 - **Audit trail:** every action (upload, approval, correction, confirmation, scoring, review, publish) is recorded.
-- **Failure handling:** Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never faked.
+- **Failure handling:** Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never faked. A failed
+  AI evaluation (timeout, quota, 429/503, malformed output) gives **no marks**, cannot be accepted, and must be
+  evaluated again or marked by a person before results can be published.
 - **Individual accounts:** invite-only accounts for admins, faculty and students, with database-backed sessions.
   Each assessment has owners and graders; students see only their own published results.
 
@@ -278,8 +280,11 @@ Nobody can register without an invitation, so create the first admin on the comm
 twice and never shows it), then sign in and invite faculty and students from `/admin`:
 
 ```bash
-python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"
+scripts/create-admin.sh you@college.edu "Your Name"    # = python -m backend.app.cli create-admin --email ... --name ...
 ```
+
+It shows which database it writes to, refuses an email that already has an account, and can be repeated for a second
+admin (keep at least two, so a lost password locks nobody out).
 
 Faculty who create an assessment own it, and can add graders and invite the students whose answer sheets they hold.
 Details: [backend/README.md](backend/README.md#9-accounts). A whole demonstration on a separate database:
@@ -321,9 +326,6 @@ on every push and pull request to `main`.
 ## Known limitations
 
 - **Not production-ready.** SNAPTIX is a prototype for academic evaluation and demonstration.
-- **A failed AI evaluation can be accepted as 0.** When Gemini fails (`EVALUATOR_FAILED`), **Accept** records 0
-  marks, a rule meant for missing answers; an outage looks the same. Check flagged answers and use **Modify**, or
-  evaluate again, before publishing.
 - **Text answers only.** Only the TEXT evaluator exists. Diagram, mathematical, code and MCQ answers are routed to
   faculty as `NOT_IMPLEMENTED`; no marks are simulated for them.
 - **Handwriting accuracy is unvalidated.** No genuine handwriting set has been evaluated. The demo sheet is

@@ -29,7 +29,13 @@ const statusVariant = (s: string) =>
         ? "neutral"
         : "danger";
 
-const planFinished = (status?: string) => status === "DONE" || status === "FAILED";
+// AI marks exist only after a successful evaluation: a FAILED one (provider error, quota, timeout, malformed output,
+// answer or rubric missing) proposes nothing, and a person decides with Modify or Reject.
+const hasProposal = (r: ResponseView) => r.plan?.status === "DONE" && r.ai_marks !== null;
+const failureReason = (r: ResponseView) =>
+  r.plan?.status === "FAILED"
+    ? r.plan.tasks.find((t) => t.status === "FAILED" && t.error)?.error ?? "The AI evaluation failed."
+    : null;
 
 const RUNNING: Record<string, string> = {
   PROCESSING: "The answer sheet is being processed. This page updates when it finishes.",
@@ -94,7 +100,7 @@ function ResponsePanel({
   onTextSaved: () => void;
 }) {
   const [editedMarks, setMarks] = useState<string | null>(null);
-  const marks = editedMarks ?? String(r.final_marks ?? r.ai_marks); // follows a re-evaluation until edited
+  const marks = editedMarks ?? String(r.final_marks ?? r.ai_marks ?? ""); // follows a re-evaluation until edited
   const [comment, setComment] = useState("");
   const [text, setText] = useState(r.student_text);
   const [err, setErr] = useState("");
@@ -102,7 +108,8 @@ function ResponsePanel({
   const [busy, setBusy] = useState(false);
   const page = r.region_ref.regions?.[0]?.page ?? 1;
 
-  const canAccept = planFinished(r.plan?.status);
+  const canAccept = hasProposal(r);
+  const failed = failureReason(r);
 
   async function send(action: string) {
     if (action !== "ACCEPT" && !marks.trim()) {
@@ -301,9 +308,26 @@ function ResponsePanel({
             </div>
 
             <div className="mt-4 rounded-lg border border-slate-300 bg-slate-50 p-3">
-              <p className="text-base font-semibold text-slate-950">
-                AI-proposed marks: {r.ai_marks}/{r.max_marks}
-              </p>
+              {r.ai_marks !== null ? (
+                <p className="text-base font-semibold text-slate-950">
+                  AI-proposed marks: {r.ai_marks}/{r.max_marks}
+                </p>
+              ) : (
+                <p className="text-base font-semibold text-slate-950" data-testid="no-ai-marks">
+                  No AI marks{failed ? ": the AI evaluation failed" : " yet"} (out of {r.max_marks})
+                </p>
+              )}
+              {r.accepted_failed_evaluation && (
+                <p data-testid="accepted-failure" className="mt-1 text-sm leading-6 text-amber-900">
+                  These final marks came from accepting a failed AI evaluation, which earlier versions recorded as 0.
+                  Nobody decided them: check the answer and set the marks with Modify and a comment.
+                </p>
+              )}
+              {failed && (
+                <p data-testid="ai-failure-reason" className="mt-1 text-sm leading-6 text-rose-900">
+                  {failed} Evaluate again, or decide the marks yourself with Modify or Reject and a comment.
+                </p>
+              )}
               {r.reviewed && (
                 <p className="mt-1 text-sm font-semibold text-emerald-900">
                   Faculty-reviewed final marks: {r.final_marks}/{r.max_marks}
@@ -446,7 +470,9 @@ function ResponsePanel({
 
             {!canAccept && (
               <p className="mt-2 text-xs leading-5 text-slate-700">
-                There are no AI marks to accept until this answer&apos;s current text has been evaluated.
+                {failed
+                  ? "There are no AI marks to accept: the AI evaluation failed. A failure is never 0 marks."
+                  : "There are no AI marks to accept until this answer\u2019s current text has been evaluated."}
               </p>
             )}
 
@@ -474,7 +500,7 @@ function ResponsePanel({
                         <strong>{history.reviewer}</strong>: {history.action}
                       </p>
                       <p>
-                        AI {history.ai_marks} → Final {history.final_marks}
+                        AI {history.ai_marks ?? "none"} → Final {history.final_marks}
                       </p>
                       {history.comment && (
                         <p className="mt-1 break-words text-slate-800">
@@ -591,8 +617,8 @@ export default function ReviewPage({
         setAlertMsg(
           `Evaluation finished, but ${failed.length} answer(s) could not be evaluated automatically ` +
           `(${failed.map((r) => r.subquestion).join(", ")}). Check each answer's evaluation plan below for the ` +
-          "reason: if the evaluator failed, retry from the assessment page; if the answer was not found or " +
-          "the rubric is missing, set the marks with Modify."
+          "reason. They have no AI marks: evaluate them again later, or decide the marks yourself with Modify " +
+          "or Reject and a comment. Results cannot be published until every answer is resolved."
         );
       } else {
         setMsg("Re-evaluation complete. Review the updated proposed marks.");
@@ -616,7 +642,7 @@ export default function ReviewPage({
       }
       subtitle={
         res
-          ? `AI total ${res.ai_total}/${res.max_total} · Final ${res.final_total ?? "pending review"
+          ? `AI total ${res.ai_total ?? "incomplete"}/${res.max_total} · Final ${res.final_total ?? "pending review"
           } · ${res.status}${res.published ? " · PUBLISHED" : ""}`
           : "Review extracted answers, evidence, and proposed marks."
       }

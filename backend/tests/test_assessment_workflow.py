@@ -298,8 +298,10 @@ def test_engine_flags_conflicts_missing_evidence_unknown_and_missing_rubric():
 def test_missing_rubric_blocks_grading_and_forces_review(env):
     aid = setup_assessment(env, rubric=False)
     d = run(env, submit(env, aid))
-    assert d["result"]["ai_total"] == 0 and d["result"]["review_required"]
+    assert d["result"]["ai_total"] is None and d["result"]["review_required"]  # no AI proposal, not 0
     assert all("RUBRIC_MISSING" in r["review_reasons"] and r["plan"]["status"] == "FAILED" for r in d["responses"])
+    assert all(r["ai_marks"] is None and r["criteria"] and all(c["awarded"] is None for c in r["criteria"])
+               for r in d["responses"]) or all(r["ai_marks"] is None for r in d["responses"])
 
 
 # AI-proposed marks, and nothing auto-published
@@ -370,8 +372,8 @@ def test_evaluator_failure_recorded_and_retry_recovers(env, monkeypatch):
     sid = submit(env, aid)
     d = run(env, sid)
     assert all(r["plan"]["status"] == "FAILED" and r["plan"]["tasks"][0]["error"] for r in d["responses"])
-    assert d["result"]["ai_total"] == 0 and d["result"]["review_required"]
-    assert all("EVALUATOR_FAILED" in r["review_reasons"] for r in d["responses"])
+    assert d["result"]["ai_total"] is None and d["result"]["review_required"]  # a failure is no proposal of 0
+    assert all("EVALUATOR_FAILED" in r["review_reasons"] and r["ai_marks"] is None for r in d["responses"])
     monkeypatch.setattr(text_evaluator, "_default_llm", fake_llm_factory())
     r = env.post(f"/submissions/{sid}/evaluate", params={"sync": "true", "force": "true"}, headers=F)
     assert r.status_code == 202
