@@ -115,3 +115,6 @@ __marimo__/
 # Local demonstration (scripts/demo.sh): demo database files are covered by *.db above
 demo_assets/
 demo_storage/
+
+# scripts/start.sh: process ids and logs
+.run/
