@@ -44,8 +44,8 @@ const IMPLEMENTED = [
     detail: "The earlier one-sheet pipeline (OCR, segmentation, one Gemini call per question with server-side score clamping) remains available at /faculty/evaluate.",
   },
   {
-    title: "Faculty & Student dashboards",
-    detail: "Real computed aggregates (averages, rank, distributions, CO/PO attainment) over a sample dataset, clearly labelled as demo data throughout.",
+    title: "Dashboards on live data",
+    detail: "Every page reads the assessment database through the API. The prototype pages with a sample dataset have been removed.",
   },
   {
     title: "Automated tests and CI",
@@ -56,7 +56,7 @@ const IMPLEMENTED = [
 const ROADMAP = [
   {
     title: "Advanced OBE analytics",
-    detail: "Course-outcome and programme-outcome attainment computed from published results. The CO/PO views in Analytics today are a demo illustration over sample data.",
+    detail: "Course-outcome and programme-outcome attainment computed from published results. Planned for a later semester; not built.",
   },
   {
     title: "LangGraph orchestration",
@@ -73,10 +73,6 @@ const ROADMAP = [
   {
     title: "Validation on genuine handwriting",
     detail: "OCR accuracy and confidence thresholds have not yet been validated against a real, faculty-labelled handwriting set.",
-  },
-  {
-    title: "Dashboards on live data",
-    detail: "Connect the faculty and student dashboards to the assessment database instead of the sample dataset.",
   },
 ];
 

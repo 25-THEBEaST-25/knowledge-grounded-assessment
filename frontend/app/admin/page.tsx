@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AccountMenu } from "../components/AccountMenu";
+import { AppShell } from "../components/AppShell";
 import { MembersPanel } from "../components/MembersPanel";
 import { OneTimeCode } from "../components/OneTimeCode";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
@@ -59,15 +59,8 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-8 py-5">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Administration</h1>
-          <p className="mt-1 text-sm text-slate-500">Accounts, invitations and who works on which assessment. Every change is in the audit log.</p>
-        </div>
-        <AccountMenu />
-      </header>
-      <main className="mx-auto max-w-6xl space-y-6 px-8 py-8">
+    <AppShell role="admin" title="Administration" subtitle="Accounts, invitations and who works on which assessment. Every change is in the audit log.">
+      <div className="mx-auto max-w-6xl space-y-6">
         {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
         {shown && <OneTimeCode code={shown.code} page={shown.page} label={shown.label} />}
 
@@ -183,7 +176,7 @@ export default function AdminPage() {
             </ul>
           </CardBody>
         </Card>
-      </main>
-    </div>
+      </div>
+    </AppShell>
   );
 }
