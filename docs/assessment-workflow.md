@@ -252,6 +252,24 @@ submission → student_response (text, OCR/mapping confidence, page + bbox)
 - `evaluation_results.retrieved_chunks` records each source's `ref`, Qdrant `point_id`, `source`, `doc_type`,
   `scope`, `document_id` and similarity `score`.
 - `evidence.source_refs` lists only `[S#]` labels that were actually retrieved for that response.
+
+**Three kinds of information, never mixed** (prompt `text-evidence-v2`):
+
+| Kind | Where | What it is | Check |
+| --- | --- | --- | --- |
+| Retrieved evidence | `retrieved_chunks`, `source_refs` | Passages of faculty-approved material from Qdrant | Only refs actually retrieved are kept |
+| The student's words | `evidence.evidence_text` | An exact quote from the answer (parts may be joined by "...") | Checked against the answer; a quote that is not in it adds `QUOTE_NOT_IN_ANSWER`, which forces review. Marks are unchanged: rules calculate them |
+| Model reasoning | `raw_output.criteria[].rationale` | One or two sentences the model wrote: generated, not evidence | Shown labelled "AI reasoning (generated, not evidence)" |
+
+Evaluations from before `text-evidence-v2` asked for "a quote or paraphrase"; their quotes are shown as not checked,
+and nothing about them is changed.
+
+**Reproducibility.** Each evaluation stores, in `raw_output.provenance`: the model name (also in
+`evaluation_results.model`), the prompt version and the SHA-256 of the exact prompt, SHA-256 fingerprints of the answer
+and of the model answer, the rubric criteria used, the retrieval status and refs, the OCR confidence and the time.
+Re-evaluating keeps the earlier plans (superseded); the review page lists every run under **Evaluation runs**. Gemini's
+output is not deterministic, so the same inputs can give a different proposal: the fingerprints show whether the
+inputs were the same, and faculty decide every mark.
 - `audit_logs` records every state change, including `assessment.created`, `document.uploaded`, `subquestion.edited`,
   `assessment.approved`, `submission.uploaded`, `submission.extracted`, `submission.failed`, `response.text_corrected`
   (with the previous text), `submission.ocr_review_confirmed`, `plan.created`, `response.scored`, `review.accept`,

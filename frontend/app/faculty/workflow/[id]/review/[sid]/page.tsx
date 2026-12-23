@@ -9,6 +9,7 @@ import { AppShell } from "../../../../../components/AppShell";
 import { SessionBar } from "../../../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../../../components/ui/Card";
 import { Badge } from "../../../../../components/ui/Badge";
+import { reasonLabel } from "../../../../../lib/reviewReasons";
 import { wf, type ResponseView, type SubmissionView } from "../../../../../lib/workflowApi";
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
@@ -238,9 +239,9 @@ function ResponsePanel({
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {r.review_reasons.map((reason) => (
-                    <Badge key={reason} variant="review">
-                      {reason}
-                    </Badge>
+                    <span key={reason} title={reason}>
+                      <Badge variant="review">{reasonLabel(reason)}</Badge>
+                    </span>
                   ))}
                 </div>
               </div>
@@ -276,12 +277,31 @@ function ResponsePanel({
                                 {pct(c.evidence.confidence)} confidence
                               </span>
                             </div>
-                            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-950">
-                              {c.evidence.text}
-                            </p>
+                            <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Student&apos;s words, as quoted by the AI</p>
+                            {c.evidence.text ? (
+                              <blockquote className="mt-1 whitespace-pre-wrap border-l-2 border-slate-300 pl-2 text-sm leading-6 text-slate-950" data-testid={`quote-${c.code}`}>
+                                {c.evidence.text}
+                              </blockquote>
+                            ) : (
+                              <p className="mt-1 text-sm text-slate-600">None quoted.</p>
+                            )}
+                            {c.evidence.quote_in_answer === false && (
+                              <p className="mt-1" data-testid={`quote-check-${c.code}`}>
+                                <Badge variant="danger">Not found in the answer: check it against the sheet</Badge>
+                              </p>
+                            )}
+                            {c.evidence.quote_in_answer === true && (
+                              <p className="mt-1 text-xs text-emerald-700" data-testid={`quote-check-${c.code}`}>Found in the answer text</p>
+                            )}
+                            {c.evidence.rationale && (
+                              <>
+                                <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">AI reasoning (generated, not evidence)</p>
+                                <p className="mt-1 text-sm italic leading-6 text-slate-700" data-testid={`rationale-${c.code}`}>{c.evidence.rationale}</p>
+                              </>
+                            )}
                             {c.evidence.source_refs.length > 0 && (
                               <p className="mt-2 break-words text-xs leading-5 text-slate-800">
-                                <strong>Sources:</strong>{" "}
+                                <strong>Approved sources it relied on:</strong>{" "}
                                 {c.evidence.source_refs.join(", ")}
                               </p>
                             )}
@@ -483,6 +503,30 @@ function ResponsePanel({
               >
                 {err}
               </p>
+            )}
+
+            {r.history.length > 0 && (
+              <details className="mt-4 border-t border-slate-300 pt-3" data-testid="evaluation-history">
+                <summary className="cursor-pointer text-sm font-semibold text-slate-950">
+                  Evaluation runs ({r.history.length})
+                </summary>
+                {r.provenance && (
+                  <p className="mt-2 text-xs leading-5 text-slate-700">
+                    Current run: model <code>{r.provenance.model}</code>, prompt <code>{r.provenance.prompt_version}</code>,
+                    retrieval {r.provenance.retrieval.status}{r.provenance.retrieval.refs.length ? ` (${r.provenance.retrieval.refs.join(", ")})` : ""},
+                    at {new Date(r.provenance.evaluated_at).toLocaleString()}. Answer fingerprint <code>{r.provenance.answer_sha256.slice(0, 12)}</code>.
+                  </p>
+                )}
+                <ul className="mt-2 space-y-2 text-xs leading-5 text-slate-800">
+                  {r.history.map((h) => (
+                    <li key={h.plan_id} className="rounded border border-slate-200 bg-slate-50 p-2">
+                      <b>{h.status}</b>{h.current ? " (current)" : " (superseded)"} · {new Date(h.at).toLocaleString()}
+                      {h.model && <> · {h.model}</>}{h.prompt_version && <> · {h.prompt_version}</>}
+                      {h.errors.map((e, i) => <p key={i} className="text-rose-800">{e}</p>)}
+                    </li>
+                  ))}
+                </ul>
+              </details>
             )}
 
             {r.reviews.length > 0 && (

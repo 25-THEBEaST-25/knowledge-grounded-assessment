@@ -80,7 +80,9 @@ export interface Dashboard {
 }
 export interface CriterionView {
   code: string; description: string; max_marks: number; awarded: number | null; flags: string[];
-  evidence: { status: string; text: string; confidence: number; source_refs: string[] } | null;
+  /** text claims to be the student's words (quote_in_answer: checked against the answer; null for older evaluations);
+   * rationale is model-generated reasoning; source_refs name the approved passages it relied on. */
+  evidence: { status: string; text: string; confidence: number; source_refs: string[]; rationale: string; quote_in_answer: boolean | null } | null;
 }
 export interface ResponseView {
   id: string; subquestion: string; question_text: string; model_answer: string | null; student_text: string;
@@ -92,6 +94,11 @@ export interface ResponseView {
   plan: { id: string; type: string; status: string; tasks: { evaluator: string; status: string; reason: string; attempts: number; error: string | null }[] } | null;
   retrieval: { status: string; sources: { ref: string; source: string; doc_type: string; scope: string; score: number }[] } | null;
   reviews: { reviewer: string; action: string; ai_marks: number | null; final_marks: number; comment: string; at: string }[];
+  provenance: {
+    model: string; prompt_version: string; prompt_sha256: string; answer_sha256: string; evaluated_at: string;
+    retrieval: { status: string; refs: string[] };
+  } | null;
+  history: { plan_id: string; status: string; current: boolean; at: string; model: string | null; prompt_version: string | null; errors: string[] }[];
 }
 export interface SubmissionView {
   id: string; assessment_id: string; student: { roll_no: string; name: string }; filename: string; status: string; error: string | null;

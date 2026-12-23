@@ -87,7 +87,8 @@ def scripted_gemini(_model: str, prompt: str):
         key = c["description"].split()[-1].lower()
         met = key in words
         out.append({"code": c["code"], "status": "SATISFIED" if met else "MISSING",
-                    "evidence": f"Found '{key}' in the answer" if met else f"'{key}' is absent from the answer",
+                    "evidence": key if met else "",  # an exact quote, as the prompt asks
+                    "rationale": f"The answer uses '{key}'." if met else f"The answer does not mention '{key}'.",
                     "confidence": 0.95, "source_refs": refs[:1]})
     return SimpleNamespace(text=json.dumps({"criteria": out}))
 

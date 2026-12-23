@@ -26,7 +26,7 @@ test("correcting OCR text requires a new confirmation and changes the proposed m
   await expect(page.getByAltText("Answer sheet page 1")).toBeVisible();
   await confirmAndWait(page);
   await expect(page.getByText("AI-proposed marks: 2/4")).toBeVisible();
-  await expect(page.getByText("'syn-ack' is absent from the answer")).toBeVisible();
+  await expect(page.getByText("The answer does not mention 'syn-ack'.")).toBeVisible(); // the AI's reasoning, labelled as such
   await expect(page.getByText("USED", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Final marks")).toHaveValue("2"); // starts from the new proposal
   await expect(confirmButton(page)).toHaveCount(0);
@@ -94,7 +94,7 @@ test("a Gemini failure is visible, gives no AI marks, cannot be accepted, and ca
   await confirmButton(page).click();
   // Q1(a) failed; the run then stopped calling the provider, so Q1(b) was not attempted either
   await expect(alerts(page)).toContainText("2 answer(s) could not be evaluated automatically (Q1a, Q1b)");
-  await expect(page.getByText("EVALUATOR_FAILED")).toBeVisible();
+  await expect(page.getByText("The AI evaluation failed: no AI marks")).toBeVisible();
   await expect(page.getByTestId("ai-failure-reason")).toContainText("Gemini is unavailable (simulated).");
   // a failure is no proposal of 0 marks, and cannot be accepted
   await expect(page.getByTestId("no-ai-marks")).toHaveText("No AI marks: the AI evaluation failed (out of 4)");

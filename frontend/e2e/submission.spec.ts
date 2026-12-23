@@ -106,7 +106,7 @@ test("an answer missing from the sheet is flagged, not invented", async ({ page,
   const sid = await extractedSubmission(request, id, unique("R"), answerSheet([GOOD_ANSWERS[0]]));
   await page.goto(`/faculty/workflow/${id}/review/${sid}`);
   await page.getByRole("button", { name: /^Q1b/ }).click();
-  await expect(page.getByText("ANSWER_NOT_FOUND")).toBeVisible();
+  await expect(page.getByText("No answer was found on the sheet for this question")).toBeVisible();
   await expect(page.getByLabel("Student answer text")).toHaveValue("");
   expect((await getSubmission(request, sid)).result).toBeNull();
 });

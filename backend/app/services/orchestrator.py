@@ -10,7 +10,7 @@ from typing import Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, policy, rag_service, text_evaluator
+from backend.app.services import audit, evaluation_service, policy, rag_service, text_evaluator
 from backend.app.services.assessment_engine import CriterionSpec, EvidenceItem, score_response
 from backend.app.services.evaluation_service import GeminiUnavailableError
 
@@ -116,6 +116,8 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
         hard_flags.append("EVALUATOR_NOT_IMPLEMENTED")
     if any(t.status == "FAILED" for t in plan.tasks):
         hard_flags.append("EVALUATOR_FAILED")
+    if any((t.input_ref or {}).get("unverified_quotes") for t in plan.tasks):
+        hard_flags.append("QUOTE_NOT_IN_ANSWER")  # the evaluator cited words the student did not write
     plan.status = "FAILED" if "EVALUATOR_FAILED" in hard_flags else "DONE"
     provider_error = next((t.error for t in plan.tasks if (t.input_ref or {}).get("provider_unavailable")), None)
     _ensure_text_unchanged(db, resp, evaluated_text)
@@ -148,8 +150,19 @@ def _run_text_task(db, task: m.EvaluationTask, resp, sq, sub, llm) -> List[Evide
         task.status, task.error, task.finished_at = "FAILED", str(exc)[:500], _now()
         task.input_ref = {**(task.input_ref or {}), "provider_unavailable": True}
         return []
-    result = m.EvaluationResult(task_id=task.id, response_id=resp.id, raw_output=out.model_dump() | diag,
-                                model="gemini", retrieval_status=retrieval.status,
+    model = evaluation_service.get_model_name() if llm is None else "injected-test-llm"
+    provenance = {  # enough to tell whether two evaluations had the same inputs and the same prompt
+        "model": model, "prompt_version": diag["prompt_version"], "prompt_sha256": diag["prompt_sha256"],
+        "answer_sha256": text_evaluator.sha256(resp.text), "model_answer_sha256": text_evaluator.sha256(sq.model_answer.text),
+        "rubric": [{k: c[k] for k in ("code", "description", "max_marks")} for c in criteria],
+        "retrieval": {"status": retrieval.status, "refs": [c["ref"] for c in retrieval.chunks]},
+        "ocr_confidence": resp.ocr_confidence, "evaluated_at": _now().isoformat(),
+    }
+    if diag["unverified_quotes"]:
+        task.input_ref = {**(task.input_ref or {}), "unverified_quotes": diag["unverified_quotes"]}
+    result = m.EvaluationResult(task_id=task.id, response_id=resp.id,
+                                raw_output=out.model_dump() | diag | {"provenance": provenance},
+                                model=model[:100], retrieval_status=retrieval.status,
                                 retrieved_chunks=[{k: c[k] for k in ("ref", "point_id", "source", "doc_type", "scope", "document_id", "score")}
                                                   for c in retrieval.chunks])
     db.add(result)

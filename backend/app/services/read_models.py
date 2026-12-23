@@ -2,7 +2,7 @@
 from typing import Dict, List
 
 from backend.app.db import models as m
-from backend.app.services import policy, review_service
+from backend.app.services import policy, review_service, text_evaluator
 
 
 def response_view(db, r: m.StudentResponse) -> Dict:
@@ -11,15 +11,17 @@ def response_view(db, r: m.StudentResponse) -> Dict:
     plan = db.query(m.EvaluationPlan).filter_by(response_id=r.id, superseded=False).first()
     scores = {s.criterion_id: s for s in db.query(m.CriterionScore).filter_by(response_id=r.id)}
     ev_by_id = {e.id: e for e in db.query(m.Evidence).join(m.EvaluationResult).filter(m.EvaluationResult.response_id == r.id)}
-    result = (db.query(m.EvaluationResult).filter_by(response_id=r.id).order_by(m.EvaluationResult.created_at.desc()).first())
+    results = (db.query(m.EvaluationResult).filter_by(response_id=r.id).order_by(m.EvaluationResult.created_at.desc())
+               .all())
+    result = results[0] if results else None
+    raw_by_result = {x.id: (x.raw_output or {}) for x in results}
     criteria = []
     for c in (sq.rubric.criteria if sq.rubric else []):
         s = scores.get(c.id)
         e = ev_by_id.get(s.evidence_id) if s and s.evidence_id else None
         criteria.append({"code": c.code, "description": c.description, "max_marks": c.max_marks,
                          "awarded": s.awarded if s else None, "flags": s.flags if s else [],
-                         "evidence": ({"status": e.status, "text": e.evidence_text, "confidence": e.confidence,
-                                       "source_refs": e.source_refs} if e else None)})
+                         "evidence": _evidence_view(e, c.code, raw_by_result.get(e.result_id, {}), r.text) if e else None})
     reviews = db.query(m.HumanReview).filter_by(response_id=r.id).order_by(m.HumanReview.created_at).all()
     band = ("HIGH_CANDIDATE" if marks["overall_confidence"] >= policy.high_threshold()
             else "REVIEW_RECOMMENDED" if marks["overall_confidence"] >= policy.review_threshold() else "REVIEW_MANDATORY")
@@ -37,6 +39,8 @@ def response_view(db, r: m.StudentResponse) -> Dict:
                              "error": t.error, "started_at": t.started_at, "finished_at": t.finished_at} for t in plan.tasks]}
                  if plan else None),
         "retrieval": ({"status": result.retrieval_status, "sources": result.retrieved_chunks} if result else None),
+        "provenance": ((result.raw_output or {}).get("provenance") if result else None),
+        "history": _history(db, r),
         # Before failed evaluations proposed nothing, ACCEPT on one recorded 0 marks that nobody decided. Flag such a
         # final mark so a person can decide it (MODIFY with a comment); it is never changed automatically.
         "accepted_failed_evaluation": bool(reviews) and reviews[-1].action == "ACCEPT" and plan is not None
@@ -44,6 +48,35 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "reviews": [{"reviewer": h.reviewer, "action": h.action, "ai_marks": h.ai_marks, "final_marks": h.final_marks,
                      "comment": h.comment, "at": h.created_at} for h in reviews],
     }
+
+
+def _evidence_view(e: m.Evidence, code: str, raw: Dict, answer: str) -> Dict:
+    """What the evaluator said about one criterion, kept in three kinds that must not be confused:
+    `text` claims to be the student's own words, checked against the answer (`quote_in_answer`: true, false, or None
+    for an evaluation from before quotes were required); `rationale` is model-generated reasoning; `source_refs` name
+    the retrieved, faculty-approved passages it relied on."""
+    entry = next((c for c in raw.get("criteria", []) if c.get("code") == code), {})
+    checked = "prompt_version" in raw  # older evaluations asked for a quote or a paraphrase
+    return {"status": e.status, "text": e.evidence_text, "confidence": e.confidence, "source_refs": e.source_refs,
+            "rationale": entry.get("rationale", ""),
+            "quote_in_answer": (text_evaluator.quote_in_answer(e.evidence_text, answer)
+                                if checked and e.evidence_text.strip() else None)}
+
+
+def _history(db, r: m.StudentResponse) -> List[Dict]:
+    """Every evaluation run of this answer, newest first: superseded ones stay, for the audit of how a mark came about."""
+    plans = (db.query(m.EvaluationPlan).filter_by(response_id=r.id).order_by(m.EvaluationPlan.created_at.desc()).all())
+    out = []
+    for p in plans:
+        task_ids = [t.id for t in p.tasks]
+        res = (db.query(m.EvaluationResult).filter(m.EvaluationResult.task_id.in_(task_ids))
+               .order_by(m.EvaluationResult.created_at.desc()).first()) if task_ids else None
+        prov = (res.raw_output or {}).get("provenance", {}) if res else {}
+        out.append({"plan_id": str(p.id), "status": p.status, "current": not p.superseded, "at": p.created_at,
+                    "model": prov.get("model") or (res.model if res else None),
+                    "prompt_version": prov.get("prompt_version"),
+                    "errors": [t.error for t in p.tasks if t.error][:3]})
+    return out
 
 
 def submission_view(db, sub: m.Submission, include_responses: bool = True) -> Dict:
