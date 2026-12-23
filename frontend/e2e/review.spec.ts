@@ -1,8 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import {
-  alerts, answerSheet, API_URL, approvedAssessment, auditActions, connectStudent, evaluatedSubmission, extractedSubmission,
-  FACULTY_HEADERS, getSubmission, GOOD_ANSWERS, reviewAll, reviewUrl, signInFaculty, unique,
+  alerts, answerSheet, API_URL, approvedAssessment, auditActions, evaluatedSubmission, extractedSubmission,
+  csrf, getSubmission, GOOD_ANSWERS, reviewAll, reviewUrl, signInFaculty, signInStudent, unique,
   STUB_CORS,
+  test,
 } from "./support";
 
 test.beforeEach(({ page }) => signInFaculty(page));
@@ -39,7 +40,7 @@ test("correcting OCR text requires a new confirmation and changes the proposed m
   await expect(page.getByText("Corrected by faculty")).toBeVisible();
   await expect(confirmButton(page)).toBeVisible();
   expect((await getSubmission(request, sid)).ocr_review_confirmed).toBe(false);
-  const refused = await request.post(`${API_URL}/submissions/${sid}/evaluate`, { headers: FACULTY_HEADERS });
+  const refused = await request.post(`${API_URL}/submissions/${sid}/evaluate`, { headers: await csrf(request) });
   expect(refused.status()).toBe(422);
 
   await confirmAndWait(page);
@@ -55,7 +56,7 @@ test("AI marks cannot be accepted before there are any", async ({ page, request 
   await expect(page.getByRole("button", { name: "Accept AI marks" })).toBeDisabled();
   const [answer] = (await getSubmission(request, sid)).responses;
   const refused = await request.post(`${API_URL}/responses/${answer.id}/review`, {
-    headers: FACULTY_HEADERS,
+    headers: await csrf(request),
     data: { action: "ACCEPT" },
   });
   expect(refused.status()).toBe(422);
@@ -64,8 +65,8 @@ test("AI marks cannot be accepted before there are any", async ({ page, request 
 test("a review page opened during evaluation updates itself when the marks arrive", async ({ page, request }) => {
   const { id } = await approvedAssessment(request);
   const sid = await extractedSubmission(request, id, unique("R"));
-  await request.post(`${API_URL}/submissions/${sid}/confirm-ocr`, { headers: FACULTY_HEADERS });
-  await request.post(`${API_URL}/submissions/${sid}/evaluate`, { headers: FACULTY_HEADERS });
+  await request.post(`${API_URL}/submissions/${sid}/confirm-ocr`, { headers: await csrf(request) });
+  await request.post(`${API_URL}/submissions/${sid}/evaluate`, { headers: await csrf(request) });
   expect((await getSubmission(request, sid)).status).toBe("EVALUATING");
   await page.goto(reviewUrl(id, sid));
   await expect(page.getByText("AI-proposed marks: 4/4")).toBeVisible();
@@ -77,8 +78,8 @@ test("saving a correction during evaluation is refused with the reason and keeps
   const sid = await extractedSubmission(request, id, unique("R"));
   await page.goto(reviewUrl(id, sid));
   await page.getByLabel("Student answer text").fill("My careful correction");
-  await request.post(`${API_URL}/submissions/${sid}/confirm-ocr`, { headers: FACULTY_HEADERS });
-  await request.post(`${API_URL}/submissions/${sid}/evaluate`, { headers: FACULTY_HEADERS }); // e.g. a second tab
+  await request.post(`${API_URL}/submissions/${sid}/confirm-ocr`, { headers: await csrf(request) });
+  await request.post(`${API_URL}/submissions/${sid}/evaluate`, { headers: await csrf(request) }); // e.g. a second tab
   await page.getByRole("button", { name: "Save correction" }).click();
   await expect(alerts(page)).toContainText("being evaluated right now"); // real 409
   await expect(page.getByLabel("Student answer text")).toHaveValue("My careful correction");
@@ -163,8 +164,8 @@ test("faculty review every answer, publish, and the student sees the final marks
   await expect(publish).toBeDisabled();
   expect((await auditActions(request, id)).filter((a) => a === "result.published")).toHaveLength(1);
 
+  await signInStudent(page, roll); // the student whose sheet it is, in this browser
   await page.goto("/student/workflow");
-  await connectStudent(page, roll);
   await expect(page.getByText(title)).toBeVisible();
   await expect(page.getByText("Final: 5/6")).toBeVisible();
   await expect(page.getByText("Faculty comment: Sequence numbers not mentioned")).toBeVisible();

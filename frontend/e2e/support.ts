@@ -1,14 +1,11 @@
 import { crc32, deflateSync } from "node:zlib";
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test as base, expect, request as newRequest, type APIRequestContext, type Page } from "@playwright/test";
 
 // The app's default ports, so the tested build is the same as a normal one.
 export const API_URL = "http://localhost:8000";
 export const WEB_URL = "http://localhost:3000";
-// Test-only values, never real keys.
-export const FACULTY_KEY = "ef-Zk4TnW8bLs2QxV7cRj9HmYd3PgU6aKe";
-export const STUDENT_KEY = "es-9vBqX1oFhM5iNtC0wJzEr7SyGl4DuAp";
-export const FACULTY_HEADERS = { Authorization: `Bearer ${FACULTY_KEY}`, "X-Reviewer": "Dr. E2E" };
 // The admin the test backend creates at start (backend/tests/e2e_server.py), and the password every test account gets.
+// Test-only values.
 export const ADMIN_EMAIL = "admin@e2e.test";
 export const ADMIN_PASSWORD = "e2e head passphrase only 4 tests";
 export const ACCOUNT_PASSWORD = "e2e account passphrase 4 tests";
@@ -66,24 +63,59 @@ export function answerSheet(lines: string[], { confidence = 0.95, failures = 0 }
   };
 }
 
-export async function connectFaculty(page: Page, key = FACULTY_KEY) {
-  await page.getByLabel("Faculty API key").fill(key);
-  await page.getByLabel("Reviewer name").fill("Dr. E2E");
-  await page.getByRole("button", { name: "Connect" }).click();
+/**
+ * The tests' `test`: like Playwright's, except that `request` is the page's own request context. Setup through the
+ * API (`approvedAssessment(request)`, ...) then runs as whoever is signed in in that page's browser, with the same
+ * cookie, as a person doing the same steps in the app would.
+ */
+export const test = base.extend({
+  request: async ({ page }, provide) => {
+    await provide(page.request);
+  },
+});
+
+/** The CSRF token of the session signed in on this request context, for API writes in setup. */
+export async function csrf(request: APIRequestContext): Promise<Record<string, string>> {
+  const res = await request.get(`${API_URL}/auth/me`);
+  expect(res.status(), "signed in for API setup").toBe(200);
+  return { "X-CSRF-Token": (await res.json()).csrf_token };
 }
 
-export async function connectStudent(page: Page, roll: string, key = STUDENT_KEY) {
-  await page.getByLabel("Student API key").fill(key);
-  await page.getByLabel("Roll number").fill(roll);
-  await page.getByRole("button", { name: "Connect" }).click();
+/** An invitation code from the seeded admin, made in a separate request context so no page's session changes. */
+export async function adminInvite(data: { role: "faculty" | "student"; email: string; roll_no?: string }) {
+  const admin = await newRequest.newContext();
+  try {
+    const login = await admin.post(`${API_URL}/auth/login`, { data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+    expect(login.status(), "admin login").toBe(200);
+    const res = await admin.post(`${API_URL}/auth/invites`, {
+      headers: { "X-CSRF-Token": (await login.json()).csrf_token },
+      data,
+    });
+    expect(res.status(), `invite: ${await res.text()}`).toBe(201);
+    return (await res.json()).code as string;
+  } finally {
+    await admin.dispose();
+  }
 }
 
-/** Start with the faculty key already saved in this browser (tests that are not about connecting). */
-export async function signInFaculty(page: Page) {
-  await page.addInitScript(
-    (conn) => window.localStorage.setItem("snaptix.conn.v1", conn),
-    JSON.stringify({ facultyKey: FACULTY_KEY, reviewer: "Dr. E2E", studentKey: "", roll: "" }),
-  );
+/** Register a new account with this code on the page's browser: it is then signed in there. */
+export async function registerHere(page: Page, code: string, email: string, name: string) {
+  const res = await page.request.post(`${API_URL}/auth/register`, { data: { code, email, name, password: ACCOUNT_PASSWORD } });
+  expect(res.status(), `register ${email}: ${await res.text()}`).toBe(200);
+}
+
+/** Sign a new faculty account, "Dr. E2E", in on this page's browser, invited by the seeded admin. */
+export async function signInFaculty(page: Page, name = "Dr. E2E") {
+  const email = `${unique("prof")}@e2e.test`.toLowerCase();
+  await registerHere(page, await adminInvite({ role: "faculty", email }), email, name);
+  return email;
+}
+
+/** Sign a new student account for `roll` in on this page's browser, replacing whoever was signed in there. */
+export async function signInStudent(page: Page, roll: string, name = "Student E2E") {
+  const email = `${unique("stu")}@e2e.test`.toLowerCase();
+  await registerHere(page, await adminInvite({ role: "student", email, roll_no: roll }), email, name);
+  return email;
 }
 
 async function ok<T>(res: Awaited<ReturnType<APIRequestContext["get"]>>): Promise<T> {
@@ -94,7 +126,7 @@ async function ok<T>(res: Awaited<ReturnType<APIRequestContext["get"]>>): Promis
 export async function createAssessment(request: APIRequestContext, title = unique("Quiz")) {
   const { id } = await ok<{ id: string }>(
     await request.post(`${API_URL}/assessments`, {
-      headers: FACULTY_HEADERS,
+      headers: await csrf(request),
       data: { subject_code: "CN301", subject_name: "Computer Networks", title },
     }),
   );
@@ -107,12 +139,12 @@ export async function approvedAssessment(request: APIRequestContext, title?: str
   for (const [kind, text] of [["question_paper", QUESTION_PAPER], ["model_answer", MODEL_ANSWERS], ["rubric", RUBRIC]]) {
     await ok(
       await request.post(`${API_URL}/assessments/${assessment.id}/documents`, {
-        headers: FACULTY_HEADERS,
+        headers: await csrf(request),
         multipart: { kind, file: textFile(`${kind}.txt`, text) },
       }),
     );
   }
-  await ok(await request.post(`${API_URL}/assessments/${assessment.id}/approve`, { headers: FACULTY_HEADERS }));
+  await ok(await request.post(`${API_URL}/assessments/${assessment.id}/approve`, { headers: await csrf(request) }));
   return assessment;
 }
 
@@ -125,19 +157,19 @@ export async function extractedSubmission(
 ) {
   const { submission_id } = await ok<{ submission_id: string }>(
     await request.post(`${API_URL}/assessments/${assessmentId}/submissions`, {
-      headers: FACULTY_HEADERS,
+      headers: await csrf(request),
       multipart: { roll_no: roll, student_name: "Asha", file: sheet },
     }),
   );
-  await ok(await request.post(`${API_URL}/submissions/${submission_id}/process?sync=true`, { headers: FACULTY_HEADERS }));
+  await ok(await request.post(`${API_URL}/submissions/${submission_id}/process?sync=true`, { headers: await csrf(request) }));
   return submission_id;
 }
 
 export async function evaluatedSubmission(...args: Parameters<typeof extractedSubmission>) {
   const [request] = args;
   const sid = await extractedSubmission(...args);
-  await ok(await request.post(`${API_URL}/submissions/${sid}/confirm-ocr`, { headers: FACULTY_HEADERS }));
-  await ok(await request.post(`${API_URL}/submissions/${sid}/evaluate?sync=true`, { headers: FACULTY_HEADERS }));
+  await ok(await request.post(`${API_URL}/submissions/${sid}/confirm-ocr`, { headers: await csrf(request) }));
+  await ok(await request.post(`${API_URL}/submissions/${sid}/evaluate?sync=true`, { headers: await csrf(request) }));
   return sid;
 }
 
@@ -149,24 +181,24 @@ export interface SubmissionJson {
 }
 
 export async function getSubmission(request: APIRequestContext, sid: string) {
-  return ok<SubmissionJson>(await request.get(`${API_URL}/submissions/${sid}`, { headers: FACULTY_HEADERS }));
+  return ok<SubmissionJson>(await request.get(`${API_URL}/submissions/${sid}`, { headers: await csrf(request) }));
 }
 
 export async function reviewAll(request: APIRequestContext, sid: string) {
   for (const r of (await getSubmission(request, sid)).responses) {
     await ok(
-      await request.post(`${API_URL}/responses/${r.id}/review`, { headers: FACULTY_HEADERS, data: { action: "ACCEPT" } }),
+      await request.post(`${API_URL}/responses/${r.id}/review`, { headers: await csrf(request), data: { action: "ACCEPT" } }),
     );
   }
 }
 
 export async function publish(request: APIRequestContext, sid: string) {
-  await ok(await request.post(`${API_URL}/submissions/${sid}/publish`, { headers: FACULTY_HEADERS }));
+  await ok(await request.post(`${API_URL}/submissions/${sid}/publish`, { headers: await csrf(request) }));
 }
 
 export async function auditActions(request: APIRequestContext, assessmentId: string) {
   const rows = await ok<{ action: string }[]>(
-    await request.get(`${API_URL}/assessments/${assessmentId}/audit`, { headers: FACULTY_HEADERS }),
+    await request.get(`${API_URL}/assessments/${assessmentId}/audit`, { headers: await csrf(request) }),
   );
   return rows.map((r) => r.action);
 }

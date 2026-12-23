@@ -5,7 +5,7 @@ Only the paid/heavy providers are test doubles: the PaddleOCR engine, the Gemini
 in-memory Qdrant). Passing browser tests therefore says NOTHING about real OCR or Gemini quality.
 
 The environment is overwritten, not defaulted, so a developer's DATABASE_URL / STORAGE_DIR / API keys can never
-be used by a test run."""
+be used by a test run. Everyone signs in with an account; the admin is seeded from E2E_ADMIN_*."""
 import io
 import json
 import os
@@ -26,13 +26,11 @@ os.environ.update(
     SNAPTIX_SKIP_DOTENV="1",
     DATABASE_URL=f"sqlite:///{WORK_DIR / 'e2e.db'}",
     STORAGE_DIR=str(WORK_DIR / "storage"),
-    FACULTY_API_KEY=os.environ["E2E_FACULTY_KEY"],
-    STUDENT_API_KEY=os.environ["E2E_STUDENT_KEY"],
     CORS_ORIGINS=os.environ["E2E_FRONTEND_URL"],
     GEMINI_API_KEY="",
     OCR_CACHE_ENABLED="true",
 )
-for name in ("QDRANT_URL", "QDRANT_API_KEY"):
+for name in ("QDRANT_URL", "QDRANT_API_KEY", "FACULTY_API_KEY", "STUDENT_API_KEY"):
     os.environ.pop(name, None)
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 

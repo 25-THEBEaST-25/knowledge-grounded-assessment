@@ -7,8 +7,7 @@ import { Card, CardBody } from "./ui/Card";
 import { accounts, useAccount, type AssessmentRow } from "../lib/session";
 import { setWorkspace, workspace } from "../lib/workspace";
 
-/** With an account, the older tools work on one of the account's own assessments; the server checks it. Shown only to
- * a signed-in faculty account; with the shared key these tools work as before. */
+/** The older tools work on one of the account's own assessments; the server checks it. Shown to faculty accounts. */
 export function WorkspacePicker({ need = "grade" }: { need?: "grade" | "manage" }) {
   const { me } = useAccount();
   const [rows, setRows] = useState<AssessmentRow[] | null>(null);

@@ -42,11 +42,12 @@ All commands run from the **repository root**. Full details are in [backend/READ
 
 ```bash
 docker compose up -d                          # PostgreSQL 16 + Qdrant (dev passwords, see docker-compose.yml)
-cp backend/.env.example .env                  # repository-root .env; set GEMINI_API_KEY, FACULTY_API_KEY, STUDENT_API_KEY
+cp backend/.env.example .env                  # repository-root .env; set GEMINI_API_KEY
 python3 -m venv backend/.venv && source backend/.venv/bin/activate
 pip install -r backend/requirements.txt
 set -a; source .env; set +a                   # alembic and demo_seed read DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head
+python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"   # the first account
 uvicorn backend.app.main:app --reload --port 8000   # the API itself loads ./.env automatically
 cd frontend && npm install && npm run dev     # then open http://localhost:3000/faculty/workflow
 ```
@@ -76,8 +77,9 @@ Without `QDRANT_URL` retrieval is reported as `UNAVAILABLE` and evaluation says 
 | 11 | Result publishing | Faculty | Review page → **Publish final marks** | `POST /submissions/{id}/publish` |
 | 12 | Student result access | Student | `/student/workflow` | `GET /students/me/results` |
 
-All faculty endpoints require `Authorization: Bearer <FACULTY_API_KEY>`. The student endpoint requires
-`Authorization: Bearer <STUDENT_API_KEY>` and `X-Student-Roll: <roll>`.
+Every endpoint needs a signed-in account (the session cookie, and on writes its CSRF token). Faculty endpoints need a
+faculty account that is a member of the assessment; the student endpoint needs the student's own account. See
+[backend/README.md](../backend/README.md#9-accounts).
 
 ### Step notes
 
@@ -282,7 +284,7 @@ submission totals. When every answer has been reviewed, the result becomes `FINA
 `POST /submissions/{id}/publish` is refused unless the result is `FINAL` (every answer reviewed). Publishing sets
 `assessment_results.published = true` and writes a `result.published` audit row.
 
-`GET /students/me/results` returns, for the roll number in `X-Student-Roll`, only published results:
+`GET /students/me/results` returns, for the student record linked to the signed-in account, only published results:
 
 - Assessment title, final total and maximum total.
 - Per question: subquestion ID, question text, final marks, maximum marks, the latest faculty review comment,
@@ -352,10 +354,11 @@ infrastructure failure. The system therefore:
 
 ## Demo script (repeatable)
 
-1. `set -a; source .env; set +a` then `python -m backend.scripts.demo_seed` → prints a **demo** assessment id
-   and writes `demo_assets/demo_answer_sheet.png` (synthetic *printed* text, not handwriting). The assessment is
-   created in `DRAFT`.
-2. Open `/faculty/workflow`, paste the faculty key into the connection bar, and open the demo assessment.
+On a separate demo database only; the full ten-step version, with accounts, is [DEMO.md](DEMO.md).
+
+1. `python -m backend.scripts.demo_seed --owner <faculty email>` → writes `demo_assets/` (sample materials and a
+   synthetic *printed*, not handwritten, answer sheet) and a **demo** assessment in `DRAFT`, owned by that account.
+2. Sign in as that faculty account, open `/faculty/workflow` and the demo assessment.
 3. Review the extracted Q1(a)/Q1(b), rubric criteria and marks (edit if you like) → **Approve materials**
    (this also indexes the approved material into Qdrant).
 4. Upload the sheet with a roll number. OCR runs in the background; the status badge moves from `PROCESSING`
@@ -366,7 +369,8 @@ infrastructure failure. The system therefore:
 7. **Open review**: sheet page, extracted text, rubric criteria with evidence and sources, confidence, warnings,
    evaluation plan.
 8. Accept, modify or reject each question (modify and reject need a comment) → **Publish final marks**.
-9. Student side: `/student/workflow` with the student key and the same roll number shows published marks only.
+9. Student side: the student account invited for that roll number signs in; `/student/workflow` shows published
+   marks only.
 
 ---
 
@@ -405,9 +409,7 @@ student/document text is delimited as untrusted data.
   (no marks simulated); they require faculty marking.
 - Confidence thresholds (0.90 / 0.75 / OCR 0.80) are provisional, uncalibrated, and model confidence is only a hint.
 - Handwriting accuracy is unvalidated: no genuine handwriting sample has been tested.
-- Auth is shared per-role API keys with self-declared reviewer/roll, not per-user accounts or SSO.
-- A reviewer name or roll number with characters outside Latin-1 (e.g. Devanagari) cannot be sent: both travel in HTTP
-  headers, so the browser refuses the request and the UI wrongly reports the backend as unreachable.
+- Accounts are invite-only and codes are handed over by hand; there is no SSO or email delivery.
 - Page images are shown unannotated; bbox regions are stored but not overlaid.
 - Technical debt: `GET /assessments/{id}/audit` scopes rows by resolving the assessment's current entities, because
   `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission deletes its old
@@ -443,8 +445,8 @@ student/document text is delimited as untrusted data.
 - While a submission is `EVALUATING`, text corrections, OCR confirmation, further evaluation requests and processing
   (forced or not) are refused (409). Faculty reviews are **not** refused during a run.
 - Workflow evaluation is text-only; the answer image is not sent to Gemini.
-- The student endpoint trusts the `X-Student-Roll` header, so anyone holding the student key can read published
-  results for any roll number. Acceptable for a demonstration, not for deployment.
+- A student sees results only for the student record linked at registration; the roll number on an uploaded sheet
+  must match the invitation's (compared without regard to case or width).
 
 ### Future reliability work
 

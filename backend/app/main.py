@@ -1,3 +1,5 @@
+import os
+
 from backend.app.project_env import load_project_env
 
 load_project_env()
@@ -11,17 +13,32 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.app import origins
-from backend.app.api import auth
 from backend.app.api.accounts import router as accounts_router
 from backend.app.api.assessments import router as assessments_router
 from backend.app.api.evaluation import router as evaluation_router
 from backend.app.api.handwritten import router as handwritten_router
 from backend.app.api.materials import router as materials_router
 from backend.app.db.session import new_session
-from backend.app.http_limits import BodySizeLimitMiddleware, KeyBeforeBodyMiddleware, SecurityHeadersMiddleware
+from backend.app.http_limits import BodySizeLimitMiddleware, AuthBeforeBodyMiddleware, SecurityHeadersMiddleware
 from backend.app.services import submission_service
 
 logger = logging.getLogger(__name__)
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+def configure_logging() -> None:
+    """Give the application's own log messages a time, level and source. Uvicorn formats only its own loggers, so
+    without this the app's warnings reach the console through Python's bare fallback. LOG_LEVEL (default INFO) sets the
+    level; DEBUG logs Gemini responses, which contain student answers: never use it with real data. Does nothing when
+    the host program (tests, a process manager) has configured logging already."""
+    root = logging.getLogger()
+    if root.handlers:
+        return
+    name = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+    level = logging.getLevelName(name)
+    logging.basicConfig(level=level if isinstance(level, int) else logging.INFO, format=LOG_FORMAT)
+    if not isinstance(level, int):
+        logger.warning("LOG_LEVEL=%s is not a level; using INFO.", name[:20])
 
 
 def release_interrupted_evaluations() -> None:
@@ -48,9 +65,21 @@ def release_interrupted_processing() -> None:
                          "PROCESSING until the next start.")
 
 
+REMOVED_KEYS = ("FACULTY_API_KEY", "STUDENT_API_KEY")
+
+
+def warn_about_removed_keys() -> None:
+    """The shared role keys were replaced by individual accounts. A key still set in .env grants nothing; say so, so it
+    can be deleted. Only the variable's name is logged, never its value."""
+    left = [name for name in REMOVED_KEYS if os.getenv(name)]
+    if left:
+        logger.warning("%s no longer used: sign-in is by individual accounts only. Remove from .env.", " and ".join(left))
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    auth.log_configuration_problems()
+    configure_logging()
+    warn_about_removed_keys()
     origins.log_problems()
     release_interrupted_evaluations()
     release_interrupted_processing()
@@ -96,7 +125,7 @@ class UnhandledErrorMiddleware:
 
 
 app.add_middleware(UnhandledErrorMiddleware)
-app.add_middleware(KeyBeforeBodyMiddleware)
+app.add_middleware(AuthBeforeBodyMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 # Credentials (the session cookie) only for the exact origins in CORS_ORIGINS, never a wildcard: see origins.py.
@@ -106,7 +135,7 @@ app.add_middleware(  # added last, so it wraps the middleware above
     allow_origins=origins.allowed(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Reviewer", "X-Student-Roll"],
+    allow_headers=["Content-Type", "X-CSRF-Token"],
 )
 
 app.include_router(evaluation_router)

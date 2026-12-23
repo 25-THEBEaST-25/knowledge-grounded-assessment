@@ -12,7 +12,7 @@ import {
   Upload,
 } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
-import { ConnectionBar } from "../../../components/ConnectionBar";
+import { SessionBar } from "../../../components/SessionBar";
 import { TeamCard } from "../../../components/TeamCard";
 import { Card, CardBody, CardHeader } from "../../../components/ui/Card";
 import { Badge } from "../../../components/ui/Badge";
@@ -287,9 +287,9 @@ export default function AssessmentHub({
         </Link>
       }
     >
-      <ConnectionBar role="faculty" onChange={load} />
+      <SessionBar role="faculty" />
 
-      {detail && detail.my_role !== "key" && <TeamCard assessmentId={id} owner={detail.my_role === "owner"} canPublish={detail.can_publish} />}
+      {detail && <TeamCard assessmentId={id} owner={detail.my_role === "owner"} canPublish={detail.can_publish} />}
 
       {detail && !detail.can_manage && (
         <p role="note" className="mb-4 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-600" data-testid="grader-note">

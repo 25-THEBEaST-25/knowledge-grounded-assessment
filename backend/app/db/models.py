@@ -298,7 +298,7 @@ class HumanReview(_Row, Base):
     __tablename__ = "human_reviews"
     response_id: Mapped[uuid.UUID] = fk("student_responses.id", index=True)
     reviewer: Mapped[str] = mapped_column(String(200))  # the name at the time: a snapshot, never updated
-    # The account that reviewed. NULL for reviews made with the shared faculty key, which identifies nobody.
+    # The account that reviewed. NULL for reviews from before accounts (the former shared key identified nobody).
     reviewer_user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)  # NO ACTION
     action: Mapped[str] = mapped_column(String(10))  # ACCEPT|MODIFY|REJECT
     ai_marks: Mapped[float] = mapped_column(Float)

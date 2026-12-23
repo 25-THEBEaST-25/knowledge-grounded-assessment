@@ -1,7 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import {
   answerSheet, approvedAssessment, createAssessment, extractedSubmission, getSubmission, GOOD_ANSWERS, signInFaculty,
   unique,
+  test,
 } from "./support";
 
 test.beforeEach(({ page }) => signInFaculty(page));

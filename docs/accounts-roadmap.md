@@ -1,6 +1,6 @@
 # Individual accounts: roadmap and progress
 
-Replaces the shared faculty and student keys with individual accounts in five pull requests. Each PR is reviewed and
+Replaced the shared faculty and student keys with individual accounts in five pull requests. Each PR is reviewed and
 merged separately; none is merged without the project owner's approval. Security measures and remaining risks are in
 [security.md](security.md#individual-accounts).
 
@@ -11,8 +11,8 @@ merged separately; none is merged without the project owner's approval. Security
 | 1 | Accounts and sessions: login, logout, password change, database sessions, CSRF, `create-admin` | Merged | #45 |
 | 2 | Invitations and sign-up: invitations, registration, password resets, deactivation, case-insensitive roll numbers | Merged | #46 |
 | 3 | Per-assessment authorization: owners, graders, permissions on every workflow and older route, audit and review by account | Merged | #47 |
-| 4 | Frontend accounts: login, registration, account and admin pages, session-aware requests | Ready for review | this PR |
-| 5 | Switch-over: remove the role keys and connection bars, full security audit | Not started | — |
+| 4 | Frontend accounts: login, registration, account and admin pages, session-aware requests | Merged | #48 |
+| 5 | Switch-over: remove the role keys and connection bars, full security audit | Ready for review | this PR |
 
 ## Milestone 2: what it contains
 
@@ -76,6 +76,24 @@ repository as approved material. With the key that stays as it was; with an acco
   would allow; the server still decides every request.
 - Without an account the pages work as before with the role keys.
 
+## Milestone 5: what it contains
+
+- The role keys are gone: `api/auth.py` and its throttle are deleted, and every protected route needs an account's
+  session. A request with only an `Authorization` header gets 401 with "Shared API keys are no longer accepted"; there
+  is no fallback. `FACULTY_API_KEY` and `STUDENT_API_KEY` still set in `.env` open nothing and are named (not shown) in
+  a startup warning. `X-Reviewer` and `X-Student-Roll` are not read, and CORS no longer offers them or `Authorization`.
+- The frontend has no connection bar and no key storage: a session bar shows who is signed in or links to `/login`,
+  and a key left in `localStorage` by an earlier version is deleted on load.
+- No migration and no data change: assessments from before accounts get owners from an admin, students are linked by
+  their invitation, and older reviews and audit rows keep their names.
+- `scripts/demo.sh` and [DEMO.md](DEMO.md): a demonstration on a separate demo database; `demo_seed` refuses any
+  database not named as a demo one. [deployment.md](deployment.md): configuration, HTTPS, moving data from before
+  accounts, backups and restores, logs, and the production checklist.
+- The API's own logs get a time, level and source (`LOG_LEVEL`).
+- Tests: every route against no session, an old key, a deactivated account and each role
+  (`test_route_policies.py`); keys refused even when still configured (`test_keys_removed.py`); all browser tests sign
+  in real accounts.
+
 ## Remaining technical debt
 
 - Login and code limits are in memory and per process; a restart clears them. Membership and admin routes need an
@@ -84,6 +102,6 @@ repository as approved material. With the key that stays as it was; with an acco
 - An owner adding a grader learns whether an email belongs to an active faculty account.
 - No overall request rate limit; deploy behind a reverse proxy that has one.
 - Safari with the default secure cookie on `localhost` is untested; the browser tests use Chromium.
-- The older tool pages (`/faculty/assessments`, materials, evaluate) keep their browser-only demo data; with an account
-  only the server calls they make are scoped.
+- The older tool pages (`/faculty/assessments`, materials, evaluate) keep their browser-only demo data; only the
+  server calls they make are scoped.
 - No email service: invitation and reset codes are handed over by the person who creates them.

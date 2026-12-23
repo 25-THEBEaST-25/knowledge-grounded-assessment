@@ -10,23 +10,25 @@ from backend.app.db.session import new_session, set_engine
 from backend.app.main import app
 from backend.app.services import ocr_service, orchestrator, rag_service, text_evaluator
 from backend.app.services.assessment_engine import CriterionSpec, EvidenceItem, score_response
-from backend.tests.auth_helpers import FACULTY_HEADERS, FACULTY_KEY, STUDENT_HEADERS, STUDENT_KEY
+from backend.tests.auth_helpers import deactivate, sign_in
 from backend.tests.assessment_helpers import (
     GOOD_SHEET, MODEL_ANSWERS, QUESTION_PAPER, REFERENCE, RUBRIC, FakeOCR, HashEmbedder, fake_llm_factory, png,
 )
 
-F = {**FACULTY_HEADERS, "X-Reviewer": "Dr. Rao"}
-S = STUDENT_HEADERS
+F: dict = {}  # the owner of every assessment made here, "Dr. Rao": signed in by the env fixture
+S: dict = {}  # the student account linked to roll number R001
 
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("FACULTY_API_KEY", FACULTY_KEY)
-    monkeypatch.setenv("STUDENT_API_KEY", STUDENT_KEY)
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "store"))
     engine = create_engine(f"sqlite:///{tmp_path/'t.db'}", connect_args={"check_same_thread": False})
     set_engine(engine)  # registers the SQLite FK pragma before any connection exists
     m.Base.metadata.create_all(engine)
+    F.clear()
+    F.update(sign_in("faculty", name="Dr. Rao"))
+    S.clear()
+    S.update(sign_in("student", name="Asha", roll_no="R001"))
     rag_service.set_rag(rag_service.RAG(client=QdrantClient(":memory:"), embedder=HashEmbedder(), collection="t"))
     ocr_service.set_ocr_backend(FakeOCR(GOOD_SHEET))
     ocr_service.clear_ocr_cache()
@@ -340,7 +342,7 @@ def test_student_sees_only_published_final_marks(env):
     assert env.post(f"/submissions/{d['id']}/publish", headers=F).status_code == 200
     out = env.get("/students/me/results", headers=S).json()
     assert out[0]["final_total"] == 6 and out[0]["questions"][0]["final_marks"] is not None
-    assert env.get("/students/me/results", headers={**S, "X-Student-Roll": "R999"}).json() == []
+    assert env.get("/students/me/results", headers={**S, "X-Student-Roll": "R999"}).json() == out  # header ignored
 
 
 # 11: duplicates, retries, failure recovery
@@ -398,14 +400,16 @@ def test_faculty_can_correct_uncertain_ocr_text_then_reevaluate(env):
 # auth
 def test_endpoints_require_the_right_role(env):
     assert env.get("/assessments").status_code == 401
-    assert env.get("/assessments", headers=S).status_code == 401
-    assert env.get("/students/me/results", headers=F).status_code == 401
+    assert env.get("/assessments", headers=S).status_code == 403
+    assert env.get("/students/me/results", headers=F).status_code == 403
     assert env.get("/assessments", headers=F).status_code == 200
 
 
-def test_auth_unconfigured_fails_closed(env, monkeypatch):
-    monkeypatch.delenv("FACULTY_API_KEY")
-    assert env.get("/assessments", headers=F).status_code == 503
+def test_a_deactivated_account_is_refused_at_once(env):
+    aid = setup_assessment(env)
+    deactivate(F)
+    assert env.get(f"/assessments/{aid}", headers=F).status_code == 401
+    assert env.post(f"/assessments/{aid}/approve", headers=F).status_code == 401
 
 
 def test_dashboard_summarises_progress_and_review_queue(env):

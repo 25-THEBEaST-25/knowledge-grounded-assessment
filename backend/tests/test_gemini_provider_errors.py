@@ -16,13 +16,19 @@ from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
 
 from backend.app.main import app
-from backend.tests.auth_helpers import FACULTY_HEADERS, role_keys  # noqa: F401 (fixture)
+from backend.tests.auth_helpers import owned_assessment  # noqa: F401 (fixture)
 from backend.app.services import evaluation_service
 
 
-pytestmark = pytest.mark.usefixtures("role_keys")
+client = TestClient(app)
+AID = {"id": ""}  # the assessment the signed-in owner works on, for each test
 
-client = TestClient(app, headers=FACULTY_HEADERS)
+
+@pytest.fixture(autouse=True)
+def signed_in_owner(owned_assessment):  # noqa: F811
+    headers, AID["id"] = owned_assessment
+    client.headers.clear()
+    client.headers.update(headers)
 
 
 @pytest.fixture(autouse=True)
@@ -221,6 +227,7 @@ def test_evaluate_endpoint_returns_503_not_500_when_gemini_unavailable(monkeypat
             "student_answer": "A",
             "model_answer": "M",
             "rubric": {"max_score": 10},
+            "assessment_id": AID["id"],
         },
     )
     assert r.status_code == 503

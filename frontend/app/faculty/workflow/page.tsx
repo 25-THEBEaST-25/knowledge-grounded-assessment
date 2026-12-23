@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ClipboardList, Loader2, Plus } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
-import { ConnectionBar } from "../../components/ConnectionBar";
+import { SessionBar } from "../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../components/ui/Card";
 import { Badge, LiveBadge } from "../../components/ui/Badge";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -79,7 +79,7 @@ export default function WorkflowHome() {
       title="Assessment workflow"
       subtitle="Materials → approval → submissions → AI evaluation → faculty review"
     >
-      <ConnectionBar role="faculty" onChange={load} />
+      <SessionBar role="faculty" />
 
       {error && (
         <div

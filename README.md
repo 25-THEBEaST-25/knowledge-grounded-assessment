@@ -105,13 +105,14 @@ every mark explainable, traceable and faculty-approved.
   see only published, faculty-final marks and comments.
 - **Audit trail:** every action (upload, approval, correction, confirmation, scoring, review, publish) is recorded.
 - **Failure handling:** Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never faked.
-- **Role-based access:** separate faculty and student API keys; endpoints fail closed if keys are not configured.
+- **Individual accounts:** invite-only accounts for admins, faculty and students, with database-backed sessions.
+  Each assessment has owners and graders; students see only their own published results.
 
 **Also in the repository**
 
 - Standalone tools from earlier milestones: `/handwritten/*` (OCR → segmentation → Gemini scoring for one
-  sheet), `/materials/*` (document ingestion) and `/evaluation/*` (heuristic text evaluation). They need the
-  faculty key and store nothing in the database.
+  sheet), `/materials/*` (document ingestion) and `/evaluation/*` (heuristic text evaluation). They need a
+  faculty account and one of its assessments, and store nothing in the database.
 - Faculty and student dashboards, analytics and learning-gap pages, built on a **sample dataset** and labelled
   **"Demo data"** in the UI.
 - Backend tests, browser end-to-end tests (Playwright), and CI for both plus PostgreSQL migrations and frontend
@@ -146,7 +147,7 @@ every mark explainable, traceable and faculty-approved.
 
 ```mermaid
 flowchart LR
-    UI["Next.js frontend<br/>faculty and student portals"] -- "REST + role API keys" --> API["FastAPI backend"]
+    UI["Next.js frontend<br/>faculty and student portals"] -- "REST + session cookie" --> API["FastAPI backend"]
     API --> PG[("PostgreSQL")]
     API --> QD[("Qdrant")]
     API --> FS[("File storage")]
@@ -229,7 +230,6 @@ Set at least:
 | Variable | Purpose |
 | --- | --- |
 | `GEMINI_API_KEY` | Gemini evaluation and embeddings |
-| `FACULTY_API_KEY`, `STUDENT_API_KEY` | Role keys: two different, long random values. At least 32 characters; protected endpoints return 503 if unset, weak, equal or similar |
 | `DATABASE_URL` | Pre-filled for the Docker Compose PostgreSQL; if unset, a local SQLite file is used |
 | `QDRANT_URL` | Pre-filled for Docker Compose; if unset, retrieval is reported `UNAVAILABLE` |
 
@@ -255,15 +255,23 @@ npm run dev
 
 - API health: http://localhost:8000/health
 - API documentation: http://localhost:8000/docs
-- Application: http://localhost:3000. For the live workflow, open `/faculty/workflow` and enter the faculty key
-  in the connection bar. Students use `/student/workflow` with the student key and their roll number.
+- Application: http://localhost:3000. Sign in at `/login`.
 
-Optional demo assessment (synthetic printed text, not handwriting):
+### First run: the first account
+
+Nobody can register without an invitation, so create the first admin on the command line (it asks for the password
+twice and never shows it), then sign in and invite faculty and students from `/admin`:
 
 ```bash
-set -a; source .env; set +a
-python -m backend.scripts.demo_seed
+python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"
 ```
+
+Faculty who create an assessment own it, and can add graders and invite the students whose answer sheets they hold.
+Details: [backend/README.md](backend/README.md#9-accounts). A whole demonstration on a separate database:
+[docs/DEMO.md](docs/DEMO.md). Deployment, backups and the production checklist: [docs/deployment.md](docs/deployment.md).
+
+Sample materials and a synthetic printed-text answer sheet (not handwriting) for a demonstration are made by
+`backend.scripts.demo_seed`, which only runs on a database named as a demo one: see [docs/DEMO.md](docs/DEMO.md).
 
 More detail: [backend/README.md](backend/README.md) and [frontend/README.md](frontend/README.md).
 
@@ -302,8 +310,8 @@ on every push and pull request to `main`.
 - **Handwriting accuracy is unvalidated.** No genuine handwriting set has been evaluated. The demo sheet is
   synthetic printed text.
 - **Provisional thresholds.** Confidence thresholds are engineering defaults, not calibrated values.
-- **Simple authentication.** Shared per-role API keys with self-declared reviewer names and roll numbers; no user
-  accounts or single sign-on. Anyone with the student key can read any roll's published results.
+- **No email or single sign-on.** Accounts are invite-only; invitation and reset codes are handed over by the
+  person who creates them. There is no college SSO and no multi-factor sign-in.
 - **Not security-hardened for deployment.** Known risks and recommendations are in [docs/security.md](docs/security.md).
 - **No live-service tests.** Automated tests use fakes for Gemini, Qdrant and PaddleOCR.
 - **In-process background jobs and local file storage.** There is no durable job queue or object storage.

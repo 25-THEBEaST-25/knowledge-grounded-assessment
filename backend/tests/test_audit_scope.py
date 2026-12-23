@@ -21,8 +21,8 @@ def test_audit_log_is_scoped_to_the_requested_assessment(env):
     a1_rows = env.get(f"/assessments/{a1}/audit", headers=F).json()
     a2_rows = env.get(f"/assessments/{a2}/audit", headers=F).json()
 
-    # a brand-new assessment sees only its own creation, nothing from a1
-    assert [(r["action"], r["entity_id"]) for r in a2_rows] == [("assessment.created", a2)]
+    # a brand-new assessment sees only its own creation and its creator becoming owner, nothing from a1
+    assert sorted((r["action"], r["entity_id"]) for r in a2_rows) == [("assessment.created", a2), ("member.added", a2)]
     # a1 keeps its full trail across every entity type, and nothing from a2
     assert {r["entity"] for r in a1_rows} == {"assessment", "document", "submission", "student_response",
                                               "evaluation_plan", "assessment_result"}

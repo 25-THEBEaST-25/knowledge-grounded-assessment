@@ -53,7 +53,7 @@ flowchart LR
 
     subgraph Backend["FastAPI backend (backend/app)"]
         API["API routers<br/>assessments, materials,<br/>handwritten, evaluation"]
-        AUTH["auth.py<br/>role API keys"]
+        AUTH["access.py, accounts.py<br/>account sessions, memberships"]
         SVC["Services<br/>materials, submission, orchestrator,<br/>text_evaluator, assessment_engine,<br/>review, rag, audit"]
         OCR["ocr_service<br/>PaddleOCR, lazy-loaded"]
         STO["storage.py<br/>local file adapter"]
@@ -64,8 +64,8 @@ flowchart LR
     FS[("STORAGE_DIR<br/>uploaded files")]
     GEM["Google Gemini API<br/>generation + embeddings"]
 
-    FP -- "HTTPS JSON / multipart<br/>Bearer faculty key" --> API
-    SP -- "Bearer student key<br/>+ X-Student-Roll" --> API
+    FP -- "HTTPS JSON / multipart<br/>session cookie + CSRF token" --> API
+    SP -- "session cookie" --> API
     API --> AUTH
     API --> SVC
     SVC --> OCR
@@ -102,10 +102,11 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | --- | --- | --- |
 | `/` | Faculty/Student portal picker | Static |
 | `/roadmap` | Implemented vs. planned features | Static |
-| `/faculty/workflow` | List and create assessments; connection bar for the faculty key | **Live backend** |
+| `/login`, `/register`, `/reset-password`, `/account`, `/admin` | Sign-in, registration from an invitation, password reset, the account, administration | **Live backend** |
+| `/faculty/workflow` | List the account's assessments and create one | **Live backend** |
 | `/faculty/workflow/[id]` | Upload materials, review/edit items, approve, upload answer sheets, confirm OCR and evaluate | **Live backend** |
 | `/faculty/workflow/[id]/review/[sid]` | Per-question review: page image, extracted text and OCR correction, OCR confirmation banner, criteria, evidence, sources, confidence, accept/modify/reject, publish | **Live backend** |
-| `/student/workflow` | Published results for the entered roll number | **Live backend** |
+| `/student/workflow` | The signed-in student's published results | **Live backend** |
 | `/faculty/assessments`, `/faculty/assessments/[id]` | Earlier browser-local assessment flow; evaluates via `POST /handwritten/evaluate` | `localStorage` + standalone endpoint |
 | `/faculty/evaluate` | Standalone handwritten-evaluation tool | Standalone endpoint |
 | `/faculty/materials` | Standalone material ingestion | Standalone `/materials/*` |
@@ -117,7 +118,8 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 
 | Module | Responsibility |
 | --- | --- |
-| `workflowApi.ts` | Typed client for the live workflow API. Stores the faculty key, reviewer name, student key and roll number in `localStorage` (`snaptix.conn.v1`) and attaches them as headers. Exports `facultyHeaders()` for the older client. |
+| `session.ts` | Sign-in and the `/auth` calls. Sends every request with `credentials: "include"` and, on writes, the session's CSRF token, kept in memory only. |
+| `workflowApi.ts` | Typed client for the live workflow API, through `session.ts`. |
 | `api.ts` | Client for the standalone `/handwritten/*` and `/materials/*` endpoints. |
 | `repository.ts` | Read layer over the demo dataset plus browser-local assessments; computes every derived dashboard number. |
 | `demoData.ts` | Hand-authored sample dataset behind the dashboards. |
@@ -147,9 +149,9 @@ backend/app/
   main.py            App factory: .env loading, CORS, router registration, / and /health
   api/               HTTP layer: request parsing, auth dependencies, error -> status mapping
     assessments.py   Assessment workflow (assessments, submissions, responses, student results)
-    auth.py          Role dependencies: faculty(), student()
     accounts.py      Individual accounts under /auth: login, invitations, registration, admin
-    access.py        Who is calling (role key or session) and what they may do with one assessment
+    access.py        Who is calling (the account's session) and what they may do with one assessment
+    login_throttle.py  Limits on wrong passwords and codes
     materials.py     Standalone material ingestion   (/materials)
     handwritten.py   Standalone OCR/segment/evaluate (/handwritten)
     evaluation.py    Standalone text evaluation      (/evaluation)
@@ -550,7 +552,8 @@ Even `HIGH_CANDIDATE` results are proposals; publication always requires a facul
 
 ### 9.3 Standalone evaluation endpoints
 
-These pre-date the workflow, are protected by the faculty key, and store nothing in the database.
+These pre-date the workflow and store nothing in the database. They need a faculty account and an assessment it
+belongs to.
 
 | Endpoint | Behaviour |
 | --- | --- |
@@ -562,36 +565,30 @@ These pre-date the workflow, are protected by the faculty key, and store nothing
 
 ## 10. Authentication and authorization
 
-Implemented in `backend/app/api/auth.py`. This is **role-level API-key authentication, not per-user
-identity**.
+Individual accounts only (`api/accounts.py`, `api/access.py`, `services/sessions.py`, `services/passwords.py`,
+`services/invitations.py`). The shared role keys of earlier versions were removed; a request carrying only an
+`Authorization` header gets HTTP 401.
 
-| Role | Request headers | Identity recorded |
-| --- | --- | --- |
-| Faculty | `Authorization: Bearer <FACULTY_API_KEY>`, optional `X-Reviewer: <name>` | Self-declared reviewer name (max 100 chars), stored in reviews and audit rows |
-| Student | `Authorization: Bearer <STUDENT_API_KEY>`, required `X-Student-Roll: <roll>` | Self-declared roll number |
+| Role | May |
+| --- | --- |
+| Admin | Manage accounts, invitations and the owners and graders of every assessment. Not a member of any assessment, so no answer sheet or mark |
+| Faculty | Work on the assessments it is a member of: as owner (everything, including graders and publishing rights) or grader (review; publish only if allowed) |
+| Student | Read its own published results: the student record linked to the account at registration |
 
-- Keys are compared with `hmac.compare_digest`.
-- If `FACULTY_API_KEY` or `STUDENT_API_KEY` is unset, weak, or equal or similar to the other, protected endpoints
-  **fail closed** with HTTP 503, and the reason is logged at startup.
-- Wrong keys are limited per network address (`backend/app/api/auth_throttle.py`): 20 per minute, then HTTP 429. The
-  counters are in memory, so they are per process and cleared by a restart.
-- A wrong or missing key returns HTTP 401.
-- Every `/assessments`, `/submissions`, `/responses`, `/handwritten`, `/materials` and `/evaluation` route
-  requires the faculty role. `/students/me/results` requires the student role. `/` and `/health` are public.
+- Accounts exist only by invitation (or `cli create-admin`); passwords are hashed with Argon2id.
+- Sessions are database rows: 2 hours idle, 12 hours at most; the cookie is HttpOnly, `SameSite=Lax`, and `Secure`
+  with the `__Host-` prefix. Deactivating an account ends its sessions at once.
+- Writes need the session's CSRF token and an allowed `Origin`, checked before the request body is read
+  (`http_limits.AuthBeforeBodyMiddleware`).
+- Login and code attempts are limited per address and per account (`api/login_throttle.py`, in memory per process).
+- Per-assessment checks: a non-member gets 404, a member without the permission 403. Ids sent by the client grant
+  nothing.
+- Audit rows and reviews record the account id and the name at the time.
 - Students only ever see results where `published = true`, and only final (faculty-reviewed) marks.
 
-Because the student roll is self-declared, anyone holding the student key can read the published
-results for any roll number. This is acceptable for a demonstration, not for deployment; see §14.
-
-With a role key, the frontend stores it in `localStorage` through the connection bar. With an account, it sends
-requests with `credentials: "include"` and the session's CSRF token, and no key (`frontend/app/lib/session.ts`). CORS
-allows credentials only for the exact origins in `CORS_ORIGINS` (`origins.py`).
-
-Individual accounts are being added in steps (`api/accounts.py`, `services/sessions.py`, `services/passwords.py`).
-Login, password changes, invitations, registration, password resets and account administration exist. Every workflow
-route accepts a session as well as a role key; with a session, `api/access.py` allows only the assessments the account
-is a member of (owner or grader), and audit rows and reviews record the account. Roll numbers are matched by
-`students.roll_key`. See [security.md](security.md#individual-accounts).
+The frontend sends requests with `credentials: "include"` and the session's CSRF token (`frontend/app/lib/session.ts`).
+CORS allows credentials only for the exact origins in `CORS_ORIGINS` (`origins.py`). See
+[security.md](security.md#individual-accounts).
 
 Request size limits, response headers, limits on hostile files, remaining risks and deployment recommendations are in
 [security.md](security.md).
@@ -607,7 +604,7 @@ Request size limits, response headers, limits on hostile files, remaining risks 
 | Vectors for approved material | Qdrant collection `QDRANT_COLLECTION` |
 | OCR results cache | In-process memory, keyed by image hash |
 | Standalone knowledge repository and evaluation traces | In-process memory (lost on restart) |
-| Faculty/student keys in the browser | `localStorage` key `snaptix.conn.v1` |
+| Sessions | `user_sessions` table (token hashes only); the browser keeps the HttpOnly cookie |
 | Earlier browser-local assessments | `localStorage` |
 
 `storage.py` writes files to `<namespace>/<sha256[:16]>_<sanitised filename>`, for example
@@ -684,8 +681,8 @@ Request handling conventions in `api/assessments.py`:
 | Evaluation requested before extraction or OCR confirmation | HTTP 422, checked **before** the background task is scheduled |
 | Replacing a rubric already used for grading (`RubricInUseError`) | HTTP 409; grades and reviews are preserved |
 | Unknown or malformed IDs | HTTP 404 |
-| Missing or wrong API key | HTTP 401; HTTP 503 if keys are not configured on the server |
-| Request body above twice `MAX_UPLOAD_MB` | HTTP 413, before the body is parsed or the key is checked |
+| No session, an ended session, or a deactivated account | HTTP 401; a session of the wrong role, or a write without its CSRF token, HTTP 403 |
+| Request body above twice `MAX_UPLOAD_MB` | HTTP 413, before the body is parsed or the session is checked |
 | PDF or DOCX that exceeds the parser's time or memory limit | Upload: HTTP 422 (400 for `/materials/ingest`). Answer sheet: submission `FAILED`. Both say the document is too complex |
 | OCR engine not installed, invalid image | Submission `FAILED` with a message; **Retry** reprocesses |
 | Stored answer sheet missing or path invalid | Submission `FAILED` with recovery guidance; re-uploading the identical file restores it |
@@ -706,8 +703,8 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
 - **Only the TEXT evaluator exists** in the workflow. MATH, CODE, VISUAL and MCQ responses are routed
   and labelled `NOT_IMPLEMENTED`; faculty must mark them.
 - **Workflow evaluation is text-only.** The answer image is not sent to Gemini in the workflow.
-- **Authentication is shared per-role keys** with self-declared reviewer names and roll numbers. There are
-  no user accounts, sessions or SSO, and a student key can read any roll's published results.
+- **No single sign-on or email.** Accounts are invite-only and codes are handed over by hand; there is no
+  college SSO or multi-factor sign-in.
 - **Handwriting accuracy is unvalidated** on genuine handwriting; the demo sheet is synthetic printed text.
 - **Confidence thresholds are provisional** and uncalibrated.
 - **Background tasks are in-process** (FastAPI `BackgroundTasks`): no durable queue, so a server restart
@@ -756,6 +753,6 @@ can plug into the existing plan/task/evidence structure.
 
 ### 15.4 Other planned improvements
 
-- Per-user accounts and institutional SSO, replacing shared role keys.
+- Institutional SSO, multi-factor sign-in, and sending invitation and reset codes by email.
 - `assessment_id` on `audit_logs`, rubric versioning, and a durable job queue.
 - Validation of OCR and confidence thresholds against faculty-labelled genuine handwriting.

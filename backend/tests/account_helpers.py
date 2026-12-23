@@ -11,7 +11,6 @@ from backend.app.db import models as m
 from backend.app.db.session import new_session, set_engine
 from backend.app.main import app
 from backend.app.services import passwords, sessions
-from backend.tests.auth_helpers import FACULTY_KEY, STUDENT_KEY
 
 PG_URL = os.getenv("SNAPTIX_TEST_POSTGRES_URL")
 PASSWORD = "plum kettle orbit lantern 47"
@@ -31,8 +30,6 @@ def fast_hashing(monkeypatch):
 
 @pytest.fixture(params=BACKENDS)
 def db_engine(request, tmp_path, monkeypatch):
-    monkeypatch.setenv("FACULTY_API_KEY", FACULTY_KEY)
-    monkeypatch.setenv("STUDENT_API_KEY", STUDENT_KEY)
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "store"))
     monkeypatch.setenv("CORS_ORIGINS", ORIGIN)
     if request.param == "sqlite":

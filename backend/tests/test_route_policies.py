@@ -7,28 +7,29 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.routing import Route
 
+from backend.app.db import models as m
+from backend.app.db.session import new_session
 from backend.app.main import app
 from backend.tests.account_helpers import client, csrf, db_engine, fast_hashing, login, make_user  # noqa: F401
-from backend.tests.auth_helpers import FACULTY_HEADERS, STUDENT_HEADERS
+from backend.tests.auth_helpers import OLD_KEY
 
 OK = "ok"  # anything but 401 and 403
-CALLERS = ("anonymous", "faculty key", "student key", "admin", "faculty", "student")
+# "old key": an Authorization header with the value FACULTY_API_KEY still has in this test's environment, as a
+# deployment that never cleaned its .env would. "deactivated": a faculty account deactivated after it signed in.
+CALLERS = ("anonymous", "old key", "deactivated", "admin", "faculty", "student")
+_NOBODY = {"anonymous": 401, "old key": 401, "deactivated": 401}
 # For each kind of route, what each kind of caller gets.
 RULES = {
     "public": dict.fromkeys(CALLERS, OK),
-    "session": {"anonymous": 401, "faculty key": 401, "student key": 401, "admin": OK, "faculty": OK, "student": OK},
-    "staff session": {"anonymous": 401, "faculty key": 401, "student key": 401, "admin": OK, "faculty": OK,
-                      "student": 403},
-    "admin session": {"anonymous": 401, "faculty key": 401, "student key": 401, "admin": OK, "faculty": 403,
-                      "student": 403},
-    "student": {"anonymous": 401, "faculty key": 401, "student key": OK, "admin": 403, "faculty": 403, "student": OK},
-    # Faculty work outside any one assessment's routes, and creating one: the key or a faculty account, not admins.
-    "faculty": {"anonymous": 401, "faculty key": OK, "student key": 401, "admin": 403, "faculty": OK, "student": 403},
-    # Per-assessment routes: past authentication here; the membership check decides next (404 for non-members).
-    "assessment": {"anonymous": 401, "faculty key": OK, "student key": 401, "admin": OK, "faculty": OK,
-                   "student": 403},
-    # Membership changes: accounts only. The shared key identifies nobody, so it cannot grant access to anyone.
-    "members": {"anonymous": 401, "faculty key": 403, "student key": 401, "admin": OK, "faculty": OK, "student": 403},
+    "session": {**_NOBODY, "admin": OK, "faculty": OK, "student": OK},
+    "staff session": {**_NOBODY, "admin": OK, "faculty": OK, "student": 403},
+    "admin session": {**_NOBODY, "admin": OK, "faculty": 403, "student": 403},
+    "student": {**_NOBODY, "admin": 403, "faculty": 403, "student": OK},
+    # Faculty work outside any one assessment's routes, and creating one: faculty accounts, not admins.
+    "faculty": {**_NOBODY, "admin": 403, "faculty": OK, "student": 403},
+    # Per-assessment routes, membership changes included: past authentication here; the membership check decides next
+    # (404 for non-members, admins only for members), see test_assessment_access.py.
+    "assessment": {**_NOBODY, "admin": OK, "faculty": OK, "student": 403},
 }
 
 POLICIES = {
@@ -70,7 +71,7 @@ POLICIES = {
         ("POST", "/responses/{response_id}/review"), ("POST", "/submissions/{submission_id}/publish"),
         ("GET", "/assessments/{assessment_id}/dashboard"), ("GET", "/assessments/{assessment_id}/audit"),
     ]},
-    **{route: "members" for route in [
+    **{route: "assessment" for route in [
         ("GET", "/assessments/{assessment_id}/members"), ("POST", "/assessments/{assessment_id}/members"),
         ("DELETE", "/assessments/{assessment_id}/members/{user_id}"),
     ]},
@@ -98,7 +99,7 @@ def test_every_route_has_a_declared_policy():
 
 
 def test_no_route_path_starts_with_a_parameter():
-    """Such a route could match /auth/..., the one path prefix the key-before-body check lets through."""
+    """Such a route could match /auth/..., the one path prefix the session-before-body check lets through."""
     assert not [p for _, p in POLICIES if p.startswith("/{")]
     assert {p for _, p in POLICIES if p.startswith("/auth/")} == {
         "/auth/login", "/auth/logout", "/auth/me", "/auth/password", "/auth/register", "/auth/reset-password",
@@ -112,14 +113,17 @@ ROUTES = sorted(POLICIES)
 
 @pytest.mark.parametrize("db_engine", ["sqlite"], indirect=True)
 @pytest.mark.parametrize("method,path", ROUTES, ids=[f"{m} {p}" for m, p in ROUTES])
-def test_each_route_enforces_its_policy(client, method, path):
-    clients = {"anonymous": (TestClient(app), {}), "faculty key": (TestClient(app), FACULTY_HEADERS),
-               "student key": (TestClient(app), STUDENT_HEADERS)}
-    for role in ("admin", "faculty", "student"):
-        make_user(email=f"{role}@example.test", name=f"Test {role}", role=role)
+def test_each_route_enforces_its_policy(client, method, path, monkeypatch):
+    monkeypatch.setenv("FACULTY_API_KEY", OLD_KEY)
+    clients = {"anonymous": (TestClient(app), {}), "old key": (TestClient(app), {"Authorization": f"Bearer {OLD_KEY}"})}
+    for role in ("admin", "faculty", "student", "deactivated"):
+        make_user(email=f"{role}@example.test", name=f"Test {role}", role="faculty" if role == "deactivated" else role)
         c = TestClient(app)
         assert login(c, email=f"{role}@example.test").status_code == 200
         clients[role] = (c, csrf(c))
+    with new_session() as db:
+        db.query(m.User).filter_by(email="deactivated@example.test").one().is_active = False
+        db.commit()
     url = _url(path)
     expected = RULES[POLICIES[(method, path)]]
     got = {}
@@ -128,16 +132,3 @@ def test_each_route_enforces_its_policy(client, method, path):
         code = c.request(method, url, headers=headers).status_code
         got[caller] = code if code in (401, 403) else OK
     assert got == expected
-    if expected["anonymous"] != OK:
-        assert TestClient(app).request(method, url, headers={"Authorization": "Bearer wrong"}).status_code == 401
-
-
-def test_a_session_never_needs_the_role_keys_and_a_cookie_never_upgrades_a_key(client, monkeypatch):
-    """Sessions work while the keys are refused (unset or weak); a student key with a faculty cookie is a student."""
-    make_user(email="f@example.test", role="faculty")
-    c = TestClient(app)
-    login(c, email="f@example.test")
-    assert c.get("/assessments", headers=STUDENT_HEADERS).status_code == 401
-    monkeypatch.delenv("FACULTY_API_KEY")
-    assert c.get("/assessments").status_code == 200
-    assert c.get("/assessments", headers=FACULTY_HEADERS).status_code == 503

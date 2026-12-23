@@ -9,17 +9,28 @@ logged in during the last TRUST window, so a classmate trying passwords cannot k
 not cover the current-password check of a password change.
 
 In memory, for the single Uvicorn worker this application runs with: a restart clears it."""
+import ipaddress
 import math
 import threading
 import time
 from collections import OrderedDict, deque
 
-from backend.app.api.auth_throttle import _network
 
 ADDRESS_FAILURES, ADDRESS_WINDOW = 20, 60
 ACCOUNT_FAILURES, ACCOUNT_WINDOW = 10, 15 * 60
 TRUST = 12 * 60 * 60
 MAX_ENTRIES = 10_000
+
+
+
+def _network(address: str) -> str:
+    """One IPv6 user controls a whole /64, so it counts as one address."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    return address if ip.version == 4 else str(ipaddress.ip_network((int(ip), 64), strict=False))
+
 
 _lock = threading.Lock()
 _by_address: OrderedDict = OrderedDict()

@@ -36,15 +36,23 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 | `npm run start` | Serve the production build |
 | `npm run test:e2e` | Browser tests in `e2e/`; see [Testing](../README.md#testing) |
 
-## Connecting to the backend
+## Signing in
 
-The live workflow pages call the backend with role API keys. Enter them in the **connection bar**:
+Everyone signs in with their own account at `/login` (`app/lib/session.ts`). Requests are sent with
+`credentials: "include"`, so the browser attaches the HttpOnly session cookie, which no script can read; writes also
+carry the CSRF token, which is kept in memory only. The backend must list this app's origin in `CORS_ORIGINS`
+(default `http://localhost:3000`).
 
-- `/faculty/workflow`: the faculty key (`FACULTY_API_KEY`) and a reviewer name.
-- `/student/workflow`: the student key (`STUDENT_API_KEY`) and a roll number.
+| Page | For |
+| --- | --- |
+| `/login` | Sign in; then admins go to `/admin`, faculty to `/faculty/workflow`, students to `/student/workflow` |
+| `/register` | Create an account with an invitation code (or the link, which fills it in) |
+| `/reset-password` | Set a new password with a reset code from an admin |
+| `/account` | Profile, password change, sign out |
+| `/admin` | Admins: invitations, accounts, reset codes, owners and graders of each assessment |
 
-The values are stored in this browser's `localStorage` (`snaptix.conn.v1`). This is suitable for local
-demonstration only.
+There is no API key to enter. Versions before accounts kept a shared key in `localStorage` (`snaptix.conn.v1`); the
+app deletes it on load.
 
 ## Routes: live data vs. demo data
 
@@ -52,7 +60,7 @@ demonstration only.
 | --- | --- |
 | `/faculty/workflow`, `/faculty/workflow/[id]`, `/faculty/workflow/[id]/review/[sid]` | **Live backend**: the 12-step assessment workflow |
 | `/student/workflow` | **Live backend**: published results only |
-| `/faculty/evaluate` | Standalone `POST /handwritten/evaluate` tool (needs the faculty key) |
+| `/faculty/evaluate` | Standalone `POST /handwritten/evaluate` tool (on an assessment you own) |
 | `/faculty/assessments` | Earlier browser-local flow: assessments stored in `localStorage`, evaluated with `/handwritten/evaluate` |
 | `/faculty/materials` | Standalone `/materials/*` ingestion |
 | `/faculty`, `/faculty/analytics`, `/faculty/reports`, `/faculty/students`, `/faculty/settings` | Sample dataset, labelled **"Demo data"** |
@@ -69,8 +77,9 @@ app/
   faculty/          Faculty portal pages
   student/          Student portal pages
   roadmap/          Implemented vs. planned
-  components/       AppShell, sidebar, connection bar, ui/ kit
+  components/       AppShell, sidebar, session bar, account and admin panels, ui/ kit
   lib/
+    session.ts      Sign-in, the session's CSRF token, /auth calls
     workflowApi.ts  Client for the live workflow API (/assessments, /submissions, /responses, /students)
     api.ts          Client for the standalone /handwritten and /materials endpoints
     repository.ts   Read layer over the demo dataset and browser-local assessments

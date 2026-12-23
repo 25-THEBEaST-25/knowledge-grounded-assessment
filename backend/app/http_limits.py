@@ -5,7 +5,6 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from backend.app.api import auth
 from backend.app.services.materials_service import max_upload_bytes
 
 TOO_LARGE = "Request is too large."
@@ -72,14 +71,14 @@ def _staff_session(scope) -> None:
 
     request = Request(scope)
     with new_session() as db:
-        access.staff(request, None, "", db)
+        access.staff(request, db)
         db.commit()  # last_seen_at
 
 
-class KeyBeforeBodyMiddleware:
+class AuthBeforeBodyMiddleware:
     """FastAPI parses the whole body before it runs an endpoint's auth dependency. Every route that writes is for
-    faculty, so the caller is checked here first: the faculty key when an Authorization header is sent, otherwise a
-    faculty or admin session with its CSRF token and an allowed Origin. The endpoints keep their own checks, including
+    faculty, so the caller is checked here first: a faculty or admin session with its CSRF token and an allowed
+    Origin. The endpoints keep their own checks, including
     the per-assessment ones. A future write route for students would be refused here until this is extended.
 
     The one exception is /auth/ (login, registration, account administration): those requests may have no session by
@@ -96,11 +95,7 @@ class KeyBeforeBodyMiddleware:
             return await self.app(scope, limited_receive, send)
         if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
             try:
-                authorization = Headers(scope=scope).get("authorization")
-                if authorization is not None:
-                    auth.faculty(Request(scope), authorization, "")
-                else:
-                    await run_in_threadpool(_staff_session, scope)  # a database lookup: not on the event loop
+                await run_in_threadpool(_staff_session, scope)  # a database lookup: not on the event loop
             except HTTPException as exc:
                 return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
                                           headers=exc.headers)(scope, receive, send)

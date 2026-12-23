@@ -1,7 +1,7 @@
 /**
  * Individual accounts: the session cookie and the calls under /auth.
  *
- * The cookie is HttpOnly, so no script here can read it: every request is sent with `credentials: "include"` and the
+ * Signing in is the only way to use the API. The cookie is HttpOnly, so no script here can read it: every request is sent with `credentials: "include"` and the
  * browser attaches it. Requests that change something also carry the CSRF token, which comes from /auth/me and is
  * kept only in memory (never in localStorage). The server checks all of this again; hiding a button here is only a
  * convenience, never a permission.
@@ -87,8 +87,20 @@ interface MeResponse {
   csrf_token: string;
 }
 
+/** Versions before individual accounts kept a shared API key in localStorage under this name. It opens nothing now;
+ * remove it so no key stays behind on a shared computer. */
+const OLD_KEY_STORAGE = "snaptix.conn.v1";
+function forgetOldKeys(): void {
+  try {
+    window.localStorage.removeItem(OLD_KEY_STORAGE);
+  } catch {
+    /* storage unavailable: nothing was stored */
+  }
+}
+
 /** Who is signed in, asked once per page load (and again after sign-in or sign-out). */
 export function loadMe(force = false): Promise<Me | null> {
+  if (typeof window !== "undefined") forgetOldKeys();
   if (!force && me !== undefined) return Promise.resolve(me);
   if (!force && pending) return pending;
   pending = (async () => {
@@ -109,11 +121,6 @@ export function loadMe(force = false): Promise<Me | null> {
     }
   })();
   return pending;
-}
-
-/** True when an account is signed in: the workflow then uses the session instead of a role key. */
-export async function accountMode(): Promise<boolean> {
-  return (await loadMe()) !== null;
 }
 
 export function useAccount(): { me: Me | null; loading: boolean } {

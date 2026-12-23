@@ -15,7 +15,6 @@ from backend.tests.account_helpers import (  # noqa: F401  (fixtures)
     ORIGIN, OTHER_PASSWORD, PASSWORD, client, csrf, db_engine, fast_hashing, login, make_user, session_rows,
     shift_session,
 )
-from backend.tests.auth_helpers import FACULTY_HEADERS
 
 COOKIE = "snaptix_session"
 
@@ -293,21 +292,12 @@ def test_wrong_current_passwords_count_towards_the_limit(client):
     assert _change(client).status_code == 429
 
 
-# ---------- the session opens nothing else yet ----------
-def test_a_faculty_session_sees_only_its_own_assessments_and_the_keys_still_work(client):
+# ---------- a new faculty session ----------
+def test_a_new_faculty_session_sees_no_assessment_until_it_has_one(client):
     make_user()
     login(client)
     assert client.get("/assessments").status_code == 200 and client.get("/assessments").json() == []
     assert client.get("/students/me/results").status_code == 403  # not a student account
-    assert client.get("/assessments", headers=FACULTY_HEADERS).status_code == 200  # the keys still work
-
-
-def test_accounts_work_while_the_role_keys_are_refused(client, monkeypatch):
-    monkeypatch.delenv("FACULTY_API_KEY")
-    make_user()
-    assert login(client).status_code == 200
-    assert client.get("/assessments").status_code == 200
-    assert client.get("/assessments", headers=FACULTY_HEADERS).status_code == 503
 
 
 def test_login_bodies_are_limited_before_they_are_read(client):

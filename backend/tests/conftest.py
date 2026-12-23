@@ -13,7 +13,6 @@ import pytest  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def fresh_auth_throttle():
-    """Every test client has the same address: wrong keys or passwords in one test must not limit the next one."""
-    from backend.app.api import auth_throttle, login_throttle
-    auth_throttle.reset()
+    """Every test client has the same address: wrong passwords or codes in one test must not limit the next one."""
+    from backend.app.api import login_throttle
     login_throttle.reset()

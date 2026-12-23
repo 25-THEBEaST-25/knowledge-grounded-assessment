@@ -6,7 +6,7 @@ import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Check, Loader2, RefreshCw, Send } from "lucide-react";
 import { AppShell } from "../../../../../components/AppShell";
-import { ConnectionBar } from "../../../../../components/ConnectionBar";
+import { SessionBar } from "../../../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../../../components/ui/Card";
 import { Badge } from "../../../../../components/ui/Badge";
 import { wf, type ResponseView, type SubmissionView } from "../../../../../lib/workflowApi";
@@ -506,8 +506,8 @@ export default function ReviewPage({
   const [loadErr, setLoadErr] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  // Whether this caller may publish here (the shared key always may). The server checks again when publishing.
-  const [canPublish, setCanPublish] = useState(true);
+  // Whether this account may publish here: hidden until known. The server checks again when publishing.
+  const [canPublish, setCanPublish] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -644,7 +644,7 @@ export default function ReviewPage({
         </div>
       }
     >
-      <ConnectionBar role="faculty" onChange={load} />
+      <SessionBar role="faculty" />
 
       {msg && (
         <p

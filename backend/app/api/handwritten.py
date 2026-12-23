@@ -32,9 +32,9 @@ from backend.app.services.segmentation_service import segment_answers
 
 logger = logging.getLogger(__name__)
 
-# With an account, every route here needs an assessment the caller belongs to (api/access.py): OCR and segmentation
-# need GRADE, and /evaluate needs MANAGE, because it records the request's model answers and rubrics as approved
-# material of that assessment, which later evaluations retrieve. The shared faculty key keeps its old, free-text use.
+# Every route here needs an assessment the caller belongs to (api/access.py): OCR and segmentation need GRADE, and
+# /evaluate needs MANAGE, because it records the request's model answers and rubrics as approved material of that
+# assessment, which later evaluations retrieve.
 router = APIRouter(
     prefix="/handwritten",
     tags=["Handwritten"],
@@ -74,7 +74,7 @@ async def _read_image(image: UploadFile) -> bytes:
 async def ocr(image: UploadFile = File(...), assessment_id: str | None = Form(None),
               db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     """Step 1: run OCR on a handwritten answer image."""
-    await run_in_threadpool(access.legacy_scope, db, who, assessment_id, GRADE)
+    await run_in_threadpool(access.named_assessment, db, who, assessment_id, GRADE)
     data = await _read_image(image)
 
     try:
@@ -108,7 +108,7 @@ async def ocr(image: UploadFile = File(...), assessment_id: str | None = Form(No
 @router.post("/segment", response_model=SegmentResponse)
 async def segment(request: SegmentRequest, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     """Step 2: split extracted text into per-question answers."""
-    await run_in_threadpool(access.legacy_scope, db, who, request.assessment_id, GRADE)
+    await run_in_threadpool(access.named_assessment, db, who, request.assessment_id, GRADE)
     try:
         result = await run_in_threadpool(
             segment_answers,
@@ -162,7 +162,7 @@ async def evaluate(
     who: Caller = Depends(access.faculty),
 ):
     """Run OCR, segmentation, and evaluation for a handwritten answer sheet."""
-    scope = await run_in_threadpool(access.legacy_scope, db, who, assessment_id, MANAGE)
+    scope = await run_in_threadpool(access.named_assessment, db, who, assessment_id, MANAGE)
     try:
         parsed_questions = json.loads(questions)
         specs = _questions_adapter.validate_python(parsed_questions)
@@ -178,11 +178,10 @@ async def evaluate(
             detail="`questions` must contain at least one question.",
         )
 
-    if not who.is_key:  # the checked assessment, never one named only inside the questions
-        for spec in specs:
-            if "assessment_id" in spec.model_fields_set and spec.assessment_id not in (None, assessment_id, scope):
-                raise HTTPException(status_code=422, detail="Every question must belong to the assessment_id sent.")
-            spec.assessment_id = scope
+    for spec in specs:  # the checked assessment, never one named only inside the questions
+        if "assessment_id" in spec.model_fields_set and spec.assessment_id not in (None, assessment_id, scope):
+            raise HTTPException(status_code=422, detail="Every question must belong to the assessment_id sent.")
+        spec.assessment_id = scope
 
     # Prefer the plural field when supplied, otherwise use the legacy field.
     uploads = images if images else ([image] if image is not None else [])

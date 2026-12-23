@@ -1,41 +1,10 @@
 /**
  * Client for the REAL assessment-workflow backend (/assessments, /submissions, /responses).
  *
- * Two ways in, until the role keys are removed:
- * - an account (lib/session.ts): the session cookie, the CSRF token on writes, and the server decides from the
- *   account's memberships what it may see and do;
- * - the shared role keys from the connection bar, kept in this browser's localStorage (demo-grade; see
- *   backend/app/api/auth.py), with a self-declared reviewer name or roll number.
- * When an account is signed in, no key is sent. Nothing here is demo data.
+ * Every request is made as the signed-in account (lib/session.ts): the session cookie, and the CSRF token on writes.
+ * The server decides from the account's role and memberships what it may see and do. Nothing here is demo data.
  */
-import { accountFetch, accountMode, AccountError } from "./session";
-
-const KEY = "snaptix.conn.v1";
-
-export interface Conn {
-  facultyKey: string;
-  reviewer: string;
-  studentKey: string;
-  roll: string;
-}
-
-export function loadConn(): Conn {
-  const empty: Conn = { facultyKey: "", reviewer: "Faculty", studentKey: "", roll: "" };
-  if (typeof window === "undefined") return empty;
-  try {
-    return { ...empty, ...JSON.parse(window.localStorage.getItem(KEY) ?? "{}") };
-  } catch {
-    return empty;
-  }
-}
-
-export function saveConn(c: Conn): void {
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(c));
-  } catch {
-    /* storage unavailable: the session just won't be remembered */
-  }
-}
+import { accountFetch, AccountError } from "./session";
 
 export class WorkflowError extends Error {
   status: number;
@@ -45,22 +14,11 @@ export class WorkflowError extends Error {
   }
 }
 
-type Role = "faculty" | "student";
-
-function headers(role: Role): Record<string, string> {
-  const c = loadConn();
-  return role === "faculty"
-    ? { Authorization: `Bearer ${c.facultyKey}`, "X-Reviewer": c.reviewer || "Faculty" }
-    : { Authorization: `Bearer ${c.studentKey}`, "X-Student-Roll": c.roll };
-}
-
-/** A request as the signed-in account (cookie and CSRF token), or else with the saved role key. Used here and by
- * the older /handwritten and /materials calls in api.ts. Throws WorkflowError(0) when the backend cannot be reached. */
-export async function authedFetch(role: Role, path: string, init: RequestInit = {}): Promise<Response> {
-  const account = await accountMode();
-  const auth = account ? {} : headers(role);
+/** A request as the signed-in account. Used here and by the older /handwritten and /materials calls in api.ts.
+ * Throws WorkflowError(0) when the backend cannot be reached. */
+export async function authedFetch(path: string, init: RequestInit = {}): Promise<Response> {
   try {
-    return await accountFetch(path, { ...init, headers: { ...auth, ...(init.headers ?? {}) } });
+    return await accountFetch(path, init);
   } catch (e) {
     if (e instanceof AccountError) {
       throw new WorkflowError(0, "Cannot reach the backend. Is it running and is NEXT_PUBLIC_API_URL correct?");
@@ -69,10 +27,10 @@ export async function authedFetch(role: Role, path: string, init: RequestInit = 
   }
 }
 
-export const NOT_SIGNED_IN = "Not authorised: sign in (again, if your session ended), or check the API key in the connection bar.";
+export const NOT_SIGNED_IN = "Not signed in, or your session has ended: sign in again.";
 
-async function call<T>(role: Role, path: string, init: RequestInit = {}): Promise<T> {
-  const res = await authedFetch(role, path, init);
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await authedFetch(path, init);
   if (!res.ok) {
     let detail = "";
     try {
@@ -104,8 +62,8 @@ export interface Item {
 export interface DocRow { id?: string; kind: string; filename: string; approved: boolean; version: number; index_status: string }
 export interface AssessmentDetail {
   id: string; title: string; status: string; subject: string; items: Item[]; documents: DocRow[];
-  /** What this caller may do; "key" for the shared faculty key. The server checks again on every request. */
-  my_role: "owner" | "grader" | "key" | null; can_publish: boolean; can_manage: boolean;
+  /** What this account may do here. The server checks again on every request. */
+  my_role: "owner" | "grader" | null; can_publish: boolean; can_manage: boolean;
 }
 export interface AssessmentRow {
   id: string; title: string; status: string; subject: string; is_demo: boolean;
@@ -149,37 +107,36 @@ export interface StudentResult {
 }
 
 export const wf = {
-  list: () => call<AssessmentRow[]>("faculty", "/assessments"),
-  create: (b: { subject_code: string; subject_name: string; title: string }) => call<{ id: string }>("faculty", "/assessments", json(b)),
-  get: (id: string) => call<AssessmentDetail>("faculty", `/assessments/${id}`),
+  list: () => call<AssessmentRow[]>("/assessments"),
+  create: (b: { subject_code: string; subject_name: string; title: string }) => call<{ id: string }>("/assessments", json(b)),
+  get: (id: string) => call<AssessmentDetail>(`/assessments/${id}`),
   upload: (id: string, kind: string, file: File) => {
     const f = new FormData(); f.append("kind", kind); f.append("file", file);
-    return call<{ duplicate: boolean; items: number }>("faculty", `/assessments/${id}/documents`, { method: "POST", body: f });
+    return call<{ duplicate: boolean; items: number }>(`/assessments/${id}/documents`, { method: "POST", body: f });
   },
   editItem: (id: string, sq: string, b: { text?: string; max_marks?: number; model_answer?: string; criteria?: Criterion[] }) =>
-    call("faculty", `/assessments/${id}/subquestions/${sq}`, { ...json(b), method: "PATCH" }),
-  approve: (id: string) => call<{ approved_items: number; issues: { full_id: string; issues: string[]; note?: string }[]; rag: { status: string; chunks: number; detail?: string } }>("faculty", `/assessments/${id}/approve`, { method: "POST" }),
+    call(`/assessments/${id}/subquestions/${sq}`, { ...json(b), method: "PATCH" }),
+  approve: (id: string) => call<{ approved_items: number; issues: { full_id: string; issues: string[]; note?: string }[]; rag: { status: string; chunks: number; detail?: string } }>(`/assessments/${id}/approve`, { method: "POST" }),
   submit: (id: string, roll: string, name: string, file: File) => {
     const f = new FormData(); f.append("roll_no", roll); f.append("student_name", name); f.append("file", file);
-    return call<{ submission_id: string; duplicate: boolean }>("faculty", `/assessments/${id}/submissions`, { method: "POST", body: f });
+    return call<{ submission_id: string; duplicate: boolean }>(`/assessments/${id}/submissions`, { method: "POST", body: f });
   },
-  process: (sid: string, force = false) => call("faculty", `/submissions/${sid}/process?force=${force}`, { method: "POST" }),
-  evaluate: (sid: string, force = false) => call("faculty", `/submissions/${sid}/evaluate?force=${force}`, { method: "POST" }),
+  process: (sid: string, force = false) => call(`/submissions/${sid}/process?force=${force}`, { method: "POST" }),
+  evaluate: (sid: string, force = false) => call(`/submissions/${sid}/evaluate?force=${force}`, { method: "POST" }),
   confirmOcrReview: (sid: string) =>
     call<{ confirmed: boolean; submission_id: string }>(
-      "faculty",
       `/submissions/${sid}/confirm-ocr`,
       { method: "POST" },
     ),
-  dashboard: (id: string) => call<Dashboard>("faculty", `/assessments/${id}/dashboard`),
-  submission: (sid: string) => call<SubmissionView>("faculty", `/submissions/${sid}`),
-  review: (rid: string, b: { action: string; final_marks?: number; comment?: string }) => call<ResponseView>("faculty", `/responses/${rid}/review`, json(b)),
-  correctText: (rid: string, text: string) => call("faculty", `/responses/${rid}/text`, { ...json({ text }), method: "PATCH" }),
-  publish: (sid: string) => call("faculty", `/submissions/${sid}/publish`, { method: "POST" }),
+  dashboard: (id: string) => call<Dashboard>(`/assessments/${id}/dashboard`),
+  submission: (sid: string) => call<SubmissionView>(`/submissions/${sid}`),
+  review: (rid: string, b: { action: string; final_marks?: number; comment?: string }) => call<ResponseView>(`/responses/${rid}/review`, json(b)),
+  correctText: (rid: string, text: string) => call(`/responses/${rid}/text`, { ...json({ text }), method: "PATCH" }),
+  publish: (sid: string) => call(`/submissions/${sid}/publish`, { method: "POST" }),
   pageUrl: async (sid: string, page: number): Promise<string> => {
-    const res = await authedFetch("faculty", `/submissions/${sid}/page/${page}`);
+    const res = await authedFetch(`/submissions/${sid}/page/${page}`);
     if (!res.ok) throw new WorkflowError(res.status, "Could not load the answer-sheet page.");
     return URL.createObjectURL(await res.blob());
   },
-  myResults: () => call<StudentResult[]>("student", "/students/me/results"),
+  myResults: () => call<StudentResult[]>("/students/me/results"),
 };
