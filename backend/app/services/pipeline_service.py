@@ -257,7 +257,7 @@ def evaluate_segments(
     ocr_confidence: float,
     evaluator: Evaluator = _default_evaluator,
     ocr: Optional[OCRResult] = None,
-    trace_owner: str = "key",
+    trace_owner: str = "none",  # orchestrator_service.NO_OWNER (imported lazily there): shown to nobody
 ) -> List[QuestionResult]:
     """Evaluate every question, with bounded concurrency (A8).
 
@@ -416,7 +416,7 @@ def evaluate_handwritten_image(
     image_bytes: bytes,
     questions: Sequence[QuestionSpec],
     evaluator: Evaluator = _default_evaluator,
-    trace_owner: str = "key",
+    trace_owner: str = "none",  # orchestrator_service.NO_OWNER (imported lazily there): shown to nobody
 ) -> HandwrittenEvaluationResponse:
     deduped = deduplicate_questions(questions)
     ocr = extract_text(image_bytes)
