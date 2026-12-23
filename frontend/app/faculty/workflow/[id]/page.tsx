@@ -680,7 +680,7 @@ export default function AssessmentHub({
                     >
                       <td className="py-2 pr-3">{result.roll_no}</td>
                       <td className="py-2 pr-3">
-                        {result.ai_total}/{result.max_total}
+                        {result.ai_total ?? "—"}/{result.max_total}
                       </td>
                       <td className="py-2 pr-3">
                         {result.final_total ?? "—"}
