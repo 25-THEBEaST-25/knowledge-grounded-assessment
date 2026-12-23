@@ -4,14 +4,14 @@ import { useState } from "react";
 import { Card, CardBody, CardHeader } from "./ui/Card";
 import { MembersPanel } from "./MembersPanel";
 import { OneTimeCode } from "./OneTimeCode";
-import { accounts } from "../lib/session";
+import { accounts, type Delivery } from "../lib/session";
 
 /** On an assessment page, for accounts: your role, the members, and (owners) inviting a student whose answer sheet is
  * in this assessment to register. The server decides each of these again. */
 export function TeamCard({ assessmentId, owner, canPublish }: { assessmentId: string; owner: boolean; canPublish: boolean }) {
   const [roll, setRoll] = useState("");
   const [email, setEmail] = useState("");
-  const [code, setCode] = useState<{ code: string; label: string } | null>(null);
+  const [code, setCode] = useState<{ code: string; label: string; delivery?: Delivery } | null>(null);
   const [error, setError] = useState("");
 
   return (
@@ -36,7 +36,7 @@ export function TeamCard({ assessmentId, owner, canPublish }: { assessmentId: st
                   role: "student", roll_no: roll.trim(), assessment_id: assessmentId,
                   ...(email.trim() ? { email: email.trim() } : {}),
                 });
-                setCode({ code: inv.code ?? "", label: `Invitation for roll number ${inv.roll_no}` });
+                setCode({ code: inv.code ?? "", label: `Invitation for roll number ${inv.roll_no}`, delivery: inv.delivery });
                 setRoll("");
                 setEmail("");
               } catch (err) {
@@ -59,7 +59,7 @@ export function TeamCard({ assessmentId, owner, canPublish }: { assessmentId: st
           </form>
         )}
         {error && <p role="alert" className="mt-2 rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{error}</p>}
-        {code && <div className="mt-3"><OneTimeCode code={code.code} page="register" label={code.label} /></div>}
+        {code && <div className="mt-3"><OneTimeCode code={code.code} page="register" label={code.label} delivery={code.delivery} /></div>}
       </CardBody>
     </Card>
   );

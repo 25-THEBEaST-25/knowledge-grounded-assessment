@@ -118,3 +118,6 @@ demo_storage/
 
 # scripts/start.sh: process ids and logs
 .run/
+
+# Production settings for deploy/compose.yml: secrets
+deploy/production.env

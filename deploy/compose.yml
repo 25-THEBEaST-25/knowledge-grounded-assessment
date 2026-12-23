@@ -1,0 +1,76 @@
+# SNAPTIX on one server: PostgreSQL, Qdrant, the API, the frontend and Caddy (HTTPS). Not tested on a real server yet.
+#
+#   cp deploy/production.env.example deploy/production.env   # then fill it in; chmod 600
+#   docker compose -f deploy/compose.yml --env-file deploy/production.env up -d --build
+#
+# Only Caddy publishes ports (80, 443). The database, Qdrant and the API are reachable only inside this network.
+# The API does not migrate the database by itself: see docs/deployment.md#first-start.
+name: snaptix
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: snaptix
+      POSTGRES_DB: snaptix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in production.env}
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U snaptix -d snaptix"]
+      interval: 10s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.4   # the version the app was developed against
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?set QDRANT_API_KEY in production.env}
+    volumes: ["qdrantdata:/qdrant/storage"]
+
+  backend:
+    build: { context: .., dockerfile: deploy/backend.Dockerfile }
+    platform: linux/amd64   # PaddlePaddle 3.3.1 publishes Linux wheels for x86-64 only
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      qdrant: { condition: service_started }
+    env_file: [production.env]
+    environment:
+      DATABASE_URL: postgresql+psycopg://snaptix:${POSTGRES_PASSWORD}@postgres:5432/snaptix
+      QDRANT_URL: http://qdrant:6333
+      CORS_ORIGINS: https://${APP_HOST}
+      APP_URL: https://${APP_HOST}
+      SESSION_COOKIE_SECURE: "true"
+      STORAGE_DIR: /data/storage
+      BACKUP_DIR: /data/backups
+      FORWARDED_ALLOW_IPS: "*"   # only Caddy can reach the API on this private network
+    volumes: ["storage:/data/storage", "backups:/data/backups"]
+    mem_limit: 4g
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: deploy/frontend.Dockerfile
+      args: { NEXT_PUBLIC_API_URL: "https://${API_HOST}" }
+    restart: unless-stopped
+    depends_on: [backend]
+
+  caddy:
+    image: caddy:2.10
+    restart: unless-stopped
+    depends_on: [frontend, backend]
+    ports: ["80:80", "443:443"]
+    environment:
+      APP_HOST: ${APP_HOST:?set APP_HOST}
+      API_HOST: ${API_HOST:?set API_HOST}
+      CADDY_TLS: "${CADDY_TLS:?set CADDY_TLS to your email for Let's Encrypt, or to internal}"
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddydata:/data", "caddyconfig:/config"]
+
+volumes:
+  pgdata:
+  qdrantdata:
+  storage:
+  backups:
+  caddydata:
+  caddyconfig:

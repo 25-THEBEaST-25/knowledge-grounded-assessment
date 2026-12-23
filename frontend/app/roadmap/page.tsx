@@ -5,7 +5,7 @@ import { Card, CardBody, CardHeader } from "../components/ui/Card";
 const IMPLEMENTED = [
   {
     title: "Database-backed assessment workflow",
-    detail: "Assessments, materials, answer sheets, evaluations, reviews and results are stored in PostgreSQL (SQLite for local development), with Alembic migrations. The live workflow is at /faculty/workflow and /student/workflow.",
+    detail: "Assessments, materials, answer sheets, evaluations, reviews and results are stored in PostgreSQL (SQLite for local development), with Alembic migrations. Faculty work at /faculty/workflow; students start at /student.",
   },
   {
     title: "Faculty material ingestion and approval",

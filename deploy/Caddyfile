@@ -1,0 +1,31 @@
+# HTTPS for SNAPTIX. Two hosts of one site, so the SameSite=Lax session cookie is sent (docs/deployment.md).
+# CADDY_TLS=<your email>: Caddy obtains and renews Let's Encrypt certificates itself, once APP_HOST and API_HOST resolve
+# to this server and ports 80/443 are open. CADDY_TLS=internal: a local certificate authority, for a trial on one
+# computer (browsers warn until its root certificate is trusted). HTTP is redirected to HTTPS either way.
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}
+
+{$APP_HOST} {
+	tls {$CADDY_TLS}
+	import security_headers
+	reverse_proxy frontend:3000
+}
+
+{$API_HOST} {
+	tls {$CADDY_TLS}
+	import security_headers
+	# A little over 2 x MAX_UPLOAD_MB (15): the API refuses larger files with a clearer message.
+	request_body {
+		max_size 32MB
+	}
+	@docs path /docs /docs/* /redoc /openapi.json
+	respond @docs 404
+	reverse_proxy backend:8000
+}

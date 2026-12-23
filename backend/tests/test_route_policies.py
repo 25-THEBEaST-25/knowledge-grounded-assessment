@@ -35,6 +35,7 @@ RULES = {
 POLICIES = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
+    ("GET", "/health/ready"): "public",  # says only which check failed
     # FastAPI's API documentation; docs/security.md says to block these at the proxy before deployment.
     ("GET", "/openapi.json"): "public",
     ("GET", "/docs"): "public",
