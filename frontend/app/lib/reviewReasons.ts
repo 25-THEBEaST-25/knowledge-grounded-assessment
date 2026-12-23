@@ -1,0 +1,25 @@
+/** Plain words for the review reasons the backend gives (services/orchestrator.py, policy.py, assessment_engine.py).
+ * An unknown code is shown as it is. */
+const LABELS: Record<string, string> = {
+  ANSWER_NOT_FOUND: "No answer was found on the sheet for this question",
+  RUBRIC_MISSING: "No approved rubric: mark it yourself",
+  MODEL_ANSWER_NOT_APPROVED: "The model answer is not approved",
+  EVALUATOR_FAILED: "The AI evaluation failed: no AI marks",
+  EVALUATOR_NOT_IMPLEMENTED: "This answer type has no AI evaluator: mark it yourself",
+  QUOTE_NOT_IN_ANSWER: "The AI quoted words that are not in the answer",
+  LOW_OCR_CONFIDENCE: "The handwriting was hard to read",
+  UNCERTAIN_QUESTION_MAPPING: "Unsure which question this answer belongs to",
+  LOW_OVERALL_CONFIDENCE: "Low overall confidence",
+  RESPONSE_FLAGGED_AT_EXTRACTION: "Flagged when the sheet was read",
+  CONFLICTING_EVIDENCE: "The AI gave conflicting evidence",
+  MISSING_EVIDENCE: "The AI gave no evidence for a criterion",
+  UNCERTAIN_EVIDENCE: "The AI was unsure about a criterion",
+  EVIDENCE_FOR_UNKNOWN_CRITERION: "The AI answered a criterion that is not in the rubric",
+  PARTIAL_NOT_ALLOWED_BY_RUBRIC: "Partial credit is not allowed for a criterion the AI found partly met",
+  RUBRIC_TOTAL_BELOW_QUESTION_MAX: "The rubric adds up to less than the question's marks",
+  RUBRIC_TOTAL_EXCEEDS_QUESTION_MAX: "The rubric adds up to more than the question's marks",
+  BAND_REVIEW_RECOMMENDED: "Moderate confidence: a check is recommended",
+  BAND_REVIEW_MANDATORY: "Low confidence: review required",
+};
+
+export const reasonLabel = (code: string): string => LABELS[code] ?? code;

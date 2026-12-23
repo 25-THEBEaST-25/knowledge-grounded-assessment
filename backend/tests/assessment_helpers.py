@@ -50,8 +50,10 @@ def fake_llm_factory(statuses=None, confidence=0.95, calls=None):
             calls.append(prompt)
         codes = re.findall(r'"code":\s*"(C\d+)"', prompt)
         refs = re.findall(r"^\[(S\d+)\]", prompt, re.M)
+        answer = re.search(r"<student_answer_data>\n(.*)\n</student_answer_data>", prompt, re.S)
+        quote = " ".join((answer.group(1) if answer else "").split()[:4])  # exact words, as the prompt asks
         return json.dumps({"criteria": [
-            {"code": c, "status": statuses.get(c, "SATISFIED"), "evidence": f"evidence for {c}",
+            {"code": c, "status": statuses.get(c, "SATISFIED"), "evidence": quote, "rationale": f"reasoning for {c}",
              "confidence": confidence, "source_refs": refs[:1]} for c in codes]})
     return llm
 
