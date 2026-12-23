@@ -103,6 +103,9 @@ every mark explainable, traceable and faculty-approved.
   append-only; the AI proposal is never overwritten.
 - **Publishing and student access:** results can be published only after every answer is reviewed. Students
   see only published, faculty-final marks and comments.
+- **Student portal:** students see the assessments they are on the roster of, with instructions and (when the owner
+  shows them) the approved questions; when the owner opens uploads, they submit their own answer sheet once and
+  follow its status. All of this is off until the owner turns it on.
 - **Audit trail:** every action (upload, approval, correction, confirmation, scoring, review, publish) is recorded.
 - **Failure handling:** Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never faked. A failed
   AI evaluation (timeout, quota, 429/503, malformed output) gives **no marks**, cannot be accepted, and must be

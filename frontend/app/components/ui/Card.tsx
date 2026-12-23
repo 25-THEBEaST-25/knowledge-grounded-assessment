@@ -1,12 +1,14 @@
 export function Card({
   children,
   className = "",
+  "data-testid": testId,
 }: {
   children: React.ReactNode;
   className?: string;
+  "data-testid"?: string;
 }) {
   return (
-    <div className={`rounded-2xl border border-slate-200 bg-white shadow-sm ${className}`}>
+    <div className={`rounded-2xl border border-slate-200 bg-white shadow-sm ${className}`} data-testid={testId}>
       {children}
     </div>
   );

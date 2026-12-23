@@ -7,7 +7,8 @@ import {
 
 test.beforeEach(({ page }) => signInFaculty(page));
 
-const row = (page: Page, roll: string) => page.getByRole("listitem").filter({ hasText: roll });
+// A submission's row: not the roll number's line in the Students card's roster.
+const row = (page: Page, roll: string) => page.locator('li:not([data-testid="roster"] > li)').filter({ hasText: roll });
 
 async function uploadSheet(page: Page, roll: string, sheet: ReturnType<typeof answerSheet>) {
   await page.getByLabel("Student roll number").fill(roll);

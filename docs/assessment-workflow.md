@@ -292,6 +292,25 @@ submission totals. When every answer has been reviewed, the result becomes `FINA
 
 AI-proposed marks, raw evidence and unpublished results are never returned to students.
 
+### Students: assigned assessments and their own uploads
+
+A student is **assigned** an assessment when its owner puts the roll number on the roster (assessment page →
+**Students**), or when it has an answer sheet in it. Owners decide, per assessment, what roster students get. Every
+setting is off for existing and new assessments:
+
+| Setting | Off (default) | On |
+| --- | --- | --- |
+| Instructions | Not shown | Shown to roster students |
+| `questions_visible` | No questions | Approved question text and maximum marks: never model answers, rubrics or reference material |
+| `student_uploads_open` | Only faculty upload sheets | A roster student uploads their own sheet once, while the materials are approved and before `uploads_close_at` |
+
+A student's upload goes through the same checks as a faculty upload (type, content, size). OCR runs in the background,
+then the sheet waits for faculty OCR confirmation like any other: nothing is evaluated or shown to the student until
+faculty publish. Students see their sheet's status in plain words ("Received", "Being marked by your faculty",
+"Result published"), never internal errors, confidences or AI marks. A second upload is refused (409): faculty can
+upload a replacement. Roster changes and setting changes are audited (`roster.added`, `roster.removed`,
+`assessment.student_access_changed`); `submissions.submitted_by_user_id` records who uploaded each new sheet.
+
 ---
 
 ## Failure handling and recovery

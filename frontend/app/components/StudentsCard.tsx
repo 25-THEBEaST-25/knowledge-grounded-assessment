@@ -1,0 +1,165 @@
+/* eslint-disable react-hooks/set-state-in-effect -- data is fetched after mount; state is set after awaited calls */
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, UserPlus } from "lucide-react";
+import { Card, CardBody, CardHeader } from "./ui/Card";
+import { OneTimeCode } from "./OneTimeCode";
+import { accounts } from "../lib/session";
+import { wf, type RosterRow, type StudentAccess } from "../lib/workflowApi";
+
+const input = "mt-1 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm";
+const small = "rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+
+/** ISO time from the server -> the value of a datetime-local input, in the browser's time zone. */
+function toLocalInput(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const UPLOADS: Record<StudentAccess["uploads"], string> = {
+  open: "Open: students on the roster can upload their answer sheet once.",
+  closed: "Closed: students cannot upload.",
+  deadline_passed: "Closed: the deadline has passed.",
+  not_ready: "Waiting: uploads open once the materials are approved.",
+};
+
+/** The students of one assessment: who is on the roster, what they see, and whether they may upload. Owners change
+ * these; graders see them. The server checks every change again. */
+export function StudentsCard({ assessmentId, owner }: { assessmentId: string; owner: boolean }) {
+  const [rows, setRows] = useState<RosterRow[] | null>(null);
+  const [settings, setSettings] = useState<StudentAccess | null>(null);
+  const [draft, setDraft] = useState({ instructions: "", questions_visible: false, student_uploads_open: false, close: "" });
+  const [entries, setEntries] = useState("");
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState<{ code: string; label: string } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [r, s] = await Promise.all([wf.roster(assessmentId), wf.studentAccess(assessmentId)]);
+      setRows(r);
+      setSettings(s);
+      setDraft({ instructions: s.instructions, questions_visible: s.questions_visible,
+        student_uploads_open: s.student_uploads_open, close: toLocalInput(s.uploads_close_at) });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the students.");
+    }
+  }, [assessmentId]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function run(fn: () => Promise<unknown>, done: string) {
+    setBusy(true); setError(""); setNote("");
+    try { await fn(); setNote(done); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : "The request was refused."); }
+    finally { setBusy(false); }
+  }
+
+  const saveSettings = () => run(() => wf.setStudentAccess(assessmentId, {
+    instructions: draft.instructions,
+    questions_visible: draft.questions_visible,
+    student_uploads_open: draft.student_uploads_open,
+    uploads_close_at: draft.close ? new Date(draft.close).toISOString() : null,
+  }), "Saved.");
+
+  const addEntries = () => {
+    const list = entries.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [roll, ...name] = l.split(",");
+      return { roll_no: roll.trim(), name: name.join(",").trim() };
+    });
+    if (!list.length) { setError("Enter at least one roll number."); return; }
+    void run(async () => {
+      const out = await wf.addToRoster(assessmentId, list);
+      setEntries("");
+      if (out.already_on_roster.length) setNote(`Already on the roster: ${out.already_on_roster.join(", ")}`);
+    }, `Added ${list.length === 1 ? "1 roll number" : `${list.length} roll numbers`}.`);
+  };
+
+  const invite = (roll: string) => run(async () => {
+    const inv = await accounts.createInvite({ role: "student", roll_no: roll, assessment_id: assessmentId });
+    setCode({ code: inv.code ?? "", label: `Invitation for roll number ${inv.roll_no}` });
+  }, "Invitation created: give the code to the student.");
+
+  return (
+    <Card className="mb-6" data-testid="students-card">
+      <CardHeader
+        title="Students"
+        subtitle={owner
+          ? "Who takes this assessment, what they see and whether they may upload their own answer sheet."
+          : "Who takes this assessment. Only the owner changes this."}
+      />
+      <CardBody>
+        {error && <p role="alert" className="mb-3 rounded-lg bg-rose-50 p-2 text-sm text-rose-700">{error}</p>}
+        {note && <p role="status" className="mb-3 rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">{note}</p>}
+        {code && <div className="mb-3"><OneTimeCode code={code.code} page="register" label={code.label} /></div>}
+        {rows === null || settings === null ? (
+          error ? null : <p className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading…</p>
+        ) : (
+          <div className="grid gap-6 lg:grid-cols-2">
+            <section aria-label="What students see">
+              <p className="mb-2 text-sm text-slate-700" data-testid="uploads-state">{UPLOADS[settings.uploads]}</p>
+              <fieldset disabled={!owner || busy} className="space-y-3">
+                <label className="block text-xs font-medium text-slate-600">Instructions for students
+                  <textarea className={input} rows={3} maxLength={5000} value={draft.instructions}
+                    onChange={(e) => setDraft({ ...draft, instructions: e.target.value })} />
+                </label>
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input type="checkbox" checked={draft.questions_visible}
+                    onChange={(e) => setDraft({ ...draft, questions_visible: e.target.checked })} />
+                  Show students the approved questions and their marks
+                </label>
+                <p className="-mt-2 pl-6 text-xs text-slate-500">Students never see the answers you uploaded, the rubric or reference material.</p>
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input type="checkbox" checked={draft.student_uploads_open}
+                    onChange={(e) => setDraft({ ...draft, student_uploads_open: e.target.checked })} />
+                  Let students upload their own answer sheet
+                </label>
+                <label className="block text-xs font-medium text-slate-600">Upload deadline (optional, your time zone)
+                  <input className={input} type="datetime-local" value={draft.close}
+                    onChange={(e) => setDraft({ ...draft, close: e.target.value })} />
+                </label>
+                {owner && <button type="button" className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  onClick={() => void saveSettings()}>Save student settings</button>}
+              </fieldset>
+            </section>
+
+            <section aria-label="Roster">
+              {owner && (
+                <div className="mb-3">
+                  <label className="block text-xs font-medium text-slate-600">Add to the roster: one per line, “roll number, name”
+                    <textarea aria-label="Roll numbers to add" className={input} rows={3} value={entries} placeholder={"R001, Asha Rao\nR002"}
+                      onChange={(e) => setEntries(e.target.value)} disabled={busy} />
+                  </label>
+                  <button type="button" className={`${small} mt-2 inline-flex items-center gap-1`} disabled={busy} onClick={addEntries}>
+                    <UserPlus size={13} /> Add
+                  </button>
+                </div>
+              )}
+              {rows.length === 0 ? (
+                <p className="text-sm text-slate-500">No students yet. Add roll numbers, or upload answer sheets.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 text-sm" data-testid="roster">
+                  {rows.map((r) => (
+                    <li key={r.roll_no} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <span><b>{r.roll_no}</b> {r.name !== r.roll_no && <span className="text-slate-600">{r.name}</span>}</span>
+                      <span className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                        <span>{r.has_account ? "Has an account" : "No account yet"}</span>
+                        <span>· {r.submitted ? "Sheet received" : "No sheet yet"}</span>
+                        {owner && !r.has_account && <button type="button" className={small} disabled={busy} onClick={() => void invite(r.roll_no)}>Invite</button>}
+                        {owner && r.on_roster && <button type="button" className={small} disabled={busy}
+                          onClick={() => void run(() => wf.removeFromRoster(assessmentId, r.roll_no), `Removed ${r.roll_no} from the roster. Any sheet they submitted stays.`)}>Remove</button>}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        )}
+      </CardBody>
+    </Card>
+  );
+}

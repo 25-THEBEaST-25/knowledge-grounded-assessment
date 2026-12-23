@@ -92,8 +92,9 @@ Data created with the shared keys keeps working, but nobody can open it until it
    `DATABASE_URL=sqlite:////absolute/path/copy.db alembic -c backend/alembic.ini upgrade head` on it, and compare row
    counts with the original. Then `alembic -c backend/alembic.ini upgrade head` on the real one
    (`scripts/start.sh` refuses to start until this is done, and never runs it itself). The account migrations (`0003` to `0005`) only add tables and
-   columns; nothing existing is changed or deleted. Check with `alembic ... current`: `0006 (head)`.
+   columns; nothing existing is changed or deleted. Check with `alembic ... current`: `0007 (head)`.
    `0006` only lets the AI-mark columns be empty (a failed evaluation proposes no marks); no value changes.
+   `0007` adds student settings (all off for existing assessments), the roster table and the uploader column.
 2. Create the admin (`scripts/create-admin.sh`) and start the backend (`scripts/start.sh`).
 3. Invite each faculty member. On `/admin` → **Assessments and members**, make the right person **owner** of each
    existing assessment. Owners then add graders.
