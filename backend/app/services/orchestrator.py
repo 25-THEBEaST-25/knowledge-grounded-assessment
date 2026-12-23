@@ -117,9 +117,10 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
     if any(t.status == "FAILED" for t in plan.tasks):
         hard_flags.append("EVALUATOR_FAILED")
     plan.status = "FAILED" if "EVALUATOR_FAILED" in hard_flags else "DONE"
+    provider_error = next((t.error for t in plan.tasks if (t.input_ref or {}).get("provider_unavailable")), None)
     _ensure_text_unchanged(db, resp, evaluated_text)
     _finalize(db, resp, sq, plan, evidence_items, hard_flags)
-    return {"status": plan.status, "plan_id": str(plan.id), "flags": hard_flags}
+    return {"status": plan.status, "plan_id": str(plan.id), "flags": hard_flags, "provider_error": provider_error}
 
 
 def _ensure_text_unchanged(db: Session, resp: m.StudentResponse, evaluated_text: str) -> None:
@@ -140,8 +141,12 @@ def _run_text_task(db, task: m.EvaluationTask, resp, sq, sub, llm) -> List[Evide
                                    criteria=criteria, context=retrieval.chunks, ocr_confidence=resp.ocr_confidence)
     try:
         out, diag = text_evaluator.evaluate(inp, llm)
-    except (text_evaluator.EvaluatorOutputError, GeminiUnavailableError) as exc:
+    except text_evaluator.EvaluatorOutputError as exc:
         task.status, task.error, task.finished_at = "FAILED", str(exc)[:500], _now()
+        return []
+    except GeminiUnavailableError as exc:
+        task.status, task.error, task.finished_at = "FAILED", str(exc)[:500], _now()
+        task.input_ref = {**(task.input_ref or {}), "provider_unavailable": True}
         return []
     result = m.EvaluationResult(task_id=task.id, response_id=resp.id, raw_output=out.model_dump() | diag,
                                 model="gemini", retrieval_status=retrieval.status,
@@ -168,7 +173,8 @@ def _finalize(db, resp, sq, plan, evidence_items, hard_flags: List[str]) -> None
                 for c in (sq.rubric.criteria if sq.rubric and sq.rubric.approved else [])]
     res = score_response(criteria, evidence_items, sq.max_marks)
     db.query(m.CriterionScore).filter_by(response_id=resp.id).delete()
-    for a in res.awards:
+    failed = plan.status == "FAILED"  # no evidence to score: store no marks at all, never a row of zeros
+    for a in ([] if failed else res.awards):
         db.add(m.CriterionScore(response_id=resp.id, criterion_id=uuid.UUID(a.criterion_id),
                                 evidence_id=uuid.UUID(a.evidence_id) if a.evidence_id else None,
                                 awarded=a.awarded, max_marks=a.max_marks, confidence=a.confidence, flags=a.flags))
@@ -178,8 +184,14 @@ def _finalize(db, resp, sq, plan, evidence_items, hard_flags: List[str]) -> None
                                     hard_flags=flags + (["RESPONSE_FLAGGED_AT_EXTRACTION"] if resp.needs_review else []))
     resp.needs_review = conf.mandatory_review or conf.band != "HIGH_CANDIDATE"
     resp.review_reasons = conf.reasons or ([f"BAND_{conf.band}"] if conf.band != "HIGH_CANDIDATE" else [])
-    audit.log(db, "system", "response.scored", "student_response", resp.id,
-              {"ai_total": res.total, "max": res.max_total, "flags": flags, "confidence": conf.overall, "band": conf.band})
+    if failed:
+        audit.log(db, "system", "response.evaluation_failed", "student_response", resp.id,
+                  {"ai_total": None, "max": res.max_total, "flags": flags,
+                   "errors": [t.error for t in plan.tasks if t.status == "FAILED" and t.error][:3]})
+    else:
+        audit.log(db, "system", "response.scored", "student_response", resp.id,
+                  {"ai_total": res.total, "max": res.max_total, "flags": flags, "confidence": conf.overall,
+                   "band": conf.band})
     db.flush()
     from backend.app.services.review_service import recompute_submission_result
     recompute_submission_result(db, resp.submission_id)

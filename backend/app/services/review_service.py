@@ -45,7 +45,9 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
     max_marks = sum(s.max_marks for s in scores) if scores else (sq.max_marks or 0.0)
     if sq.max_marks is not None:
         max_marks = min(max_marks, sq.max_marks) if scores else sq.max_marks
-    ai = min(round(sum(s.awarded for s in scores), 4), max_marks) if scores else 0.0
+    # AI marks exist only after a successful evaluation of the current text. A failed, blocked or missing evaluation
+    # has none (None), never 0: a person must decide those marks.
+    ai = min(round(sum(s.awarded for s in scores), 4), max_marks) if scores and _has_ai_proposal(db, resp.id) else None
     review = (db.query(m.HumanReview).filter_by(response_id=resp.id)
               .order_by(m.HumanReview.created_at.desc(), m.HumanReview.id.desc()).first())
     conf = round(sum(s.confidence for s in scores) / len(scores), 4) if scores else 0.0
@@ -54,18 +56,29 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
             "overall_confidence": round(min(resp.ocr_confidence, resp.mapping_confidence, conf), 4)}
 
 
-def _evaluation_finished(db: Session, response_id) -> bool:
-    """True once the current text was evaluated. FAILED counts: faculty may accept 0 for a missing answer."""
+def _has_ai_proposal(db: Session, response_id) -> bool:
+    """True only when the current text was evaluated successfully. A FAILED plan (provider error, timeout, quota,
+    malformed output, or blocked by a missing answer or rubric) proposes nothing: it is never read as 0 marks."""
     return db.query(m.EvaluationPlan).filter(
         m.EvaluationPlan.response_id == response_id, m.EvaluationPlan.superseded.is_(False),
-        m.EvaluationPlan.status.in_(("DONE", "FAILED"))).first() is not None
+        m.EvaluationPlan.status == "DONE").first() is not None
+
+
+def failed_evaluation_reason(db: Session, response_id) -> Optional[str]:
+    """Why the current evaluation proposed no marks, for the reviewer; None when it succeeded or never ran."""
+    plan = db.query(m.EvaluationPlan).filter_by(response_id=response_id, superseded=False).first()
+    if plan is None or plan.status != "FAILED":
+        return None
+    errors = [t.error for t in plan.tasks if t.status == "FAILED" and t.error]
+    return errors[0] if errors else "The AI evaluation failed."
 
 
 def recompute_submission_result(db: Session, submission_id) -> m.AssessmentResult:
     sub = db.get(m.Submission, submission_id)
     resps = db.query(m.StudentResponse).filter_by(submission_id=submission_id).all()
     rows = [response_marks(db, r) for r in resps]
-    ai_total = round(sum(r["ai_marks"] for r in rows), 4)
+    proposals = [r["ai_marks"] for r in rows]
+    ai_total = round(sum(proposals), 4) if rows and None not in proposals else None  # no partial AI totals
     max_total = round(sum(r["max_marks"] for r in rows), 4)
     all_reviewed = bool(rows) and all(r["reviewed"] for r in rows)
     some_reviewed = any(r["reviewed"] for r in rows)
@@ -97,9 +110,13 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
         raise ReviewError("response not found")
     marks = response_marks(db, resp)
     ai, cap = marks["ai_marks"], marks["max_marks"]
-    has_proposal = _evaluation_finished(db, resp.id)  # without one, ai is 0 or belongs to the uncorrected text
+    has_proposal = ai is not None
     if action == "ACCEPT":
         if not has_proposal:
+            reason = failed_evaluation_reason(db, resp.id)
+            if reason:
+                raise ReviewError(f"there are no AI marks to accept: the AI evaluation of this answer failed ({reason}). "
+                                  "Evaluate it again, or decide the marks yourself with MODIFY or REJECT and a comment")
             raise ReviewError("there are no AI marks to accept: this answer has not been evaluated since its text "
                               "was extracted or corrected. Evaluate it first, or set the marks with MODIFY")
         final = ai

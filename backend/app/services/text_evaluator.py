@@ -119,4 +119,7 @@ def evaluate(inp: EvalInput, llm: Optional[LLM] = None) -> tuple[EvaluatorOutput
             continue
         c.source_refs = [r for r in c.source_refs if r in allowed_refs]  # no invented citations
         kept.append(c)
+    missing = sorted(allowed_codes - {c.code for c in kept})
+    if missing:  # an incomplete answer would score the missing criteria as 0: treat it as malformed
+        raise EvaluatorOutputError(f"Evaluator returned no decision for rubric criteria {', '.join(missing)}.")
     return EvaluatorOutput(criteria=kept), {"dropped_codes": dropped}

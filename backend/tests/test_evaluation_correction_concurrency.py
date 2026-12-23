@@ -233,7 +233,7 @@ def test_stale_result_is_discarded_if_text_changes_without_the_status_guard(env,
     q1a = _resp(env, sid, "Q1a")
     assert q1a["student_text"] == CORRECTED  # the correction survived
     assert q1a["plan"] is None or q1a["plan"]["status"] != "DONE"  # nothing stored from the old text
-    assert q1a["ai_marks"] == 0.0
+    assert q1a["ai_marks"] is None  # no AI proposal for the corrected text, not 0
     assert "evaluation.discarded_stale" in _audit_actions(rid)
     _assert_scored_text_is_current(env, sid, prompts)
 
@@ -242,17 +242,22 @@ def test_stale_result_is_discarded_if_text_changes_without_the_status_guard(env,
 def test_evaluator_timeout_releases_the_submission_and_correction_then_works(env, monkeypatch):
     sid = _confirmed_submission(env)
     q1a = _resp(env, sid, "Q1a")
-    _recording_llm(monkeypatch, fail_for=q1a["question_text"])
+    first = _recording_llm(monkeypatch, fail_for=q1a["question_text"])
     client = _client()
     replies = _before_scores_are_stored(
         monkeypatch, "Q1a", lambda: client.patch(f"/responses/{q1a['id']}/text", json={"text": CORRECTED}, headers=F))
 
     outcome = _evaluate(sid)
 
-    assert outcome["failed"] == 1 and outcome["evaluated"] == 1
+    # Q1(a) timed out after its bounded retries, so the run did not call the provider again for Q1(b)
+    assert outcome["failed"] == 2 and outcome["evaluated"] == 0
+    assert len(first) == 1
     assert replies[0].status_code == 409
     assert _status(sid) == "NEEDS_REVIEW"  # not stuck in EVALUATING
     assert _resp(env, sid, "Q1a")["plan"]["status"] == "FAILED"
+    q1b = _resp(env, sid, "Q1b")
+    assert q1b["plan"]["status"] == "FAILED" and "Not attempted" in q1b["plan"]["tasks"][0]["error"]
+    assert q1b["ai_marks"] is None
 
     # recoverable: correct, re-confirm, evaluate again
     # (the hook has already fired once; replace the failing evaluator with a healthy one)
@@ -260,8 +265,8 @@ def test_evaluator_timeout_releases_the_submission_and_correction_then_works(env
     assert env.patch(f"/responses/{q1a['id']}/text", json={"text": CORRECTED}, headers=F).status_code == 200
     assert env.post(f"/submissions/{sid}/confirm-ocr", headers=F).status_code == 200
     assert env.post(f"/submissions/{sid}/evaluate", headers=F).status_code == 202
-    assert _resp(env, sid, "Q1a")["plan"]["status"] == "DONE"
-    assert len(prompts) == 1 and CORRECTED in prompts[0]  # only the corrected answer re-ran
+    assert _resp(env, sid, "Q1a")["plan"]["status"] == "DONE" and _resp(env, sid, "Q1b")["plan"]["status"] == "DONE"
+    assert len(prompts) == 2 and any(CORRECTED in p for p in prompts)  # both failed answers re-ran, nothing else
 
 
 def test_unexpected_crash_mid_run_releases_the_submission(env, monkeypatch):
