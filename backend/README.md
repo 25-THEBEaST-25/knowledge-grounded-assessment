@@ -78,7 +78,7 @@ Never commit `.env`; it is ignored by `.gitignore`. Run `chmod 600 .env` so that
 | `STORAGE_DIR` | `./storage` | Root for uploaded files (relative to the working directory) |
 | `MAX_UPLOAD_MB` | `15` | Upload size limit; any request above twice this is refused with 413 |
 | `CONF_HIGH`, `CONF_REVIEW_RECOMMENDED`, `CONF_OCR_FLAG` | `0.90`, `0.75`, `0.80` | Provisional workflow confidence thresholds |
-| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed frontend origins |
+| `CORS_ORIGINS` | `http://localhost:3000,http://localhost:8000` | Comma-separated frontend origins, each exactly `scheme://host[:port]`. Only these may send the session cookie (credentials); `*` and malformed entries are ignored with a warning |
 | `OCR_*`, `PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK` | see template | PaddleOCR engine and preprocessing |
 | `REVIEW_CONFIDENCE_THRESHOLD`, `OCR_UNCERTAINTY_*`, `VISUAL_FALLBACK_ENABLED`, `MAX_EVALUATION_CONCURRENCY` | see template | Standalone `/handwritten` pipeline only |
 

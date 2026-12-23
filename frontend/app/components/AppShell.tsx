@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowLeftRight } from "lucide-react";
+import { AccountMenu } from "./AccountMenu";
 import { AppSidebar } from "./AppSidebar";
 
 export function AppShell({
@@ -28,6 +29,7 @@ export function AppShell({
           </div>
           <div className="flex items-center gap-3">
             {action}
+            <AccountMenu />
             <Link
               href={otherPortal.href}
               className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"

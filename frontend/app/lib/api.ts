@@ -10,12 +10,30 @@
  */
 
 import type { Question } from "./domain";
-import { facultyHeaders } from "./workflowApi";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { accountMode } from "./session";
+import { authedFetch } from "./workflowApi";
+import { CHOOSE_WORKSPACE, workspace } from "./workspace";
 
 const NOT_AUTHORISED =
-  "Not authorised: enter the faculty API key in the connection bar on the Assessment Workflow page (/faculty/workflow).";
+  "Not authorised: sign in, or enter the faculty API key in the connection bar on the Assessment Workflow page (/faculty/workflow).";
+const NOT_YOURS = "That assessment is not one of yours, or your role on it does not allow this.";
+
+/** With an account, the assessment chosen on the page (the server checks the account may use it); with the key,
+ * whatever the page passes, as before. */
+async function scope(fallback?: string): Promise<{ account: boolean; id?: string }> {
+  if (!(await accountMode())) return { account: false, id: fallback };
+  const id = workspace();
+  if (!id) throw new ApiError(422, CHOOSE_WORKSPACE);
+  return { account: true, id };
+}
+
+async function send(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await authedFetch("faculty", path, init);
+  } catch {
+    throw new ApiError(0, "Could not reach the backend API. Is it running?");
+  }
+}
 
 export interface CriterionScoreResult {
   criterion_name: string;
@@ -106,6 +124,10 @@ function friendlyMessage(status: number, detail: string): string {
     return NOT_AUTHORISED;
   }
 
+  if (status === 403 || status === 404) {
+    return NOT_YOURS;
+  }
+
   if (isAuthProblem(status, detail)) {
     return detail;
   }
@@ -185,22 +207,13 @@ export async function evaluateHandwrittenAnswerSheet(
     form.append("images", page, page.name);
   }
 
-  form.append("questions", JSON.stringify(questions));
+  const target = await scope();
+  // With an account every question belongs to the chosen assessment; the server refuses any other.
+  const sent = target.account ? questions.map((q) => ({ ...q, assessment_id: target.id })) : questions;
+  form.append("questions", JSON.stringify(sent));
+  if (target.account && target.id) form.append("assessment_id", target.id);
 
-  let res: Response;
-
-  try {
-    res = await fetch(`${API_URL}/handwritten/evaluate`, {
-      method: "POST",
-      headers: facultyHeaders(),
-      body: form,
-    });
-  } catch {
-    throw new ApiError(
-      0,
-      "Could not reach the backend API. Is it running?",
-    );
-  }
+  const res = await send("/handwritten/evaluate", { method: "POST", body: form });
 
   if (!res.ok) {
     let detail = "";
@@ -325,6 +338,10 @@ function friendlyIngestionMessage(
     return detail;
   }
 
+  if (status === 403 || status === 404) {
+    return NOT_YOURS;
+  }
+
   if (status === 400) {
     return (
       detail ||
@@ -348,27 +365,15 @@ export async function ingestMaterialDocument(
   kind: MaterialKind,
   assessmentId?: string,
 ): Promise<MaterialIngestionResponse> {
+  const target = await scope(assessmentId);
   const form = new FormData();
   form.append("file", file);
   form.append("kind", kind);
-  if (assessmentId) {
-    form.append("assessment_id", assessmentId);
+  if (target.id) {
+    form.append("assessment_id", target.id);
   }
 
-  let res: Response;
-
-  try {
-    res = await fetch(`${API_URL}/materials/ingest`, {
-      method: "POST",
-      headers: facultyHeaders(),
-      body: form,
-    });
-  } catch {
-    throw new ApiError(
-      0,
-      "Could not reach the backend API. Is it running?",
-    );
-  }
+  const res = await send("/materials/ingest", { method: "POST", body: form });
 
   if (!res.ok) {
     let detail = "";
@@ -395,17 +400,15 @@ export async function ingestMaterialDocument(
 export async function approveMaterial(
   payload: MaterialApprovalPayload,
 ): Promise<MaterialApprovalResponse> {
-  let res: Response;
-
-  try {
-    res = await fetch(`${API_URL}/materials/approve`, {
-      method: "POST",
-      headers: { ...facultyHeaders(), "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    throw new ApiError(0, "Could not reach the backend API.");
-  }
+  const target = await scope(payload.assessment_id);
+  // `actor` is not sent: the server records who approved from the session or key, never from the request.
+  const { actor: _actor, ...rest } = payload;
+  void _actor;
+  const res = await send("/materials/approve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...rest, assessment_id: target.id ?? payload.assessment_id }),
+  });
 
   if (!res.ok) {
     let detail = "";
@@ -415,7 +418,8 @@ export async function approveMaterial(
     } catch {
       detail = res.statusText;
     }
-    throw new ApiError(res.status, res.status === 401 ? NOT_AUTHORISED : detail || "Approval failed.");
+    throw new ApiError(res.status, res.status === 401 ? NOT_AUTHORISED
+      : res.status === 403 || res.status === 404 ? NOT_YOURS : detail || "Approval failed.");
   }
 
   return (await res.json()) as MaterialApprovalResponse;
@@ -424,25 +428,17 @@ export async function approveMaterial(
 export async function getAssessmentMaterialsStatus(
   assessmentId: string,
 ): Promise<MaterialStatusResponse> {
-  let res: Response;
-  try {
-    res = await fetch(`${API_URL}/materials/status/${assessmentId}`, { headers: facultyHeaders() });
-  } catch {
-    throw new ApiError(0, "Could not reach the backend API.");
-  }
+  const target = await scope(assessmentId);
+  const res = await send(`/materials/status/${encodeURIComponent(target.id ?? assessmentId)}`, {});
   if (!res.ok) {
-    throw new ApiError(res.status, res.status === 401 ? NOT_AUTHORISED : "Failed to load materials status.");
+    throw new ApiError(res.status, res.status === 401 ? NOT_AUTHORISED
+      : res.status === 403 || res.status === 404 ? NOT_YOURS : "Failed to load materials status.");
   }
   return (await res.json()) as MaterialStatusResponse;
 }
 
 export async function getMaterialTypes(): Promise<MaterialTypesResponse> {
-  let res: Response;
-  try {
-    res = await fetch(`${API_URL}/materials/types`, { headers: facultyHeaders() });
-  } catch {
-    throw new ApiError(0, "Could not reach the backend API.");
-  }
+  const res = await send("/materials/types", {});
   if (!res.ok) {
     throw new ApiError(res.status, res.status === 401 ? NOT_AUTHORISED : "Failed to load supported material types.");
   }

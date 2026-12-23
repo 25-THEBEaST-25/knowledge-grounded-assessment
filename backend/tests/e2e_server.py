@@ -103,8 +103,20 @@ def _crash_on_request(real):
     return create_assessment
 
 
+def _seed_admin() -> None:
+    """The first admin, as `python -m backend.app.cli create-admin` would make it: test-only values from the
+    Playwright config. Everything else (faculty, students, memberships) the browser tests create through the API."""
+    from backend.app.db.session import new_session
+    from backend.app.services import passwords
+    with new_session() as db:
+        db.add(m.User(email=os.environ["E2E_ADMIN_EMAIL"], name="E2E Admin", role="admin", is_active=True,
+                      password_hash=passwords.hash_password(os.environ["E2E_ADMIN_PASSWORD"])))
+        db.commit()
+
+
 def main() -> None:
     m.Base.metadata.create_all(get_engine())
+    _seed_admin()
     ocr_service.set_ocr_backend(ScriptedOCR())
     evaluation_service._call_gemini = scripted_gemini
     materials_service.create_assessment = _crash_on_request(materials_service.create_assessment)

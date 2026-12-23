@@ -506,11 +506,15 @@ export default function ReviewPage({
   const [loadErr, setLoadErr] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  // Whether this caller may publish here (the shared key always may). The server checks again when publishing.
+  const [canPublish, setCanPublish] = useState(true);
 
   const load = useCallback(async () => {
     try {
-      setSub(await wf.submission(sid));
+      const view = await wf.submission(sid);
+      setSub(view);
       setLoadErr("");
+      wf.get(view.assessment_id).then((d) => setCanPublish(d.can_publish), () => setCanPublish(false));
     } catch (e) {
       setLoadErr(e instanceof Error ? e.message : "Failed to load submission.");
     }
@@ -624,15 +628,19 @@ export default function ReviewPage({
           >
             ← Assessment
           </Link>
-          <button
-            type="button"
-            disabled={publishing || res?.status !== "FINAL" || res?.published}
-            onClick={publish}
-            className={`${primaryButton} bg-emerald-700 hover:bg-emerald-800`}
-          >
-            <Send size={14} />
-            Publish final marks
-          </button>
+          {canPublish ? (
+            <button
+              type="button"
+              disabled={publishing || res?.status !== "FINAL" || res?.published}
+              onClick={publish}
+              className={`${primaryButton} bg-emerald-700 hover:bg-emerald-800`}
+            >
+              <Send size={14} />
+              Publish final marks
+            </button>
+          ) : (
+            <span className="text-xs text-slate-500" data-testid="no-publish">The owner has not given you the right to publish.</span>
+          )}
         </div>
       }
     >

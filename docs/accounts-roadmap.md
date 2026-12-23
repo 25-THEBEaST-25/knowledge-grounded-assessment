@@ -9,9 +9,9 @@ merged separately; none is merged without the project owner's approval. Security
 | # | Milestone | State | Pull request |
 | --- | --- | --- | --- |
 | 1 | Accounts and sessions: login, logout, password change, database sessions, CSRF, `create-admin` | Merged | #45 |
-| 2 | Invitations and sign-up: invitations, registration, password resets, deactivation, case-insensitive roll numbers | Ready for review | #46 |
-| 3 | Per-assessment authorization: owners, graders, permissions on every workflow and older route, audit and review by account | Ready to merge after #46 | #47 |
-| 4 | Frontend accounts: login, registration, account and admin pages, session-aware requests | Not started | — |
+| 2 | Invitations and sign-up: invitations, registration, password resets, deactivation, case-insensitive roll numbers | Merged | #46 |
+| 3 | Per-assessment authorization: owners, graders, permissions on every workflow and older route, audit and review by account | Merged | #47 |
+| 4 | Frontend accounts: login, registration, account and admin pages, session-aware requests | Ready for review | this PR |
 | 5 | Switch-over: remove the role keys and connection bars, full security audit | Not started | — |
 
 ## Milestone 2: what it contains
@@ -33,8 +33,6 @@ Found and fixed during the milestone's own review:
 - Deactivating an account left the invitations and reset codes it had issued usable.
 
 ## Milestone 3: what it contains
-
-Depends on milestone 2: the branch is built on #46, so its diff includes #46 until that is merged. Merge #46 first.
 
 - `api/access.py`: every workflow route resolves its assessment and checks the caller's membership (owner or grader,
   `can_publish`). Non-members get 404. The role keys keep their unscoped access until milestone 5.
@@ -63,6 +61,21 @@ Choices made within those decisions, approved by the project owner:
 Found during the milestone's own review: `/handwritten/evaluate` writes the request's model answers into the knowledge
 repository as approved material. With the key that stays as it was; with an account it is limited to owners.
 
+## Milestone 4: what it contains
+
+- CORS with credentials for the exact origins in `CORS_ORIGINS` only (default `http://localhost:3000` and
+  `http://localhost:8000`); `*`, wildcards, paths and malformed entries are ignored with a warning. CSRF and Origin
+  checks on writes, authentication, authorization and rate limits are unchanged.
+- Pages: `/login`, `/register` and `/reset-password` (the code is read from the `#code=` fragment and removed from the
+  address), `/account` (profile, password change, sign out) and `/admin` (invitations, accounts, reset codes, owners and
+  graders of each assessment). Codes are shown once.
+- Signed in, the workflow pages use the session and send no key. An assessment page shows its members: owners add
+  graders, grant or revoke publishing and invite their students; graders see that uploading and approving are for the
+  owner, and the publish button only if they may publish. The older tool pages ask which owned assessment the work is for.
+- `GET /assessments/{id}` also returns `my_role`, `can_publish` and `can_manage`, so pages offer only what the server
+  would allow; the server still decides every request.
+- Without an account the pages work as before with the role keys.
+
 ## Remaining technical debt
 
 - Login and code limits are in memory and per process; a restart clears them. Membership and admin routes need an
@@ -70,5 +83,7 @@ repository as approved material. With the key that stays as it was; with an acco
 - Evaluation traces and the older knowledge repository are in memory and unbounded; a restart clears them.
 - An owner adding a grader learns whether an email belongs to an active faculty account.
 - No overall request rate limit; deploy behind a reverse proxy that has one.
-- Safari with the default secure cookie on `localhost` is untested.
+- Safari with the default secure cookie on `localhost` is untested; the browser tests use Chromium.
+- The older tool pages (`/faculty/assessments`, materials, evaluate) keep their browser-only demo data; with an account
+  only the server calls they make are scoped.
 - No email service: invitation and reset codes are handed over by the person who creates them.

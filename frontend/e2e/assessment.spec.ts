@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { alerts, createAssessment, MODEL_ANSWERS, QUESTION_PAPER, RUBRIC, signInFaculty, textFile, unique } from "./support";
+import { alerts, createAssessment, MODEL_ANSWERS, QUESTION_PAPER, RUBRIC, signInFaculty, STUB_CORS, textFile, unique } from "./support";
 
 test.beforeEach(({ page }) => signInFaculty(page));
 
@@ -122,7 +122,7 @@ for (const [status, body, message] of [
       route.request().method() === "POST"
         ? route.fulfill({
             status,
-            headers: { "Access-Control-Allow-Origin": "*" },
+            headers: STUB_CORS,
             ...(typeof body === "string" ? { body } : { json: body }),
           })
         : route.fallback(),

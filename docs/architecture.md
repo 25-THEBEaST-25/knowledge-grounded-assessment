@@ -583,7 +583,9 @@ identity**.
 Because the student roll is self-declared, anyone holding the student key can read the published
 results for any roll number. This is acceptable for a demonstration, not for deployment; see §14.
 
-The frontend stores keys in `localStorage` through the connection bar. CORS is restricted to `CORS_ORIGINS`.
+With a role key, the frontend stores it in `localStorage` through the connection bar. With an account, it sends
+requests with `credentials: "include"` and the session's CSRF token, and no key (`frontend/app/lib/session.ts`). CORS
+allows credentials only for the exact origins in `CORS_ORIGINS` (`origins.py`).
 
 Individual accounts are being added in steps (`api/accounts.py`, `services/sessions.py`, `services/passwords.py`).
 Login, password changes, invitations, registration, password resets and account administration exist. Every workflow

@@ -2,20 +2,42 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { KeyRound } from "lucide-react";
+import Link from "next/link";
+import { KeyRound, UserCheck } from "lucide-react";
 import { Card, CardBody } from "./ui/Card";
+import { useAccount } from "../lib/session";
 import { loadConn, saveConn, wf, type Conn } from "../lib/workflowApi";
 
-/** API-key connection for the real assessment backend. Stored only in this browser. */
+/** Signed in with an account: who, and that no key is used. Otherwise the shared-key connection (until the keys are
+ * removed), stored only in this browser. */
 export function ConnectionBar({ role, onChange }: { role: "faculty" | "student"; onChange?: () => void }) {
   const [conn, setConn] = useState<Conn | null>(null);
   const [status, setStatus] = useState("");
+  const { me, loading } = useAccount();
 
   useEffect(() => {
     setConn(loadConn());
   }, []);
 
-  if (!conn) return null;
+  if (loading || !conn) return null;
+  if (me) {
+    const fits = role === "student" ? me.role === "student" : me.role === "faculty";
+    return (
+      <Card className="mb-6">
+        <CardBody>
+          <p className="flex items-center gap-2 text-sm text-slate-700" data-testid="signed-in-as">
+            <UserCheck size={18} className="text-emerald-600" />
+            Signed in as <b>{me.name}</b> ({me.role}{me.roll_no ? `, ${me.roll_no}` : ""}). No API key is used.
+          </p>
+          {!fits && (
+            <p role="alert" className="mt-2 text-xs text-amber-700">
+              This page is for {role} accounts; the server will refuse what your account may not do.
+            </p>
+          )}
+        </CardBody>
+      </Card>
+    );
+  }
   const set = (patch: Partial<Conn>) => setConn({ ...conn, ...patch });
   const input = "w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm";
 
@@ -63,7 +85,8 @@ export function ConnectionBar({ role, onChange }: { role: "faculty" | "student";
           {status && <span className="pb-2 text-xs text-slate-600">{status}</span>}
         </div>
         <p className="mt-2 text-xs text-slate-400">
-          Demo-grade auth: the key is kept in this browser only and sent as a Bearer token to your backend.
+          Demo-grade auth: the key is kept in this browser only and sent as a Bearer token to your backend.{" "}
+          <Link href="/login" className="font-medium text-indigo-600 hover:underline">Sign in with your account instead</Link>.
         </p>
       </CardBody>
     </Card>

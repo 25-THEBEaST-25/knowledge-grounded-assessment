@@ -51,7 +51,9 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 Regression tests: `backend/tests/test_security_hardening.py` and `frontend/e2e/security.spec.ts`.
 
 Reviewed without finding a defect: role checks on every route, hiding of unpublished results, path traversal in
-stored file names, generic responses for unhandled errors, CORS (no credentials), and secrets in the repository.
+stored file names, generic responses for unhandled errors, CORS (no credentials at the time; credentials are now allowed
+for the exact origins in `CORS_ORIGINS` only, see [Individual accounts](#individual-accounts)), and secrets in the
+repository.
 
 ## Individual accounts
 
@@ -67,7 +69,9 @@ above about them still applies to anyone who holds one.
 | Memory exhaustion by simultaneous logins (40 at once used 2.5 GB) | At most 4 Argon2id checks at a time (about 256 MiB); a request that gets no slot within 0.25 s is answered 503 with `Retry-After: 2` and not counted as a wrong password. 40 simultaneous logins now peak at about 375 MiB for the whole process | `services/passwords.py` |
 | Finding out which emails have accounts | One answer for every failed login; an unknown email costs one full Argon2id check against a dummy hash | `api/accounts.py` |
 | Session theft by a script | Cookie `HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` and `__Host-` unless `SESSION_COOKIE_SECURE=false` | `api/accounts.py` |
-| Cross-site requests | `X-CSRF-Token` (an HMAC of the session token) on logout and password change; an `Origin` outside `CORS_ORIGINS` or `Sec-Fetch-Site: cross-site` refused | `api/accounts.py` |
+| Cross-site requests | `X-CSRF-Token` (an HMAC of the session token) on every write with a session, logout and password change included; an `Origin` outside `CORS_ORIGINS` or `Sec-Fetch-Site: cross-site` refused | `api/accounts.py`, `api/access.py` |
+| Another site reading responses with the user's cookie | CORS sends `Access-Control-Allow-Credentials` only with an origin that is exactly one of `CORS_ORIGINS` (scheme, host and port; lower case; no path, no wildcard). `*`, wildcard hosts, paths and other malformed entries are ignored with a warning at startup, never widened. Default: `http://localhost:3000,http://localhost:8000` | `origins.py`, `main.py`, `tests/test_cors.py` |
+| A script in the page reading the session or codes | The frontend never sees the cookie (HttpOnly) and keeps the CSRF token in memory only. Invitation and reset links carry the code in the `#code=` fragment, which is not sent to any server, and the page removes it from the address bar and history as soon as it is read. Codes are shown once and never stored in the browser | `frontend/app/lib/session.ts` |
 | Session fixation, sessions that never end | New token at every login, the earlier one revoked; 2 hours idle, 12 hours at most; logout revokes on the server; a password change ends every session, the one used included, and issues a new cookie; a deactivated account's sessions stop at once | `services/sessions.py` |
 | Requests read before any check | `/auth/*` bodies limited to 8 KiB; every other writing request needs the faculty key, or a faculty or admin session with its CSRF token and an allowed Origin, before its body is read | `http_limits.py` |
 | A route with no access rule | Every route is listed with its rule, and each rule is tested by calling the route | `tests/test_route_policies.py` |
