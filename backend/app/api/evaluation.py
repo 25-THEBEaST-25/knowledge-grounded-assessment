@@ -64,7 +64,7 @@ def evaluate(request: EvaluationRequest, db: Session = Depends(get_db), who: Cal
 @router.get("/trace/{trace_id}")
 def get_evaluation_trace(trace_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     """A trace, only to whoever may see it: the account that created it, or a member of the assessment it was created
-    for. Traces made with the shared key are visible only with the key, and the key sees no account's trace."""
+    for. A trace with no owner (NO_OWNER) is visible to nobody."""
     trace = get_trace(trace_id)
     owner, assessment_id = orchestrator_service.trace_owner(trace_id)
     if trace is None or not _may_see(db, who, owner, assessment_id):

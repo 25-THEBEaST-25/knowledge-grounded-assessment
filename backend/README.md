@@ -66,7 +66,7 @@ Never commit `.env`; it is ignored by `.gitignore`. Run `chmod 600 .env` so that
 | `GEMINI_API_KEY` | — | Gemini generation and embeddings |
 | `GEMINI_MODEL` | `gemini-3.6-flash` | Generation model; override if unavailable for your project |
 | `GEMINI_TIMEOUT_MS` | `60000` | Per-request timeout |
-| `GEMINI_MAX_RETRIES` | `2` | Extra attempts for transient 429/5xx/timeout errors only |
+| `GEMINI_MAX_RETRIES` | `2` | Extra attempts for transient 429/5xx/timeout errors only; clamped to 0–5 |
 | `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model for RAG |
 | `DATABASE_URL` | SQLite fallback | `postgresql+psycopg://user:pass@host:5432/db` |
 | `QDRANT_URL` | unset | Unset means retrieval is reported `UNAVAILABLE` |
@@ -102,8 +102,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0005 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0006 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -119,6 +119,9 @@ student while `roll_no` stays exactly as entered. It stops without changing anyt
 only in case or spacing, such as `R001` and `r001`: decide by hand whether they are one student.
 `0005` adds `audit_logs.actor_user_id` and `human_reviews.reviewer_user_id` (nullable, with a foreign key to `users`,
 added without rebuilding either table). Existing rows keep NULL and their name text: no row is matched to an account.
+`0006` lets `human_reviews.ai_marks` and `assessment_results.ai_total` be NULL: a failed AI evaluation proposes no
+marks, which until then could only be stored as 0. No value changes; on SQLite the two tables are rebuilt in the
+migration's transaction. Its downgrade refuses, changing nothing, while any of those values is NULL.
 
 ## 6. Start the backend
 
@@ -150,10 +153,12 @@ answer sheet to `demo_assets/`, and with `--owner EMAIL` a `[DEMO]` assessment o
 
 All Gemini calls go through `backend/app/services/evaluation_service.py` (`google-genai`).
 
-- Without `GEMINI_API_KEY`, evaluation fails safely: in the workflow, the answer is scored 0 with
-  `EVALUATOR_FAILED` and mandatory review; the standalone endpoints return HTTP 503.
-- Transient errors (429, 500, 502, 503, 504, timeouts) are retried up to `GEMINI_MAX_RETRIES` times with 1 s, 2 s, ...
-  backoff. Permanent errors (bad key, malformed request, invalid model) are never retried.
+- Any failure fails safely. Without `GEMINI_API_KEY`, on a timeout, an exhausted quota (429), an outage (503) or a
+  malformed answer, the workflow records **no marks** for that answer (`EVALUATOR_FAILED`, AI marks `null`), refuses
+  Accept, and needs a person: evaluate again, or Modify/Reject with a comment. The standalone endpoints return 503.
+- Transient errors (429, 500, 502, 503, 504, timeouts) are retried up to `GEMINI_MAX_RETRIES` times (clamped to 0–5)
+  with 1 s, 2 s, ... backoff. Permanent errors (bad key, malformed request, invalid model) are never retried. Once the
+  provider has failed in an evaluation run, the run's remaining answers are not sent to it ("Not attempted").
 - Raw provider errors and stack traces are never returned to clients.
 - Embeddings for RAG use the same client with `EMBEDDING_MODEL`.
 

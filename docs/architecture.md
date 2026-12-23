@@ -159,7 +159,7 @@ backend/app/
   db/                SQLAlchemy models and session management
   schemas/           Pydantic request/response models for the standalone endpoints
 backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirmation), 0003 (accounts), 0004 (invitations),
-                     0005 (account ids on audit rows and reviews)
+                     0005 (account ids on audit rows and reviews), 0006 (no AI marks when an evaluation failed)
 backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
                      preflight.py: startup checks (scripts/start.sh), changes nothing
 scripts/             start.sh / stop.sh (both servers, background), demo.sh, demo_env.sh
@@ -487,7 +487,7 @@ All Gemini access goes through `backend/app/services/evaluation_service.py` usin
 | Client | Created from `GEMINI_API_KEY`; a missing key raises `GeminiUnavailableError("... not configured")` |
 | Model | `GEMINI_MODEL` (default `gemini-3.6-flash`); embeddings use `EMBEDDING_MODEL` |
 | Timeout | `GEMINI_TIMEOUT_MS` (default 60,000 ms) per request |
-| Retry | Up to `GEMINI_MAX_RETRIES` (default 2) extra attempts with 1 s, 2 s, ... backoff, only for 429, 500, 502, 503, 504 and timeouts. Permanent errors (bad key, malformed request, invalid model) are never retried. |
+| Retry | Up to `GEMINI_MAX_RETRIES` (default 2, clamped to 0–5) extra attempts with 1 s, 2 s, ... backoff, only for 429, 500, 502, 503, 504 and timeouts. Permanent errors (bad key, malformed request, invalid model) are never retried. |
 | Errors | Provider failures become `GeminiUnavailableError` with a safe message; raw provider errors and stack traces are not returned to clients |
 | Output | `_extract_json` pulls the JSON object out of the response text |
 
@@ -501,7 +501,8 @@ mistakes, but missing content must not be invented.
 Gemini must return `{"criteria": [{"code", "status", "evidence", "confidence", "source_refs"}]}`, where
 `status` is one of `SATISFIED`, `PARTIAL`, `MISSING`, `INCORRECT` or `UNCERTAIN`. The output is validated
 with Pydantic. Unknown criterion codes are dropped, `source_refs` not present in the retrieved context
-are removed, and evidence text is truncated to 600 characters.
+are removed, and evidence text is truncated to 600 characters. An answer that leaves out any rubric criterion
+is rejected as malformed, rather than scoring the missing criteria as 0.
 
 ---
 
@@ -629,7 +630,7 @@ sequenceDiagram
     autonumber
     participant UI as Faculty UI
     participant API as FastAPI router
-    participant Auth as auth.faculty
+    participant Auth as access.staff
     participant Sub as submission_service
     participant Orc as orchestrator
     participant RAG as rag_service and Qdrant
@@ -638,8 +639,8 @@ sequenceDiagram
     participant DB as PostgreSQL
 
     UI->>API: POST /submissions/{id}/confirm-ocr
-    API->>Auth: check Bearer key
-    Auth-->>API: Actor(faculty, reviewer)
+    API->>Auth: session cookie, CSRF token, membership (GRADE)
+    Auth-->>API: Caller(account)
     API->>Sub: confirm_ocr_review
     Sub->>DB: ocr_review_confirmed = true, audit row
     API-->>UI: 200 confirmed
@@ -691,7 +692,7 @@ Request handling conventions in `api/assessments.py`:
 | Unexpected exception in background processing | Logged; the claim is released by setting the submission to `FAILED` ("retry") |
 | Process requested while the submission is `EVALUATING` or already `PROCESSING` | HTTP 409, checked atomically **before** anything is scheduled; nothing changes |
 | Reference document unreadable at approval | HTTP 422; nothing is approved and nothing is indexed |
-| Gemini unavailable or invalid output | Evaluation task `FAILED`; response scored 0 and flagged `EVALUATOR_FAILED`; mandatory review (see [assessment-workflow.md](assessment-workflow.md#gemini-failure-and-why-faculty-must-intervene)) |
+| Gemini unavailable, timed out, rate-limited, or invalid or incomplete output | Evaluation task `FAILED`; **no marks** (AI marks `null`, no criterion scores), flagged `EVALUATOR_FAILED`; Accept refused; a person evaluates again or decides with Modify/Reject; the rest of the run skips a failed provider (see [assessment-workflow.md](assessment-workflow.md#gemini-failure-and-why-faculty-must-intervene)) |
 | Qdrant or embeddings unavailable | Retrieval `UNAVAILABLE`; evaluation continues without context and says so |
 | Standalone endpoints: Gemini unavailable | HTTP 503 with a safe message; other errors HTTP 500 with a generic message |
 

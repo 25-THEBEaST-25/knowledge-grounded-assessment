@@ -323,32 +323,36 @@ AI-proposed marks, raw evidence and unpublished results are never returned to st
 ## Gemini failure and why faculty must intervene
 
 **What happens.** `evaluation_service._call_gemini` retries transient failures (HTTP 429, 500, 502, 503,
-504, timeouts) up to `GEMINI_MAX_RETRIES` times (default 2) with exponential backoff. Permanent errors (missing
-or invalid key, malformed request, invalid model) are not retried. If the call still fails, or Gemini returns
-output that is not valid JSON in the required schema:
+504, timeouts) up to `GEMINI_MAX_RETRIES` times (default 2, never more than 5) with 1 s, 2 s, … backoff. Permanent
+errors (missing or invalid key, malformed request, invalid model) are not retried. Each request times out after
+`GEMINI_TIMEOUT_MS` (default 60 s). If the call still fails, or Gemini's answer is malformed (not JSON, the wrong
+shape, an invalid status or confidence, a rubric criterion left out, or empty):
 
-1. The TEXT task is marked `FAILED`, with a safe error message and the attempt count.
-2. The plan is marked `FAILED`. No evidence is recorded.
-3. The deterministic engine still runs, but with no evidence: every criterion scores **0** with `MISSING_EVIDENCE`.
-4. The response is flagged `EVALUATOR_FAILED`, which forces `REVIEW_MANDATORY`.
-5. Other responses in the submission are evaluated independently and are unaffected.
-6. The submission returns to `NEEDS_REVIEW`.
+1. The TEXT task is marked `FAILED`, with a safe error message and the attempt count. The plan is `FAILED`.
+2. **No marks are stored**: no criterion scores, and the answer's AI marks are `null`, never 0. The submission's AI
+   total is `null` too, never the sum of only the answers that worked.
+3. The response is flagged `EVALUATOR_FAILED`, which forces `REVIEW_MANDATORY`.
+4. If the provider itself failed (timeout, quota, 429, 5xx, missing key), the rest of that run does **not** call it
+   again: the remaining answers fail at once with "Not attempted: the AI provider failed earlier in this run". An
+   outage or an exhausted quota therefore costs at most one answer's attempts, not every answer's. Malformed output
+   is per answer: the next answer is still evaluated.
+5. The submission returns to `NEEDS_REVIEW`. An answer that was not found, or has no approved rubric, is blocked the
+   same way: `FAILED`, no marks.
 
-**Why faculty intervention is required.** The zero produced in step 3 is **not a judgment of the student's
-answer**. It only records that no evidence could be obtained. Publishing it would penalise a student for an
-infrastructure failure. The system therefore:
+**A person must resolve it.** A failure is not a judgment of the student's answer, so:
 
-- never guesses or fabricates marks when the evaluator fails;
-- flags the answer so it cannot be mistaken for a confident result; and
-- refuses to publish until faculty have reviewed **every** answer, so an unreviewed failure zero can never reach a student.
+- **Accept is refused** (HTTP 422, and disabled on the review page): there are no AI marks to accept.
+- **Evaluate again** when the provider is back: **Confirm OCR & evaluate** on the assessment page (or
+  `POST /submissions/{id}/evaluate`). Answers whose plan is already `DONE` are skipped; only failed ones re-run.
+- **Or decide by hand**: **Modify** with the marks and a comment, or **Reject** (0 marks) with a reason, for example
+  "no answer on the sheet". The review records that the AI proposed nothing (`ai_marks: null`).
+- Publishing is refused until every answer has been reviewed, so no failure can reach a student; students never see
+  AI marks at all, only published final marks.
 
-**What faculty should do:**
-
-- **Retry evaluation**: click **Confirm OCR & evaluate** again on the assessment page (or `POST /submissions/{id}/evaluate`).
-  Without `force`, answers whose plan is already `DONE` are skipped, so only the failed answers are re-run.
-- **Or mark manually**: use **Modify** with the correct marks and a comment.
-- Do **not** use **Accept** on an `EVALUATOR_FAILED` answer unless the answer genuinely deserves zero, because
-  Accept copies the AI-proposed marks, which are 0 here.
+**Data from earlier versions.** Before this rule, Accept on a failed evaluation recorded 0 marks. Such answers are
+not changed automatically: the review page flags them ("These final marks came from accepting a failed AI
+evaluation"), and a Modify with a comment replaces them, also after publishing (the student then sees the new marks,
+and the audit log records the change).
 
 ---
 
