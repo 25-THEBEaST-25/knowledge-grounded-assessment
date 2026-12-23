@@ -1,9 +1,10 @@
 import { crc32, deflateSync } from "node:zlib";
 import { test as base, expect, request as newRequest, type APIRequestContext, type Page } from "@playwright/test";
 
-// The app's default ports, so the tested build is the same as a normal one.
-export const API_URL = "http://localhost:8000";
-export const WEB_URL = "http://localhost:3000";
+// The app's default ports, so the tested build is the same as a normal one. E2E_API_URL and E2E_WEB_URL move the
+// tests to other ports, for example while a developer's own SNAPTIX is running on these.
+export const API_URL = process.env.E2E_API_URL ?? "http://localhost:8000";
+export const WEB_URL = process.env.E2E_WEB_URL ?? "http://localhost:3000";
 // The admin the test backend creates at start (backend/tests/e2e_server.py), and the password every test account gets.
 // Test-only values.
 export const ADMIN_EMAIL = "admin@e2e.test";

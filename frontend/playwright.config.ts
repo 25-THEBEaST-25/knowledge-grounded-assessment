@@ -4,7 +4,8 @@ import { ADMIN_EMAIL, ADMIN_PASSWORD, API_URL, WEB_URL } from "./e2e/support";
 /**
  * Browser tests: production frontend build + real FastAPI app on a throwaway SQLite database and storage folder.
  * OCR, Gemini and embeddings are fakes (backend/tests/e2e_server.py). Both ports must be free: a server that is
- * already running is never reused, so a developer's own backend and database are never touched.
+ * already running is never reused, so a developer's own backend and database are never touched. Set E2E_API_URL and
+ * E2E_WEB_URL (e.g. http://localhost:8100 and http://localhost:3100) to test while SNAPTIX itself is running.
  */
 export default defineConfig({
   testDir: "./e2e",
@@ -30,7 +31,7 @@ export default defineConfig({
     },
     {
       // Set explicitly so a developer's .env.local cannot point the tests at another backend.
-      command: "npm run build && npm run start",
+      command: `npm run build && npm run start -- -p ${new URL(WEB_URL).port || "3000"}`,
       url: WEB_URL,
       reuseExistingServer: false,
       timeout: 240_000,

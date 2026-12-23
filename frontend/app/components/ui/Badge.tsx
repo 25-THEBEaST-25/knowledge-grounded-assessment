@@ -28,16 +28,6 @@ export function Badge({
   );
 }
 
-/** Use on every widget/number backed by the fabricated demo dataset, never
- * on output of the real /handwritten/evaluate call. */
-export function DemoDataBadge({ className = "" }: { className?: string }) {
-  return (
-    <Badge variant="demo" className={className}>
-      Demo data
-    </Badge>
-  );
-}
-
 /** Use only on data that came from a real backend call this session. */
 export function LiveBadge({ className = "" }: { className?: string }) {
   return (

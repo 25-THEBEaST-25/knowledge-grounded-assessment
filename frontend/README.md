@@ -54,21 +54,23 @@ carry the CSRF token, which is kept in memory only. The backend must list this a
 There is no API key to enter. Versions before accounts kept a shared key in `localStorage` (`snaptix.conn.v1`); the
 app deletes it on load.
 
-## Routes: live data vs. demo data
+## Routes
+
+Every page reads the database through the API. The prototype pages built on a sample dataset were removed.
 
 | Route | Data |
 | --- | --- |
+| `/` | Sign in, or go to the signed-in account's portal | **Live backend** (`/auth/me`) |
+| `/faculty` | Redirects to `/faculty/workflow` | — |
 | `/faculty/workflow`, `/faculty/workflow/[id]`, `/faculty/workflow/[id]/review/[sid]` | **Live backend**: the 12-step assessment workflow |
-| `/student/workflow` | **Live backend**: published results only |
 | `/faculty/evaluate` | Standalone `POST /handwritten/evaluate` tool (on an assessment you own) |
-| `/faculty/assessments` | Earlier browser-local flow: assessments stored in `localStorage`, evaluated with `/handwritten/evaluate` |
-| `/faculty/materials` | Standalone `/materials/*` ingestion |
-| `/faculty`, `/faculty/analytics`, `/faculty/reports`, `/faculty/students`, `/faculty/settings` | Sample dataset, labelled **"Demo data"** |
-| `/student`, `/student/results`, `/student/feedback`, `/student/learning-gaps`, `/student/assessments`, `/student/profile` | Sample dataset, labelled **"Demo data"** |
+| `/student` | **Live backend**: the student's dashboard of published results |
+| `/student/workflow` | **Live backend**: published results only, question by question |
+| `/login`, `/register`, `/reset-password`, `/account`, `/admin` | **Live backend**: accounts and administration |
 | `/roadmap` | What is implemented vs. planned |
 
-The dashboards and analytics use `app/lib/demoData.ts` through `app/lib/repository.ts`. They are not connected
-to the database yet; OBE analytics is planned for a later phase.
+The menu comes from the signed-in account's role: faculty, student or admin. Below the `md` breakpoint it opens as a
+drawer.
 
 ## Code layout
 
@@ -81,9 +83,6 @@ app/
   lib/
     session.ts      Sign-in, the session's CSRF token, /auth calls
     workflowApi.ts  Client for the live workflow API (/assessments, /submissions, /responses, /students)
-    api.ts          Client for the standalone /handwritten and /materials endpoints
-    repository.ts   Read layer over the demo dataset and browser-local assessments
-    demoData.ts     Sample dataset
+    api.ts          Client for the standalone /handwritten endpoint
 ```
 
-`SETUP_INSTRUCTIONS.md` in this folder is an earlier setup guide, kept for reference.
