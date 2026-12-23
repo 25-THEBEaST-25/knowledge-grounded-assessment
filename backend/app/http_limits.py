@@ -64,22 +64,29 @@ def _limited(scope, receive, limit: int):
     return limited_receive
 
 
+STUDENT_PREFIX = "/students/me/"
+
+
 def _staff_session(scope) -> None:
-    """A faculty or admin session with its CSRF token, checked as the routes check it. Raises HTTPException."""
+    """The session a write needs, with its CSRF token, checked as the routes check it: a student session under
+    /students/me/, otherwise a faculty or admin one. Raises HTTPException."""
     from backend.app.api import access  # imported here: access imports the routers' helpers
     from backend.app.db.session import new_session
 
     request = Request(scope)
     with new_session() as db:
-        access.staff(request, db)
+        if scope["path"].startswith(STUDENT_PREFIX):
+            access.student(request, db)
+        else:
+            access.staff(request, db)
         db.commit()  # last_seen_at
 
 
 class AuthBeforeBodyMiddleware:
-    """FastAPI parses the whole body before it runs an endpoint's auth dependency. Every route that writes is for
-    faculty, so the caller is checked here first: a faculty or admin session with its CSRF token and an allowed
-    Origin. The endpoints keep their own checks, including
-    the per-assessment ones. A future write route for students would be refused here until this is extended.
+    """FastAPI parses the whole body before it runs an endpoint's auth dependency, so the caller of every write is
+    checked here first: a session with its CSRF token and an allowed Origin. Under /students/me/ (a student's own
+    upload) it must be a student session; everywhere else a faculty or admin one. The endpoints keep their own
+    checks, including the per-assessment ones.
 
     The one exception is /auth/ (login, registration, account administration): those requests may have no session by
     design. They get a small body limit here instead, and their routes check the session and CSRF token themselves."""

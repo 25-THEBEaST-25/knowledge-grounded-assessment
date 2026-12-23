@@ -95,10 +95,19 @@ def _student_for_roll(db: Session, roll_no: str) -> m.Student | None:
 
 
 def _owns_assessment_with_roll(db: Session, user: m.User, assessment_id, roll_no: str) -> bool:
+    """The faculty account owns this assessment, the roll number is assigned it (roster or submission), and the roll
+    number appears in no assessment the account does not own. Otherwise an owner could put any roll number on a
+    roster (or upload a sheet for it), redeem the invitation with an email of their choice, and read that student's
+    published results in other courses. Such students are invited by an admin."""
     owner = db.query(m.AssessmentMember).filter_by(assessment_id=assessment_id, user_id=user.id, role="owner").first()
     student = _student_for_roll(db, roll_no)
-    return bool(owner and student and db.query(m.Submission.id)
-                .filter_by(assessment_id=assessment_id, student_id=student.id).first())
+    if not (owner and student):
+        return False
+    seen = ({r.assessment_id for r in db.query(m.Submission.assessment_id).filter_by(student_id=student.id)}
+            | {r.assessment_id for r in db.query(m.AssessmentStudent.assessment_id).filter_by(student_id=student.id)})
+    owned = {r.assessment_id for r in db.query(m.AssessmentMember.assessment_id).filter_by(user_id=user.id,
+                                                                                           role="owner")}
+    return assessment_id in seen and seen <= owned
 
 
 def create_invite(db: Session, creator: m.User, *, role: str, roll_no: str | None = None, email: str | None = None,
@@ -123,8 +132,9 @@ def create_invite(db: Session, creator: m.User, *, role: str, roll_no: str | Non
             # Faculty: only for a roll number with a submission in an assessment they own. Same answer whether the
             # assessment, the roll number or the ownership is missing, so this reveals nothing about other courses.
             if assessment_id is None or not _owns_assessment_with_roll(db, creator, assessment_id, roll_no):
-                raise NotAllowed("You can invite a student only for a roll number with a submission in an assessment "
-                                 "you own.")
+                raise NotAllowed("You can invite a student only for a roll number on the roster of an assessment you "
+                                 "own, and not in any assessment you do not own. An administrator can invite any "
+                                 "student.")
         student = _student_for_roll(db, roll_no)
         if student is not None and student.user_id is not None:
             raise Conflict("This roll number already belongs to an account.")

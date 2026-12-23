@@ -102,8 +102,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0006 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0007 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -122,6 +122,9 @@ added without rebuilding either table). Existing rows keep NULL and their name t
 `0006` lets `human_reviews.ai_marks` and `assessment_results.ai_total` be NULL: a failed AI evaluation proposes no
 marks, which until then could only be stored as 0. No value changes; on SQLite the two tables are rebuilt in the
 migration's transaction. Its downgrade refuses, changing nothing, while any of those values is NULL.
+`0007` adds what students see and do: `assessments.instructions`, `questions_visible`, `student_uploads_open` (both
+false for every existing assessment) and `uploads_close_at`; the roster table `assessment_students`; and
+`submissions.submitted_by_user_id` (NULL for existing rows). No existing value changes.
 
 ## 6. Start the backend
 
@@ -256,6 +259,13 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/assessments/{id}/dashboard` | Per-assessment summary |
 | GET | `/assessments/{id}/audit` | Audit trail (`?limit=`, max 1000) |
 | GET | `/students/me/results` | Student: published results only |
+| GET | `/students/me/assessments` | Student: assigned assessments (roster or a submission), upload state, own submissions in plain words |
+| GET | `/students/me/assessments/{id}` | Student: instructions, and the approved questions with maximum marks when the owner shows them; 404 if not assigned |
+| POST | `/students/me/assessments/{id}/submissions` | Student: upload their own sheet (`file`), once, while uploads are open; OCR then runs in the background |
+| GET | `/assessments/{id}/students` | Roster: roll number, name, account?, sheet? (faculty members) |
+| POST | `/assessments/{id}/students` | `{"students": [{"roll_no", "name"?}]}`: add to the roster (owners; up to 500) |
+| DELETE | `/assessments/{id}/students/{roll_no}` | Remove from the roster; a submitted sheet stays (owners) |
+| GET / PATCH | `/assessments/{id}/student-access` | `instructions`, `questions_visible`, `student_uploads_open`, `uploads_close_at` (ISO time with zone, or null); PATCH for owners |
 | GET | `/assessments/{id}/members` | Members, roles and publishing rights (members and admins) |
 | POST | `/assessments/{id}/members` | `{"email", "role": "owner" \| "grader", "can_publish"?}`: add or change (owner: graders, including publishing; admin: anyone, but cannot grant publishing) |
 | DELETE | `/assessments/{id}/members/{user_id}` | Remove a member (owner: graders; admin: anyone) |

@@ -356,3 +356,37 @@ def test_0006_downgrade_refuses_to_invent_zero_marks_and_changes_nothing(db_url)
     with pytest.raises(RuntimeError, match="invent 0 marks"):
         alembic("downgrade", "0005")
     assert version(db_url) == "0006" and snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0007: student access and roster ----------
+def test_0007_keeps_every_existing_value_and_opens_nothing_to_students(db_url):
+    alembic("upgrade", "0006")
+    seed(db_url)
+    before = snapshot(db_url)
+    alembic("upgrade", "0007")
+    assert version(db_url) == "0007"
+    old_columns = {t: [r for r in sa.inspect(sa.create_engine(db_url)).get_columns(t)] for t in before}
+    keep = {t: [c["name"] for c in cols if not (t == "assessments" and c["name"] in
+                                                ("instructions", "questions_visible", "student_uploads_open",
+                                                 "uploads_close_at"))
+                and not (t == "submissions" and c["name"] == "submitted_by_user_id")]
+            for t, cols in old_columns.items()}
+    assert snapshot(db_url, keep) == before
+    engine = sa.create_engine(db_url)
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT instructions, questions_visible, student_uploads_open, uploads_close_at "
+                                 "FROM assessments")).all()
+        assert rows and all(tuple(r) == (None, False, False, None) for r in rows)
+        assert c.execute(sa.text("SELECT COUNT(*) FROM submissions WHERE submitted_by_user_id IS NOT NULL")).scalar() == 0
+        assert c.execute(sa.text("SELECT COUNT(*) FROM assessment_students")).scalar() == 0
+    engine.dispose()
+
+
+def test_0007_downgrade_restores_the_0006_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0006")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0007")
+    alembic("downgrade", "0006")
+    assert version(db_url) == "0006"
+    assert snapshot(db_url) == before and schema(db_url) == shape

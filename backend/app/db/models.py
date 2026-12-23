@@ -133,7 +133,23 @@ class Assessment(_Row, Base):
     status: Mapped[str] = mapped_column(String(30), default="DRAFT")  # DRAFT|MATERIALS_APPROVED|OPEN|CLOSED
     created_by: Mapped[str] = mapped_column(String(200), default="")
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    # What students on the roster see and may do (migration 0007). All off until an owner turns them on.
+    instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    questions_visible: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    student_uploads_open: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    uploads_close_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     subject = relationship("Subject")
+
+
+class AssessmentStudent(_Row, Base):
+    """The roster: students assigned an assessment, added by an owner. A row grants a student account only the
+    assessment's instructions, its questions when visible, and an upload while uploads are open; never other
+    students' work, model answers, rubrics or reference material."""
+    __tablename__ = "assessment_students"
+    __table_args__ = (UniqueConstraint("assessment_id", "student_id"),)
+    assessment_id: Mapped[uuid.UUID] = fk("assessments.id", index=True)
+    student_id: Mapped[uuid.UUID] = fk("students.id", ondelete="RESTRICT", index=True)
+    added_by: Mapped[uuid.UUID | None] = fk("users.id", ondelete="RESTRICT", nullable=True)
 
 
 class Document(_Row, Base):
@@ -220,6 +236,8 @@ class Submission(_Row, Base):
     ocr_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     ocr_review_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # The account that uploaded the sheet (0007); NULL for older rows. NO ACTION, as in 0005: see its docstring.
+    submitted_by_user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)
 
 
 class StudentResponse(_Row, Base):

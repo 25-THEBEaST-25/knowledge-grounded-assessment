@@ -75,7 +75,8 @@ def _ext(name: str) -> str:
 
 
 def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, student_name: str, filename: str,
-                      content: bytes, actor: str) -> Dict:
+                      content: bytes, actor: str, submitted_by=None) -> Dict:
+    """`submitted_by`: the account uploading (stored on a new submission, not on a duplicate)."""
     if assessment.status != "MATERIALS_APPROVED":
         raise SubmissionError("Assessment materials must be approved by faculty before accepting submissions.")
     ext = _ext(filename)
@@ -118,7 +119,7 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
             audit.log(db, actor, "submission.file_restored", "submission", dup.id, {"roll_no": roll_no, "filename": dup.filename})
         return {"submission_id": str(dup.id), "duplicate": True, "status": dup.status, "restored": restored}
     sub = m.Submission(assessment_id=assessment.id, student_id=student.id, filename=filename, file_sha256=sha,
-                       storage_path=storage.save(f"submissions/{assessment.id}", sha, filename, content))
+                       submitted_by_user_id=submitted_by, storage_path=storage.save(f"submissions/{assessment.id}", sha, filename, content))
     db.add(sub)
     db.flush()
     audit.log(db, actor, "submission.uploaded", "submission", sub.id, {"roll_no": roll_no, "filename": filename})
