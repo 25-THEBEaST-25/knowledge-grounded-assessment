@@ -77,6 +77,7 @@ POLICIES = {
         ("POST", "/submissions/{submission_id}/evaluate"), ("GET", "/submissions/{submission_id}"),
         ("GET", "/submissions/{submission_id}/page/{page}"), ("PATCH", "/responses/{response_id}/text"),
         ("POST", "/responses/{response_id}/review"), ("POST", "/submissions/{submission_id}/publish"),
+        ("POST", "/submissions/{submission_id}/unpublish"),
         ("GET", "/assessments/{assessment_id}/dashboard"), ("GET", "/assessments/{assessment_id}/audit"),
     ]},
     **{route: "assessment" for route in [

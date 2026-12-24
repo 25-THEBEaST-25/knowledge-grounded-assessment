@@ -92,11 +92,14 @@ function PageImage({ sid, page }: { sid: string; page: number }) {
 function ResponsePanel({
   sid,
   r,
+  locked,
   onDone,
   onTextSaved,
 }: {
   sid: string;
   r: ResponseView;
+  /** The result is published: nothing can change until it is unpublished (the server refuses too). */
+  locked: boolean;
   onDone: () => void;
   onTextSaved: () => void;
 }) {
@@ -197,7 +200,7 @@ function ResponsePanel({
             />
             <button
               type="button"
-              disabled={busy || text === r.student_text}
+              disabled={busy || locked || text === r.student_text}
               onClick={saveText}
               className={`${primaryButton} mt-3 bg-slate-800 hover:bg-slate-700`}
             >
@@ -463,7 +466,7 @@ function ResponsePanel({
             <div className="mt-4 flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={busy || !canAccept}
+                disabled={busy || locked || !canAccept}
                 onClick={() => send("ACCEPT")}
                 className={`${primaryButton} bg-emerald-700 hover:bg-emerald-800`}
               >
@@ -472,7 +475,7 @@ function ResponsePanel({
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || locked}
                 onClick={() => send("MODIFY")}
                 className={`${primaryButton} bg-indigo-700 hover:bg-indigo-800`}
               >
@@ -480,7 +483,7 @@ function ResponsePanel({
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || locked}
                 onClick={() => send("REJECT")}
                 className={`${primaryButton} bg-rose-700 hover:bg-rose-800`}
               >
@@ -576,6 +579,7 @@ export default function ReviewPage({
   const [loadErr, setLoadErr] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [unpublishReason, setUnpublishReason] = useState("");
   // Whether this account may publish here: hidden until known. The server checks again when publishing.
   const [canPublish, setCanPublish] = useState(false);
 
@@ -614,6 +618,22 @@ export default function ReviewPage({
       await load();
     } catch (e) {
       setAlertMsg(e instanceof Error ? e.message : "Publishing failed.");
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function unpublish() {
+    setPublishing(true);
+    setMsg("");
+    setAlertMsg("");
+    try {
+      await wf.unpublish(sid, unpublishReason.trim());
+      setUnpublishReason("");
+      setMsg("Unpublished: the student no longer sees this result. Make the correction, then publish again.");
+      await load();
+    } catch (e) {
+      setAlertMsg(e instanceof Error ? e.message : "Unpublishing failed.");
     } finally {
       setPublishing(false);
     }
@@ -762,6 +782,45 @@ export default function ReviewPage({
         </p>
       )}
 
+      {res?.published && (
+        <div
+          data-testid="published-lock"
+          className="mb-4 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm leading-6 text-emerald-950"
+        >
+          <p className="font-medium">Published: these marks are locked.</p>
+          {canPublish ? (
+            <>
+              <p>
+                To correct them, unpublish with a reason. The student sees no result until you publish again, and
+                the reason is kept in the audit log.
+              </p>
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <label className="min-w-64 flex-1 text-sm font-medium">
+                  Reason for unpublishing
+                  <input
+                    className={`${fieldClass} mt-1 w-full`}
+                    maxLength={500}
+                    value={unpublishReason}
+                    onChange={(e) => setUnpublishReason(e.target.value)}
+                    placeholder="e.g. Q1a was marked against the wrong rubric line"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={publishing || !unpublishReason.trim()}
+                  onClick={unpublish}
+                  className={`${primaryButton} bg-amber-700 hover:bg-amber-800`}
+                >
+                  Unpublish to correct
+                </button>
+              </div>
+            </>
+          ) : (
+            <p>Only someone allowed to publish can unpublish it for a correction.</p>
+          )}
+        </div>
+      )}
+
       {needsConfirmation && sub?.status === "NEEDS_REVIEW" && (
         <div
           role="status"
@@ -817,6 +876,7 @@ export default function ReviewPage({
           key={cur.id + cur.student_text + cur.reviews.length}
           sid={sid}
           r={cur}
+          locked={!!res?.published}
           onDone={() => {
             setMsg("");
             void load();
