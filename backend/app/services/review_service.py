@@ -17,6 +17,37 @@ class ReviewConflictError(ReviewError):
     """Refused because the answer sheet is being processed again (the API answers 409)."""
 
 
+class PublishedResultLockedError(ReviewConflictError):
+    """Refused because the result is published (the API answers 409). Corrections need an explicit unpublish."""
+
+
+PUBLISHED_LOCKED_ERROR = (
+    "This result is published, so its answers and marks are locked. To correct it, unpublish it with a reason, "
+    "make the correction, then publish it again.")
+UNPUBLISH_REASON_MAX = 500
+
+
+def refuse_if_published(db: Session, submission_id) -> None:
+    """Every operation that can change a submission's answers, evaluation or marks calls this AFTER it has taken the
+    submission row (its compare-and-set, or _hold_submission), in the same transaction. Publishing and unpublishing
+    take the same row first, so the published flag read here cannot change before this transaction commits."""
+    published = db.scalar(select(m.AssessmentResult.published).where(m.AssessmentResult.submission_id == submission_id))
+    if published:
+        raise PublishedResultLockedError(PUBLISHED_LOCKED_ERROR)
+
+
+def _hold_submission(db: Session, submission_id) -> None:
+    """Take the submission row (PostgreSQL row lock / SQLite write lock) until commit, without changing it."""
+    held = db.execute(
+        update(m.Submission)
+        .where(m.Submission.id == submission_id)
+        .values(status=m.Submission.status)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if held != 1:
+        raise ReviewError("no result to publish")
+
+
 REVIEW_DURING_PROCESSING_ERROR = (
     "Review not saved: the answer sheet is being processed again right now, which replaces this answer. Wait "
     "until processing finishes, then confirm the OCR, evaluate and review the new answers.")
@@ -87,6 +118,8 @@ def recompute_submission_result(db: Session, submission_id) -> m.AssessmentResul
     if res is None:
         res = m.AssessmentResult(submission_id=submission_id)
         db.add(res)
+    if res.published:  # backstop: callers refuse first (refuse_if_published); a published result never changes
+        raise PublishedResultLockedError(PUBLISHED_LOCKED_ERROR)
     res.ai_total, res.max_total = ai_total, max_total
     res.final_total = round(sum(r["final_marks"] for r in rows), 4) if all_reviewed else None
     res.overall_confidence = min((r["overall_confidence"] for r in rows), default=0.0)
@@ -131,6 +164,7 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
     if not 0 <= final <= cap + 1e-9:
         raise ReviewError(f"final_marks must be between 0 and {cap:g}")
     _hold_submission_unless_processing(db, resp.submission_id)
+    refuse_if_published(db, resp.submission_id)
     review = m.HumanReview(response_id=resp.id, reviewer=str(reviewer), reviewer_user_id=audit.user_id_of(reviewer),
                            action=action, ai_marks=ai, final_marks=final, comment=comment.strip())
     db.add(review)
@@ -141,12 +175,55 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
     return review
 
 
+def _current_result(db: Session, submission_id) -> Optional[m.AssessmentResult]:
+    """Read after _hold_submission: populate_existing so the values are the committed ones, not a stale copy."""
+    return db.execute(select(m.AssessmentResult).where(m.AssessmentResult.submission_id == submission_id)
+                      .execution_options(populate_existing=True)).scalar_one_or_none()
+
+
+def _last_unpublish(db: Session, res: m.AssessmentResult) -> Optional[m.AuditLog]:
+    return (db.query(m.AuditLog).filter_by(entity="assessment_result", entity_id=str(res.id), action="result.unpublished")
+            .order_by(m.AuditLog.created_at.desc()).first())
+
+
 def publish_result(db: Session, submission_id, *, reviewer: str) -> m.AssessmentResult:
-    res = db.query(m.AssessmentResult).filter_by(submission_id=submission_id).first()
+    """Make the final marks visible to the student. Publishing an already published result changes nothing and
+    records nothing. A result that was unpublished for a correction is recorded as result.republished, with the total
+    it had when it was unpublished."""
+    _hold_submission(db, submission_id)
+    res = _current_result(db, submission_id)
     if res is None:
         raise ReviewError("no result to publish")
+    if res.published:
+        return res
+    status = db.scalar(select(m.Submission.status).where(m.Submission.id == submission_id))
+    if status in ("PROCESSING", "EVALUATING"):
+        raise ReviewConflictError("The answer sheet is being processed or evaluated right now; publish when it ends.")
     if res.status != "FINAL":
         raise ReviewError("every question must be reviewed by faculty before publishing")
     res.published = True
-    audit.log(db, reviewer, "result.published", "assessment_result", res.id, {"final_total": res.final_total})
+    previous = _last_unpublish(db, res)
+    if previous is None:
+        audit.log(db, reviewer, "result.published", "assessment_result", res.id, {"final_total": res.final_total})
+    else:
+        audit.log(db, reviewer, "result.republished", "assessment_result", res.id,
+                  {"final_total": res.final_total, "final_total_when_unpublished": (previous.payload or {}).get("final_total")})
+    return res
+
+
+def unpublish_result(db: Session, submission_id, *, reviewer: str, reason: str) -> m.AssessmentResult:
+    """Withdraw a published result so it can be corrected: the student no longer sees it until it is published again.
+    Reviews and marks are kept exactly as they are; the reason and the total at this moment go to the audit log."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ReviewError("a reason is required to unpublish a result")
+    if len(reason) > UNPUBLISH_REASON_MAX:
+        raise ReviewError(f"the reason must be at most {UNPUBLISH_REASON_MAX} characters")
+    _hold_submission(db, submission_id)
+    res = _current_result(db, submission_id)
+    if res is None or not res.published:
+        raise ReviewError("this result is not published")
+    res.published = False
+    audit.log(db, reviewer, "result.unpublished", "assessment_result", res.id,
+              {"final_total": res.final_total, "reason": reason})
     return res

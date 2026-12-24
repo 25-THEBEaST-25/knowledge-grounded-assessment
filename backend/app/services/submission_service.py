@@ -180,6 +180,7 @@ def claim_processing(db: Session, submission_id, *, force: bool = False) -> bool
             raise ReviewedSubmissionError(REVIEWED_REPROCESS_ERROR)
         raise SubmissionBusyError("The submission changed while processing was starting. Nothing was changed; "
                                   "reload the page and try again.")
+    review_service.refuse_if_published(db, sub.id)  # the row is ours now: a published sheet is never re-extracted
     # Checked after the update: the row is now ours (PostgreSQL row lock / SQLite write lock), and a review
     # committed before it is visible to this new statement. A review arriving later sees PROCESSING and is refused.
     if _has_reviews(db, sub.id):
@@ -289,6 +290,7 @@ def correct_response_text(db: Session, response_id, text: str, actor: str) -> m.
     if unclaimed != 1:
         _refuse_correction_if_busy(db.scalar(select(m.Submission.status).where(m.Submission.id == r.submission_id)))
         raise SubmissionBusyError("The submission changed while saving the correction; reload and try again.")
+    review_service.refuse_if_published(db, r.submission_id)
 
     audit.log(
         db,
@@ -353,6 +355,7 @@ def confirm_ocr_review(db: Session, submission_id, actor: str) -> m.Submission:
     if not confirmed:
         _refuse_confirmation(sub.status)
         raise SubmissionBusyError("The submission changed while confirming; reload and try again.")
+    review_service.refuse_if_published(db, sub.id)
     audit.log(
         db,
         actor,
@@ -400,6 +403,7 @@ def claim_evaluation(db: Session, submission_id) -> None:
         ensure_ready_for_evaluation(sub)
         raise EvaluationInProgressError(EVALUATION_ALREADY_RUNNING_ERROR if sub.status == EVALUATING
                                         else "The submission changed while evaluation was starting; try again.")
+    review_service.refuse_if_published(db, sub.id)  # the claim holds the row: publishing waits for it, or came first
 
 
 def evaluate_submission(session_factory, submission_id, *, llm=None, force: bool = False, actor: str = "system") -> Dict:
@@ -489,8 +493,12 @@ def release_interrupted_evaluations(session_factory) -> int:
     with session_factory() as db:
         stuck = db.query(m.Submission).filter_by(status=EVALUATING).all()
         for sub in stuck:
-            sub.status = "NEEDS_REVIEW"  # recompute sets the real status
-            review_service.recompute_submission_result(db, sub.id)
+            res = db.query(m.AssessmentResult).filter_by(submission_id=sub.id).first()
+            if res is not None and res.published:  # published marks are locked: release the claim, change nothing
+                sub.status = "FINAL"
+            else:
+                sub.status = "NEEDS_REVIEW"  # recompute sets the real status
+                review_service.recompute_submission_result(db, sub.id)
             audit.log(db, "system", "submission.evaluation_interrupted", "submission", sub.id, {})
         db.commit()
         return len(stuck)

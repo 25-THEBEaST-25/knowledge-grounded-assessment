@@ -255,7 +255,8 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/submissions/{id}/page/{n}` | Answer-sheet page image |
 | PATCH | `/responses/{rid}/text` | Correct OCR text (resets OCR confirmation) |
 | POST | `/responses/{rid}/review` | `ACCEPT` / `MODIFY` / `REJECT` with `final_marks` and `comment` |
-| POST | `/submissions/{id}/publish` | Publish a fully reviewed result |
+| POST | `/submissions/{id}/publish` | Publish a fully reviewed result (again after an unpublish: `result.republished`). A published result is locked: changes get 409 |
+| POST | `/submissions/{id}/unpublish` | `{"reason"}`: withdraw a published result for a correction (owner, or a grader allowed to publish); audited |
 | GET | `/assessments/{id}/dashboard` | Per-assessment summary |
 | GET | `/assessments/{id}/audit` | Audit trail (`?limit=`, max 1000) |
 | GET | `/students/me/results` | Student: published results only |

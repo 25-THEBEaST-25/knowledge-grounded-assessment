@@ -322,9 +322,25 @@ def review(response_id: str, body: ReviewIn, db: Session = Depends(get_db), who:
 
 @router.post("/submissions/{submission_id}/publish")
 def publish(submission_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    """Publish, or publish again after an unpublish (recorded as result.republished)."""
     _wrap(review_service.publish_result, db, _sub(db, who, submission_id, PUBLISH).id, reviewer=who.actor)
     db.commit()
     return {"published": True}
+
+
+class UnpublishIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=review_service.UNPUBLISH_REASON_MAX)
+
+
+@router.post("/submissions/{submission_id}/unpublish")
+def unpublish(submission_id: str, body: UnpublishIn, db: Session = Depends(get_db),
+              who: Caller = Depends(access.staff)):
+    """Withdraw a published result for a correction. Same permission as publishing (the owner, or a grader allowed to
+    publish). The student sees no result until it is published again; reviews and marks are kept."""
+    _wrap(review_service.unpublish_result, db, _sub(db, who, submission_id, PUBLISH).id, reviewer=who.actor,
+          reason=body.reason)
+    db.commit()
+    return {"published": False}
 
 
 @router.get("/assessments/{assessment_id}/dashboard")

@@ -273,7 +273,7 @@ inputs were the same, and faculty decide every mark.
 - `audit_logs` records every state change, including `assessment.created`, `document.uploaded`, `subquestion.edited`,
   `assessment.approved`, `submission.uploaded`, `submission.extracted`, `submission.failed`, `response.text_corrected`
   (with the previous text), `submission.ocr_review_confirmed`, `plan.created`, `response.scored`, `review.accept`,
-  `review.modify`, `review.reject` and `result.published`. View them with `GET /assessments/{id}/audit`.
+  `review.modify`, `review.reject`, `result.published`, `result.unpublished` and `result.republished`. View them with `GET /assessments/{id}/audit`.
 
 The review page shows the page image, extracted text, each criterion with its evidence and status, the
 retrieved sources with document type and score, OCR, mapping and evaluator confidence, the review reasons, and
@@ -299,8 +299,23 @@ submission totals. When every answer has been reviewed, the result becomes `FINA
 
 ## Publishing and student result access
 
-`POST /submissions/{id}/publish` is refused unless the result is `FINAL` (every answer reviewed). Publishing sets
-`assessment_results.published = true` and writes a `result.published` audit row.
+`POST /submissions/{id}/publish` is refused unless the result is `FINAL` (every answer reviewed), and while the sheet
+is being processed or evaluated. Publishing sets `assessment_results.published = true` and writes a `result.published`
+audit row. Publishing an already published result changes and records nothing.
+
+**A published result is locked.** Every change to its answers or marks is refused with 409: reviews (accept, modify,
+reject), OCR text corrections, OCR confirmation, re-evaluation and re-extraction. The check is in the services, after
+the submission row is taken, so it holds for every route and cannot race with publishing.
+
+**Corrections** go through an explicit unpublish:
+
+1. `POST /submissions/{id}/unpublish` with `{"reason": "..."}` (required, at most 500 characters). Same permission as
+   publishing: the owner, or a grader allowed to publish. It writes `result.unpublished` with the reason and the total
+   at that moment. Reviews and marks are kept as they are.
+2. The student now sees no result for it (not the old one, not a partial correction).
+3. Faculty correct it as usual (review again; the earlier reviews stay in the history).
+4. `POST /submissions/{id}/publish` again. It writes `result.republished` with the new total and the total when it
+   was unpublished. Only then does the student see the corrected marks.
 
 `GET /students/me/results` returns, for the student record linked to the signed-in account, only published results:
 

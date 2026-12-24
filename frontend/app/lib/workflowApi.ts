@@ -154,6 +154,8 @@ export const wf = {
   review: (rid: string, b: { action: string; final_marks?: number; comment?: string }) => call<ResponseView>(`/responses/${rid}/review`, json(b)),
   correctText: (rid: string, text: string) => call(`/responses/${rid}/text`, { ...json({ text }), method: "PATCH" }),
   publish: (sid: string) => call(`/submissions/${sid}/publish`, { method: "POST" }),
+  /** Withdraw a published result for a correction; the reason is recorded in the audit log. */
+  unpublish: (sid: string, reason: string) => call(`/submissions/${sid}/unpublish`, json({ reason })),
   pageUrl: async (sid: string, page: number): Promise<string> => {
     const res = await authedFetch(`/submissions/${sid}/page/${page}`);
     if (!res.ok) throw new WorkflowError(res.status, "Could not load the answer-sheet page.");
