@@ -305,7 +305,8 @@ audit row. Publishing an already published result changes and records nothing.
 
 **A published result is locked.** Every change to its answers or marks is refused with 409: reviews (accept, modify,
 reject), OCR text corrections, re-evaluation and re-extraction. (OCR confirmation of a fully reviewed sheet was already
-refused, with 422.) The question text and materials are not part of the lock: see the deployment audit's follow-ups. The check is in the services, after
+refused, with 422.) The question text and other materials are not part of the lock: editing a subquestion or uploading
+a new question paper still changes the question text a student sees next to a published result. The check is in the services, after
 the submission row is taken, so it holds for every route and cannot race with publishing.
 
 **Corrections** go through an explicit unpublish:
