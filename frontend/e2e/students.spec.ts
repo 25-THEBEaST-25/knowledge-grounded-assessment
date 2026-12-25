@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import {
-  answerSheet, approvedAssessment, GOOD_ANSWERS, registerHere, signInFaculty, signInStudent, test, textFile, unique,
+  answerSheet, API_URL, approvedAssessment, csrf, GOOD_ANSWERS, registerHere, signInFaculty, signInStudent, test, textFile, unique,
 } from "./support";
 
 test("an owner opens an assessment to students, who see it and upload their own sheet once", async ({ page, request, browser }) => {
@@ -62,4 +62,40 @@ test("a student not on the roster cannot open the assessment", async ({ page, re
   await expect(outsider.locator('main [role="alert"]')).toContainText("not found");
   await outsider.goto("/student");
   await expect(outsider.getByText("No assessments yet")).toBeVisible();
+});
+
+test("an answer to a question corrected meanwhile is refused until the student has seen the correction", async ({ page, request, browser }) => {
+  await signInFaculty(page, "Dr. Version");
+  const { id } = await approvedAssessment(request);
+  const roll = unique("R");
+  const owner = async (method: "PATCH" | "POST", path: string, data?: object) => {
+    const res = await request.fetch(`${API_URL}/assessments/${id}${path}`, { method, headers: await csrf(request), data });
+    expect(res.ok(), `${path}: ${await res.text()}`).toBeTruthy();
+  };
+  await owner("POST", "/students", { students: [{ roll_no: roll }] });
+  await owner("PATCH", "/student-access", { questions_visible: true, student_uploads_open: true });
+
+  const student = await (await browser.newContext()).newPage();
+  await signInStudent(student, roll);
+  await student.goto(`/student/assessments/${id}`);
+  await expect(student.getByTestId("questions")).toContainText("handshake");
+
+  // Nobody has submitted yet, so the owner may still correct the question: hide, edit, approve, show.
+  const { items } = await (await request.get(`${API_URL}/assessments/${id}`)).json();
+  await owner("PATCH", "/student-access", { questions_visible: false });
+  await owner("PATCH", `/subquestions/${items[0].id}`, { text: "Explain how TCP closes a connection." });
+  await owner("POST", "/approve");
+  await owner("PATCH", "/student-access", { questions_visible: true });
+
+  const submit = async () => {
+    await student.getByLabel("Answer sheet file").setInputFiles(answerSheet(GOOD_ANSWERS));
+    await student.getByRole("button", { name: "Submit answer sheet" }).click();
+  };
+  await submit();
+  await expect(student.locator('main [role="alert"]')).toContainText("The questions have changed since you opened this page");
+  await student.reload();
+  await expect(student.getByTestId("questions")).toContainText("Explain how TCP closes a connection.");
+  await expect(student.getByTestId("my-submissions")).toHaveCount(0);
+  await submit();
+  await expect(student.getByRole("status")).toContainText("was received");
 });

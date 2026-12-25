@@ -12,7 +12,10 @@ lock. Question.approved is set at the first approval and never cleared.
 Hiding the questions or unpublishing withdraws content so that it can be corrected, until students have answered it:
 once questions were shown and the assessment has an answer sheet, they stay locked for good, hidden or not. Otherwise
 a student's answer, and its mark, would stand under a question the student was never asked."""
+import hashlib
+import json
 from dataclasses import dataclass, replace
+from typing import Dict, List
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -58,6 +61,39 @@ class ContentLock:
         raise PublishedContentLockedError(
             f"This assessment is published ({' and '.join(why)}), so {what} cannot be changed. Nothing was changed. "
             f"To correct it, first {' and '.join(how)}.")
+
+
+def questions(db: Session, assessment_id) -> List[m.SubQuestion]:
+    return (db.query(m.SubQuestion).join(m.Question, m.SubQuestion.question_id == m.Question.id)
+            .filter(m.Question.assessment_id == assessment_id).all())
+
+
+def questions_version(rows: List[m.SubQuestion]) -> str:
+    """Identifies exactly what students read: question ids, text and maximum marks. Computed, not stored, so the same
+    questions always have the same version. Counts every question an approval includes (approve_assessment), approved
+    or not, so a model answer waiting for approval does not change it."""
+    read = sorted([sq.full_id, sq.text, sq.max_marks] for sq in rows
+                  if sq.text.strip() and sq.model_answer is not None)
+    return hashlib.sha256(json.dumps(read).encode()).hexdigest()
+
+
+def shown_now(db: Session, a: m.Assessment) -> Dict:
+    """For the audit row of a change that may have shown the questions: their version, if students see them now. They
+    are locked while shown, so it is also the version students last saw once they are hidden."""
+    if a.questions_visible and a.status == "MATERIALS_APPROVED":
+        return {"questions_version": questions_version(questions(db, a.id))}
+    return {}
+
+
+def version_last_shown(db: Session, assessment_id) -> str | None:
+    """None if they were never shown, or only before versions were recorded."""
+    for payload in db.scalars(select(m.AuditLog.payload).where(
+            m.AuditLog.entity == "assessment", m.AuditLog.entity_id == str(assessment_id),
+            m.AuditLog.action.in_(("assessment.approved", "assessment.student_access_changed")),
+    ).order_by(m.AuditLog.created_at.desc())):
+        if "questions_version" in (payload or {}):
+            return payload["questions_version"]
+    return None
 
 
 def _ever_shown(db: Session, assessment_id) -> bool:

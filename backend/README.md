@@ -262,7 +262,7 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/students/me/results` | Student: published results only |
 | GET | `/students/me/assessments` | Student: assigned assessments (roster or a submission), upload state, own submissions in plain words |
 | GET | `/students/me/assessments/{id}` | Student: instructions, and the approved questions with maximum marks when the owner shows them; 404 if not assigned |
-| POST | `/students/me/assessments/{id}/submissions` | Student: upload their own sheet (`file`), once, while uploads are open; OCR then runs in the background |
+| POST | `/students/me/assessments/{id}/submissions` | Student: upload their own sheet (`file`), once, while uploads are open; OCR then runs in the background. `questions_version`: as returned by the assignment (empty if it showed no questions); 409 if the questions have changed since |
 | GET | `/assessments/{id}/students` | Roster: roll number, name, account?, sheet? (faculty members) |
 | POST | `/assessments/{id}/students` | `{"students": [{"roll_no", "name"?}]}`: add to the roster (owners; up to 500) |
 | DELETE | `/assessments/{id}/students/{roll_no}` | Remove from the roster; a submitted sheet stays (owners) |

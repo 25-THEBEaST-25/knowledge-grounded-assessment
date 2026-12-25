@@ -357,8 +357,20 @@ and uploading the identical file again is still ignored as a duplicate. The titl
 
 **To correct a question before anyone has answered it**, stop showing the questions, edit, approve and show them again.
 
+A student may have the page open meanwhile. An answer sheet is accepted only for the questions its student was shown:
+the assignment names their version (`questions_version`), the upload sends it back, and a sheet for an older version is
+refused (409, nothing stored, the one upload not used up). The student reloads, checks the answers against the corrected
+questions and submits again. If corrected questions are still hidden, sheets are refused until they are shown. Hiding
+unchanged questions, for example when an exam ends, refuses nobody.
+
 **After students have answered shown questions they cannot be corrected**: the answers and marks would stand under a
-question nobody was asked. If a question was wrong, decide the affected marks in the faculty review, with a comment.
+question nobody was asked, so the question stays as it was asked. If it was wrong, correct the marks instead:
+
+1. If the result is published, unpublish it with a reason (`result.unpublished`). The student sees no result meanwhile.
+2. Review the affected answers again (`MODIFY` with a comment that names the mistake). Earlier reviews stay in the history.
+3. Publish again (`result.republished`, with the old and the new total). The student sees the comment and the new marks.
+
+To ask a corrected question, create a new assessment.
 
 **Questions that were never shown** (a paper exam whose sheets faculty upload) are faculty's transcription, so they
 stay correctable after sheets arrive. Once a result is published, unpublish every published result first, each with a

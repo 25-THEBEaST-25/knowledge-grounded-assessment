@@ -349,6 +349,7 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
             ) from exc
 
     content_lock.hold(db, assessment.id)  # no question changes between reading it here and showing it to students
+    db.refresh(assessment)  # an edit it waited for returned it to DRAFT; a stale status would leave it there
     rows = review_status(db, assessment.id)
     approved, blocked = 0, []
     for row in rows:
@@ -413,5 +414,6 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
     index = rag_service.index_assessment(db, assessment, rag_service.get_rag(), lambda d: ref_texts[d.id])
     for d in db.query(m.Document).filter_by(assessment_id=assessment.id):
         d.index_status = index["status"]
-    audit.log(db, actor, "assessment.approved", "assessment", assessment.id, {"approved": approved, "rag": index["status"]})
+    audit.log(db, actor, "assessment.approved", "assessment", assessment.id,
+              {"approved": approved, "rag": index["status"], **content_lock.shown_now(db, assessment)})
     return {"approved_items": approved, "issues": blocked, "rag": index}
