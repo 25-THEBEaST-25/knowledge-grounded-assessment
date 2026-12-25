@@ -20,6 +20,7 @@ import { Badge } from "../../../components/ui/Badge";
 import {
   wf,
   type AssessmentDetail,
+  type ContentLock,
   type Criterion,
   type Dashboard,
   type Item,
@@ -43,10 +44,12 @@ const fileInputClass =
 interface ItemProps {
   id: string;
   item: Item;
+  lock: ContentLock;
   onSaved: () => void;
 }
 
-function ItemFields({ id, item, onSaved }: ItemProps) {
+function ItemFields({ id, item, lock, onSaved }: ItemProps) {
+  const locked = lock.questions_shown || lock.results_published;
   const [text, setText] = useState(item.text);
   const [marks, setMarks] = useState(item.max_marks?.toString() ?? "");
   const [answer, setAnswer] = useState(item.model_answer ?? "");
@@ -82,6 +85,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
         <textarea
           rows={2}
           className={inputClass}
+          disabled={locked}
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
@@ -93,6 +97,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
           type="number"
           min="0"
           className={`${inputClass} mt-1 w-32`}
+          disabled={locked}
           value={marks}
           onChange={(e) => setMarks(e.target.value)}
         />
@@ -108,7 +113,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
         />
       </label>
 
-      <div>
+      <fieldset disabled={lock.results_published}>
         <p className="text-sm font-medium text-slate-700">
           Rubric criteria{" "}
           {crit.length === 0 && (
@@ -173,7 +178,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
         >
           + Add criterion
         </button>
-      </div>
+      </fieldset>
 
       {err && <p className="text-sm text-rose-600">{err}</p>}
 
@@ -189,7 +194,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
   );
 }
 
-function ItemEditor({ id, item, onSaved }: ItemProps) {
+function ItemEditor({ id, item, lock, onSaved }: ItemProps) {
   return (
     <details className="rounded-xl border border-slate-200 bg-white p-3">
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium text-slate-800">
@@ -210,6 +215,7 @@ function ItemEditor({ id, item, onSaved }: ItemProps) {
         key={JSON.stringify([item.text, item.max_marks, item.model_answer, item.rubric])}
         id={id}
         item={item}
+        lock={lock}
         onSaved={onSaved}
       />
     </details>
@@ -273,6 +279,8 @@ export default function AssessmentHub({
 
   const approved = detail?.status === "MATERIALS_APPROVED";
   const manage = detail?.can_manage ?? false;
+  const resultsPublished = detail?.content_lock.results_published ?? false;
+  const contentLocked = resultsPublished || (detail?.content_lock.questions_shown ?? false);
 
   return (
     <AppShell
@@ -291,7 +299,18 @@ export default function AssessmentHub({
       <SessionBar role="faculty" />
 
       {detail && <TeamCard assessmentId={id} owner={detail.my_role === "owner"} canPublish={detail.can_publish} />}
-      {detail && <StudentsCard assessmentId={id} owner={detail.my_role === "owner"} />}
+      {detail && <StudentsCard assessmentId={id} owner={detail.my_role === "owner"} lock={detail.content_lock} onSaved={() => void load()} />}
+
+      {detail && contentLocked && (
+        <p role="note" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="content-lock">
+          <b>Published: the questions are locked.</b> Students have been shown them, so their text, maximum marks and
+          the instructions cannot be changed{detail.content_lock.results_published ? ", nor the rubric" : ""}. To correct
+          them, first {[
+            detail.content_lock.results_published && "unpublish every published result",
+            detail.content_lock.questions_shown && "stop showing the questions to students",
+          ].filter(Boolean).join(" and ")}.
+        </p>
+      )}
 
       {detail && !detail.can_manage && (
         <p role="note" className="mb-4 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-600" data-testid="grader-note">
@@ -342,7 +361,8 @@ export default function AssessmentHub({
                   id={`file-${kind}`}
                   type="file"
                   accept=".pdf,.docx,.txt"
-                  disabled={!!busy || !manage}
+                  disabled={!!busy || !manage || (kind === "question_paper" && contentLocked)
+                    || (kind === "rubric" && resultsPublished)}
                   className={fileInputClass}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
@@ -438,6 +458,7 @@ export default function AssessmentHub({
                 key={item.id}
                 id={id}
                 item={item}
+                lock={detail.content_lock}
                 onSaved={load}
               />
             ))}
