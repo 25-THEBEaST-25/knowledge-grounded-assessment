@@ -99,3 +99,64 @@ test("an answer to a question corrected meanwhile is refused until the student h
   await submit();
   await expect(student.getByRole("status")).toContainText("was received");
 });
+
+test("answers to instructions changed meanwhile are refused until the student has seen the change", async ({ page, request, browser }) => {
+  await signInFaculty(page, "Dr. Instruct");
+  const { id } = await approvedAssessment(request);
+  const roll = unique("R");
+  const owner = async (method: "PATCH" | "POST", path: string, data: object) => {
+    const res = await request.fetch(`${API_URL}/assessments/${id}${path}`, { method, headers: await csrf(request), data });
+    expect(res.ok(), `${path}: ${await res.text()}`).toBeTruthy();
+  };
+  await owner("POST", "/students", { students: [{ roll_no: roll }] });
+  await owner("PATCH", "/student-access", { student_uploads_open: true, instructions: "Answer any two." });
+
+  const student = await (await browser.newContext()).newPage();
+  await signInStudent(student, roll);
+  await student.goto(`/student/assessments/${id}`);
+  await expect(student.getByText("Answer any two.")).toBeVisible();
+  await owner("PATCH", "/student-access", { instructions: "Answer all questions." });
+
+  const submit = async () => {
+    await student.getByLabel("Answer sheet file").setInputFiles(answerSheet(GOOD_ANSWERS));
+    await student.getByRole("button", { name: "Submit answer sheet" }).click();
+  };
+  await submit();
+  await expect(student.locator('main [role="alert"]')).toContainText("The instructions have changed since you opened this page");
+  await student.reload();
+  await expect(student.getByText("Answer all questions.")).toBeVisible();
+  await submit();
+  await expect(student.getByRole("status")).toContainText("was received");
+});
+
+test("faculty confirm each sheet uploaded after students had seen other questions", async ({ page, request }) => {
+  await signInFaculty(page, "Dr. Confirm");
+  const { id } = await approvedAssessment(request);
+  const owner = async (method: "PATCH" | "POST", path: string, data?: object) => {
+    const res = await request.fetch(`${API_URL}/assessments/${id}${path}`, { method, headers: await csrf(request), data });
+    expect(res.ok(), `${path}: ${await res.text()}`).toBeTruthy();
+  };
+  const sheet = page.getByLabel("Choose answer sheet");
+  const confirm = page.getByLabel(/written for the questions as they are now/);
+
+  await page.goto(`/faculty/workflow/${id}`);
+  await page.getByLabel("Student roll number").fill(unique("R"));
+  await expect(sheet).toBeEnabled();
+  await expect(confirm).toHaveCount(0);
+
+  const { items } = await (await request.get(`${API_URL}/assessments/${id}`)).json();
+  await owner("PATCH", "/student-access", { questions_visible: true });
+  await owner("PATCH", "/student-access", { questions_visible: false });
+  await owner("PATCH", `/subquestions/${items[0].id}`, { text: "Explain how TCP closes a connection." });
+  await owner("POST", "/approve");
+
+  await page.reload();
+  const roll = unique("R");
+  await page.getByLabel("Student roll number").fill(roll);
+  await expect(confirm).toBeVisible();
+  await expect(sheet).toBeDisabled();
+  await confirm.check();
+  await sheet.setInputFiles(answerSheet(GOOD_ANSWERS));
+  await expect(page.getByRole("listitem").filter({ hasText: roll }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(confirm).not.toBeChecked(); // the next sheet is confirmed by itself
+});

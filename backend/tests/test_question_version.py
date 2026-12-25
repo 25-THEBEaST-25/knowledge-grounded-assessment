@@ -9,11 +9,11 @@ import pytest
 
 from backend.app.db import models as m
 from backend.app.db.session import new_session
-from backend.app.services import materials_service, student_portal
+from backend.app.services import content_lock, materials_service, student_portal
 from backend.tests.account_helpers import client, csrf, db_engine, fast_hashing, login, make_user  # noqa: F401
 from backend.tests.assessment_helpers import png
 from backend.tests.test_assessment_access import world  # noqa: F401
-from backend.tests.test_content_lock import aid, edit, graded, items, locked, show_questions, without_sheets
+from backend.tests.test_content_lock import aid, edit, faculty_upload, graded, items, locked, show_questions, without_sheets
 from backend.tests.test_student_portal import access
 
 
@@ -24,8 +24,8 @@ def opened(w, who="sam") -> dict:
     return r.json()
 
 
-def submit(w, version, who="sam", seed=70):
-    data = {} if version is None else {"questions_version": version}
+def submit(w, version, who="sam", seed=70, instructions=None):
+    data = {k: v for k, v in (("questions_version", version), ("instructions_version", instructions)) if v is not None}
     return w[who].post(f"/students/me/assessments/{aid(w)}/submissions", data=data,
                        files={"file": ("mine.png", png(seed))})
 
@@ -232,3 +232,166 @@ def test_a_correction_during_a_submission_waits_and_is_refused(open_):
         assert pending.result(timeout=20).status_code == 200  # hiding is allowed, and lifts nothing
     locked(w["alice"].request("PATCH", f"/assessments/{aid(w)}/subquestions/{sq}", json={"text": "Slipped in"}))
     assert sheets(w) == 1
+
+
+def test_the_version_is_the_same_in_every_process_and_release():
+    """Pages stay open across a restart or an update. If this value has to change, every open page is refused once."""
+    rows = [m.SubQuestion(full_id=i, text=t, max_marks=n, model_answer=m.ModelAnswer(text="-"))
+            for i, t, n in (("Q1b", "Second \u2013 part?", 2.5), ("Q1a", "First part?", 4.0))]
+    assert content_lock.questions_version(rows) == content_lock.questions_version(rows[::-1]) == (
+        "8093c398fafb0a7f53a09874a80ade053d740640de99acac6b0c5f42242d5299")
+
+
+# ---------- instructions ----------
+@pytest.fixture(params=["questions not shown", "questions shown"])
+def instructed(world, request):
+    """Uploads open, with instructions; faculty change them as they may in that state."""
+    w = without_sheets(world)
+    shown = request.param == "questions shown"
+    assert access(w["alice"], aid(w), student_uploads_open=True, instructions="Answer any two.",
+                  questions_visible=shown).status_code == 200
+
+    def change(text):
+        if shown:
+            locked(access(w["alice"], aid(w), instructions=text))  # not under the students' eyes
+            hide(w)
+        assert access(w["alice"], aid(w), instructions=text, questions_visible=shown).status_code == 200
+    return w, change
+
+
+def test_answers_to_older_instructions_are_refused_until_reloaded(instructed):
+    w, change = instructed
+    page = opened(w)
+    change("Answer all questions.")
+    for seen in (page["instructions_version"], None, "made up"):
+        stale(submit(w, page["questions_version"], instructions=seen), "instructions have changed since you opened")
+    assert sheets(w) == 0
+    page = opened(w)
+    assert page["instructions"] == "Answer all questions." and page["can_upload"] is True
+    assert submit(w, page["questions_version"], instructions=page["instructions_version"]).status_code == 201
+
+
+def test_removed_and_added_instructions_count_as_changes(instructed):
+    w, change = instructed
+    page = opened(w)
+    change("")
+    assert opened(w)["instructions_version"] is None
+    stale(submit(w, page["questions_version"], instructions=page["instructions_version"]), "instructions have changed")
+    page = opened(w)
+    change("Upload by 5 pm.")
+    stale(submit(w, page["questions_version"], instructions=None), "instructions have changed")
+
+
+def test_administrative_changes_do_not_refuse_an_open_page(instructed):
+    w, _ = instructed
+    page = opened(w)
+    for body in ({"uploads_close_at": "2099-01-01T10:00:00+00:00"}, {"student_uploads_open": False},
+                 {"student_uploads_open": True}, {"instructions": "  Answer any two. "}):  # the same instructions
+        assert access(w["alice"], aid(w), **body).status_code == 200
+    assert w["alice"].post(f"/assessments/{aid(w)}/students", json={"students": [{"roll_no": "R050"}]}).status_code == 200
+    assert submit(w, page["questions_version"], instructions=page["instructions_version"]).status_code == 201
+
+
+def test_a_submission_during_a_change_of_instructions_waits_and_is_refused(world):
+    w = without_sheets(world)
+    assert access(w["alice"], aid(w), student_uploads_open=True, instructions="Answer any two.").status_code == 200
+    page = opened(w)
+    with ThreadPoolExecutor(1) as pool, new_session() as db:
+        student_portal.update_access(db, db.get(m.Assessment, uuid.UUID(aid(w))), "Alice", {"instructions": "Answer all."})
+        pending = pool.submit(submit, w, None, instructions=page["instructions_version"])
+        try:
+            with pytest.raises(TimeoutError):
+                pending.result(timeout=1)
+        finally:
+            db.commit()
+        stale(pending.result(timeout=20), "instructions have changed")
+    assert sheets(w) == 0
+
+
+# ---------- sheets faculty upload ----------
+def confirmed_upload(w, roll="R001", seed=80, who="alice", confirm="true"):
+    return w[who].post(f"/assessments/{aid(w)}/submissions",
+                       data={"roll_no": roll, "student_name": "Student", "answers_current_questions": confirm},
+                       files={"file": ("sheet.png", png(seed))})
+
+
+def needs_confirmation(w):
+    return w["alice"].get(f"/assessments/{aid(w)}").json()["questions_changed_since_shown"]
+
+
+def test_a_paper_exam_needs_no_confirmation(world):
+    """Never shown: corrected before and after sheets arrive, as faculty's own transcription."""
+    w = without_sheets(world)
+    for seed, text in ((81, "First transcription"), (82, "Second transcription")):
+        assert edit(w, text=text).status_code == 200
+        approve(w)
+        assert needs_confirmation(w) is False
+        assert faculty_upload(w, seed).status_code == 201
+
+
+def test_unchanged_questions_need_no_confirmation(open_):
+    w = open_
+    assert faculty_upload(w, 81).status_code == 201
+    hide(w)
+    assert edit(w, model_answer="Better.").status_code == 200  # students never saw it
+    approve(w)
+    assert needs_confirmation(w) is False
+    assert faculty_upload(w, 82).status_code == 201
+
+
+@pytest.mark.parametrize("shown_again", [True, False])
+def test_a_sheet_after_a_correction_needs_the_uploader_to_confirm_it(open_, shown_again):
+    w = open_
+    marks = graded()
+    hide(w)
+    assert edit(w, text="A corrected question").status_code == 200
+    approve(w)
+    if shown_again:
+        show_questions(w)
+    assert needs_confirmation(w) is True
+    for r in (faculty_upload(w), confirmed_upload(w, confirm="false")):
+        stale(r, "changed after students had seen them")
+    assert sheets(w) == 0 and graded() == marks
+    for who, code in (("bob", 404), ("admin", 404), ("sam", 403)):
+        assert confirmed_upload(w, who=who).status_code == code, who
+
+    r = confirmed_upload(w)
+    assert r.status_code == 201
+    stale(faculty_upload(w, 83), "changed after students had seen them")  # each sheet by itself
+    with new_session() as db:
+        [row] = db.query(m.AuditLog).filter_by(action="submission.uploaded", entity_id=r.json()["submission_id"])
+        assert row.payload["answers_current_questions"] is True and row.actor_user_id == w["ids"]["alice"]
+    locked(edit(w, text="Again?"))  # answered now, for good
+
+
+def test_going_back_to_the_first_wording_still_needs_confirmation(open_):
+    w = open_
+    original = items(w)[0]["text"]
+    for text in ("Second wording", original):
+        hide(w)
+        assert edit(w, text=text).status_code == 200
+        approve(w)
+        show_questions(w)
+    stale(faculty_upload(w), "changed after students had seen them")
+
+
+def test_a_confirmation_does_not_replace_approval(open_):
+    w = open_
+    hide(w)
+    assert edit(w, text="A corrected question").status_code == 200
+    r = confirmed_upload(w)
+    assert r.status_code == 422 and "must be approved" in r.json()["detail"]
+
+
+def test_a_faculty_sheet_during_a_correction_waits_and_needs_confirmation(open_):
+    w = open_
+    with ThreadPoolExecutor(1) as pool, new_session() as db:
+        _correct_in(db, w)
+        pending = pool.submit(faculty_upload, w)
+        try:
+            with pytest.raises(TimeoutError):
+                pending.result(timeout=1)
+        finally:
+            db.commit()
+        stale(pending.result(timeout=20), "changed after students had seen them")
+    assert sheets(w) == 0

@@ -68,6 +68,8 @@ export interface AssessmentDetail {
   /** What this account may do here. The server checks again on every request. */
   my_role: "owner" | "grader" | null; can_publish: boolean; can_manage: boolean;
   content_lock: ContentLock;
+  /** Students were once shown other questions: an answer sheet needs confirmation that it answers the present ones. */
+  questions_changed_since_shown: boolean;
 }
 export interface AssessmentRow {
   id: string; title: string; status: string; subject: string; is_demo: boolean;
@@ -129,6 +131,8 @@ export interface MyAssessment {
   questions?: { id: string; text: string; max_marks: number | null }[];
   /** Names the questions shown, null if none are. Sent back with the answer sheet: 409 if they have changed since. */
   questions_version?: string | null;
+  /** The same for the instructions, null if there are none. */
+  instructions_version?: string | null;
 }
 
 const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
@@ -144,8 +148,9 @@ export const wf = {
   editItem: (id: string, sq: string, b: { text?: string; max_marks?: number; model_answer?: string; criteria?: Criterion[] }) =>
     call(`/assessments/${id}/subquestions/${sq}`, { ...json(b), method: "PATCH" }),
   approve: (id: string) => call<{ approved_items: number; issues: { full_id: string; issues: string[]; note?: string }[]; rag: { status: string; chunks: number; detail?: string } }>(`/assessments/${id}/approve`, { method: "POST" }),
-  submit: (id: string, roll: string, name: string, file: File) => {
+  submit: (id: string, roll: string, name: string, file: File, answersCurrentQuestions = false) => {
     const f = new FormData(); f.append("roll_no", roll); f.append("student_name", name); f.append("file", file);
+    if (answersCurrentQuestions) f.append("answers_current_questions", "true");
     return call<{ submission_id: string; duplicate: boolean }>(`/assessments/${id}/submissions`, { method: "POST", body: f });
   },
   process: (sid: string, force = false) => call(`/submissions/${sid}/process?force=${force}`, { method: "POST" }),
@@ -171,8 +176,10 @@ export const wf = {
   // Students: assigned assessments and their own upload (services/student_portal.py)
   myAssessments: () => call<MyAssessment[]>("/students/me/assessments"),
   myAssessment: (id: string) => call<MyAssessment>(`/students/me/assessments/${id}`),
-  uploadMine: (id: string, file: File, questionsVersion: string | null) => {
-    const f = new FormData(); f.append("file", file); f.append("questions_version", questionsVersion ?? "");
+  uploadMine: (id: string, file: File, seen: Pick<MyAssessment, "questions_version" | "instructions_version">) => {
+    const f = new FormData(); f.append("file", file);
+    f.append("questions_version", seen.questions_version ?? "");
+    f.append("instructions_version", seen.instructions_version ?? "");
     return call<{ submission_id: string; status: string }>(`/students/me/assessments/${id}/submissions`, { method: "POST", body: f });
   },
   // Owners: roster and what students see

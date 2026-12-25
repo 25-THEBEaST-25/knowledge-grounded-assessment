@@ -30,10 +30,10 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!file) return;
+    if (!file || !a) return;
     setBusy(true); setError(""); setDone(false);
     try {
-      await wf.uploadMine(id, file, a?.questions_version ?? null);
+      await wf.uploadMine(id, file, a);
       setDone(true);
       setFile(null);
       await load();

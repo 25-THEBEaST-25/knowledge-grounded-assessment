@@ -63,7 +63,7 @@ def _response(db: Session, who: Caller, response_id: str, action: str) -> m.Stud
 def _wrap(fn, *a, **kw):
     try:
         return fn(*a, **kw)
-    except (mat.RubricInUseError, subs.ReviewedSubmissionError, subs.SubmissionBusyError,
+    except (mat.RubricInUseError, subs.ReviewedSubmissionError, subs.SubmissionBusyError, subs.QuestionsChangedError,
             review_service.ReviewConflictError, content_lock.PublishedContentLockedError) as exc:
         raise HTTPException(409, str(exc))
     except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError) as exc:
@@ -147,6 +147,8 @@ def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Calle
             # why question content is locked, if it is (services/content_lock.py)
             "content_lock": {"questions_shown": lock.questions_shown, "results_published": lock.results_published,
                              "answered": lock.answered},
+            # an answer sheet then needs the uploader's confirmation (upload_submission)
+            "questions_changed_since_shown": content_lock.changed_since_shown(db, a.id),
             "items": mat.review_status(db, a.id),
             "documents": [{"id": str(d.id), "kind": d.kind, "filename": d.filename, "approved": d.approved,
                            "version": d.version, "index_status": d.index_status}
@@ -191,11 +193,15 @@ def approve(assessment_id: str, db: Session = Depends(get_db), who: Caller = Dep
 # ---------- submissions ----------
 @router.post("/assessments/{assessment_id}/submissions", status_code=201)
 def upload_submission(assessment_id: str, roll_no: str = Form(...), student_name: str = Form(""),
-                            file: UploadFile = File(...), db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+                            file: UploadFile = File(...), answers_current_questions: bool = Form(False),
+                            db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    """`answers_current_questions`: confirms that the sheet was written for the questions as they are now. Without it,
+    409 if they were changed after students had seen them."""
     content = file.file.read()
     with _upload_lock:
         out = _wrap(subs.upload_submission, db, _a(db, who, assessment_id, MANAGE), roll_no=roll_no, student_name=student_name,
-                    filename=file.filename or "upload", content=content, actor=who.actor, submitted_by=who.user.id)
+                    filename=file.filename or "upload", content=content, actor=who.actor, submitted_by=who.user.id,
+                    answers_current_questions=answers_current_questions)
         db.commit()
     return out
 

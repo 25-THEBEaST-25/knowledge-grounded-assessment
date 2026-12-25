@@ -85,15 +85,25 @@ def shown_now(db: Session, a: m.Assessment) -> Dict:
     return {}
 
 
+def _versions_shown(db: Session, assessment_id) -> List[str]:
+    """Every version students were shown, latest first. Empty if they were never shown, or only before versions were
+    recorded."""
+    payloads = db.scalars(select(m.AuditLog.payload).where(
+        m.AuditLog.entity == "assessment", m.AuditLog.entity_id == str(assessment_id),
+        m.AuditLog.action.in_(("assessment.approved", "assessment.student_access_changed")),
+    ).order_by(m.AuditLog.created_at.desc()))
+    return [p["questions_version"] for p in payloads if "questions_version" in (p or {})]
+
+
 def version_last_shown(db: Session, assessment_id) -> str | None:
-    """None if they were never shown, or only before versions were recorded."""
-    for payload in db.scalars(select(m.AuditLog.payload).where(
-            m.AuditLog.entity == "assessment", m.AuditLog.entity_id == str(assessment_id),
-            m.AuditLog.action.in_(("assessment.approved", "assessment.student_access_changed")),
-    ).order_by(m.AuditLog.created_at.desc())):
-        if "questions_version" in (payload or {}):
-            return payload["questions_version"]
-    return None
+    return next(iter(_versions_shown(db, assessment_id)), None)
+
+
+def changed_since_shown(db: Session, assessment_id) -> bool:
+    """Whether students were at some time shown other questions than the present ones. A sheet written on paper may
+    answer those, which only the person uploading it can tell."""
+    shown = set(_versions_shown(db, assessment_id))
+    return bool(shown - {questions_version(questions(db, assessment_id))}) if shown else False
 
 
 def _ever_shown(db: Session, assessment_id) -> bool:

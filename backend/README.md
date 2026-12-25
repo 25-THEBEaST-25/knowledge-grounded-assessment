@@ -247,7 +247,7 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | POST | `/assessments/{id}/documents` | Upload material: form fields `kind`, `file`. 409 for a question paper (or `pyq`) once the assessment is published, and for a rubric once a result is |
 | PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria. 409 for a change to [locked content](../docs/assessment-workflow.md#published-content-is-locked) of a published assessment. Returns `changed`: an unchanged save is not an edit and keeps the approval |
 | POST | `/assessments/{id}/approve` | Approve materials and index them for RAG |
-| POST | `/assessments/{id}/submissions` | Upload an answer sheet: `roll_no`, `student_name`, `file` |
+| POST | `/assessments/{id}/submissions` | Upload an answer sheet: `roll_no`, `student_name`, `file`. If the questions were changed after students had seen them (`questions_changed_since_shown` on the assessment), also `answers_current_questions=true`, else 409 |
 | POST | `/submissions/{id}/process` | OCR and question mapping (`?force=`, `?sync=`); 409 if being evaluated, already processing, or (with `force`) already reviewed |
 | POST | `/submissions/{id}/confirm-ocr` | Faculty confirms the extracted text |
 | POST | `/submissions/{id}/evaluate` | Plan, retrieve, evaluate, score (`?force=`, `?sync=`); 422 if not extracted or OCR not confirmed; 409 if already being evaluated or processed |
@@ -262,7 +262,7 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/students/me/results` | Student: published results only |
 | GET | `/students/me/assessments` | Student: assigned assessments (roster or a submission), upload state, own submissions in plain words |
 | GET | `/students/me/assessments/{id}` | Student: instructions, and the approved questions with maximum marks when the owner shows them; 404 if not assigned |
-| POST | `/students/me/assessments/{id}/submissions` | Student: upload their own sheet (`file`), once, while uploads are open; OCR then runs in the background. `questions_version`: as returned by the assignment (empty if it showed no questions); 409 if the questions have changed since |
+| POST | `/students/me/assessments/{id}/submissions` | Student: upload their own sheet (`file`), once, while uploads are open; OCR then runs in the background. `questions_version`: as returned by the assignment (empty if it showed no questions); 409 if the questions have changed since. `instructions_version`: the same for the instructions (empty if there were none) |
 | GET | `/assessments/{id}/students` | Roster: roll number, name, account?, sheet? (faculty members) |
 | POST | `/assessments/{id}/students` | `{"students": [{"roll_no", "name"?}]}`: add to the roster (owners; up to 500) |
 | DELETE | `/assessments/{id}/students/{roll_no}` | Remove from the roster; a submitted sheet stays (owners) |

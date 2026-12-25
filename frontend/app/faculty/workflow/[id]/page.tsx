@@ -236,6 +236,7 @@ export default function AssessmentHub({
   const [busy, setBusy] = useState("");
   const [roll, setRoll] = useState("");
   const [name, setName] = useState("");
+  const [answersCurrent, setAnswersCurrent] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -279,6 +280,8 @@ export default function AssessmentHub({
 
   const approved = detail?.status === "MATERIALS_APPROVED";
   const manage = detail?.can_manage ?? false;
+  const mustConfirm = detail?.questions_changed_since_shown ?? false;
+  const sheetReady = approved && !!roll.trim() && !busy && manage && (!mustConfirm || answersCurrent);
   const resultsPublished = detail?.content_lock.results_published ?? false;
   const answered = detail?.content_lock.answered ?? false;
   const contentLocked = resultsPublished || answered || (detail?.content_lock.questions_shown ?? false);
@@ -512,7 +515,7 @@ export default function AssessmentHub({
 
             <div className="flex items-end">
               <label
-                className={`inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-indigo-700 bg-indigo-600 px-4 py-2 text-sm font-semibold text-white ${approved && roll.trim() && !busy
+                className={`inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-indigo-700 bg-indigo-600 px-4 py-2 text-sm font-semibold text-white ${sheetReady
                   ? "cursor-pointer hover:bg-indigo-700"
                   : "cursor-not-allowed opacity-50"
                   }`}
@@ -527,12 +530,13 @@ export default function AssessmentHub({
                   type="file"
                   accept=".pdf,.png,.jpg,.jpeg"
                   className="sr-only"
-                  disabled={!approved || !roll.trim() || !!busy || !manage}
+                  disabled={!sheetReady}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (file) {
                       void act("submit", async () => {
-                        const submission = await wf.submit(id, roll, name, file);
+                        const submission = await wf.submit(id, roll, name, file, mustConfirm && answersCurrent);
+                        setAnswersCurrent(false); // each sheet is confirmed by itself
                         if (!submission.duplicate) {
                           await wf.process(submission.submission_id);
                         } else {
@@ -546,6 +550,17 @@ export default function AssessmentHub({
               </label>
             </div>
           </div>
+
+          {mustConfirm && manage && (
+            <label className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <input type="checkbox" className="mt-1" checked={answersCurrent} disabled={!!busy}
+                onChange={(e) => setAnswersCurrent(e.target.checked)} />
+              <span>
+                This answer sheet was written for the questions as they are now. (They were changed after students had
+                seen them; a sheet for the earlier questions belongs in a separate assessment.)
+              </span>
+            </label>
+          )}
 
           <p className="mt-3 text-xs text-slate-700">
             First review the extracted text. AI evaluation should only proceed

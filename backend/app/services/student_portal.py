@@ -9,7 +9,10 @@ read from published results (api/assessments.py, /students/me/results).
 Owners manage the roster and these settings. Every change is audited.
 
 An answer sheet is accepted only for the questions its student was shown. Shown questions can still be corrected while
-nobody has submitted, so the assignment names the version it shows (questions_version) and the upload sends it back."""
+nobody has submitted, so the assignment names the version it shows (questions_version) and the upload sends it back.
+The same holds for the instructions ("answer any two"), separately: they are shown without the questions too, and
+faculty may change them, for example to say when to upload, while the questions stay as they were."""
+import hashlib
 import re
 import unicodedata
 from datetime import datetime, timezone
@@ -35,7 +38,7 @@ class AlreadySubmitted(ValueError):
 
 
 class StaleQuestions(ValueError):
-    """The questions are no longer the ones the student was shown (409)."""
+    """The questions or instructions are no longer the ones the student was shown (409)."""
 
 
 def _now() -> datetime:
@@ -112,6 +115,16 @@ def _refuse_stale_questions(db: Session, a: m.Assessment, seen: str) -> None:
                              "Nothing was submitted. Your faculty must show them before you can submit.")
 
 
+def _instructions_version(a: m.Assessment) -> str | None:
+    return hashlib.sha256(a.instructions.encode()).hexdigest() if a.instructions else None
+
+
+def _refuse_stale_instructions(a: m.Assessment, seen: str) -> None:
+    if seen != (_instructions_version(a) or ""):
+        raise StaleQuestions("The instructions have changed since you opened this page. Nothing was submitted. Reload "
+                             "it, check your answers against the instructions shown now, then submit again.")
+
+
 def _questions(questions: List[m.SubQuestion]) -> List[Dict]:
     """Approved question text and maximum marks only: never the model answer or the rubric."""
     rows = [sq for sq in questions if sq.approved]
@@ -132,6 +145,7 @@ def assessment_view(db: Session, a: m.Assessment, student: m.Student, user: m.Us
         "submissions": [_submission_view(db, s, user) for s in mine],
     }
     if detail:
+        view["instructions_version"] = _instructions_version(a)
         shown = content_lock.questions(db, a.id) if view["questions_available"] else []  # read once: the version names this text
         view["questions"] = _questions(shown)
         view["questions_version"] = content_lock.questions_version(shown) if view["questions_available"] else None
@@ -157,9 +171,9 @@ def assigned_assessment(db: Session, user: m.User, assessment_id) -> tuple[m.Ass
 
 
 def student_upload(db: Session, a: m.Assessment, student: m.Student, user: m.User, *, filename: str,
-                   content: bytes, questions_version: str = "") -> Dict:
+                   content: bytes, questions_version: str = "", instructions_version: str = "") -> Dict:
     """The student's own answer sheet, checked as a faculty upload is (type, content, size), once per assessment, and
-    only for the questions the student was shown."""
+    only for the questions and instructions the student was shown."""
     content_lock.hold(db, a.id)  # until commit: neither the settings nor the questions change under these checks
     db.refresh(a)
     state = uploads_state(a)
@@ -173,8 +187,10 @@ def student_upload(db: Session, a: m.Assessment, student: m.Student, user: m.Use
         raise AlreadySubmitted("You have already submitted an answer sheet for this assessment. "
                                "Ask your faculty if it needs to be replaced.")
     _refuse_stale_questions(db, a, questions_version)
+    _refuse_stale_instructions(a, instructions_version)
     out = subs.upload_submission(db, a, roll_no=student.roll_no, student_name=student.name, filename=filename,
-                                 content=content, actor=Actor(user.name, user.id), submitted_by=user.id)
+                                 content=content, actor=Actor(user.name, user.id), submitted_by=user.id,
+                                 answers_current_questions=True)  # just checked against what the student was shown
     return out
 
 

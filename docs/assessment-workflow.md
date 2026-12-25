@@ -363,6 +363,15 @@ refused (409, nothing stored, the one upload not used up). The student reloads, 
 questions and submits again. If corrected questions are still hidden, sheets are refused until they are shown. Hiding
 unchanged questions, for example when an exam ends, refuses nobody.
 
+The instructions are checked in the same way (`instructions_version`), because they can decide what a complete answer is
+("answer any two"). They are a version of their own: students see them even while no questions are shown, and faculty may
+then change them. Changing the deadline, the roster, or opening and closing uploads refuses nobody.
+
+**A sheet that faculty upload** names no version: only the person holding it knows which questions it answers. If
+students were ever shown other questions than the present ones (`questions_changed_since_shown`), the upload is refused
+(409) until faculty confirm that the sheet was written for the present questions. The confirmation is asked for each
+sheet and recorded in `submission.uploaded`. A sheet written for the earlier questions belongs in a separate assessment.
+
 **After students have answered shown questions they cannot be corrected**: the answers and marks would stand under a
 question nobody was asked, so the question stays as it was asked. If it was wrong, correct the marks instead:
 
@@ -375,6 +384,20 @@ To ask a corrected question, create a new assessment.
 **Questions that were never shown** (a paper exam whose sheets faculty upload) are faculty's transcription, so they
 stay correctable after sheets arrive. Once a result is published, unpublish every published result first, each with a
 reason. Reviews and marks are kept.
+
+This is the difference between the two ways of running an assessment:
+
+| | Paper exam | Online assessment |
+| --- | --- | --- |
+| What students answered | The printed paper, outside SNAPTIX | The questions SNAPTIX showed them |
+| Setting | "Show questions" never switched on | "Show questions" switched on, now or earlier |
+| The questions in SNAPTIX are | Faculty's transcription of the paper | The question paper itself |
+| Correcting them before any sheet arrives | Yes | Yes, after hiding them |
+| Correcting them after a sheet arrives | Yes, to match the printed paper; after grading, check the marks again | No: correct the marks, or create a new assessment |
+| Sheets faculty upload | No confirmation | Confirmation, if the questions changed after students saw them |
+
+SNAPTIX cannot see the printed paper, so for a paper exam faculty are responsible for the transcription matching it.
+Every edit is in the audit log.
 
 Whether questions were ever shown is read from the audit log, which records every approval and change of the setting.
 
@@ -398,6 +421,10 @@ Two things to know:
   temporarily see no question list and cannot upload; after approval they see the same questions as before.
 - The older `/materials/approve` and `/handwritten/evaluate` routes write only to the in-memory knowledge repository
   used for retrieval. They cannot change the questions students see, so they are not locked.
+
+**Restarts and updates.** The versions are computed from the stored content, so a restart changes nothing: an open page
+can still submit, and an outdated one is still refused. A page opened before an update that introduced or changed a
+version check is refused once and works after a reload; nothing is lost. Update outside an exam where possible.
 
 The check is in the services (`services/content_lock.py`), so it holds for every route. It takes the assessment row
 first, as publishing a result, showing the questions and receiving an answer sheet do, so a change cannot slip in while

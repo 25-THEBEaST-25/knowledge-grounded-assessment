@@ -43,9 +43,10 @@ def new_student(w, roll: str, email: str) -> Account:
 
 
 def upload(who, aid, content=None, name="mine.png"):
-    """As the page does: for the questions it shows now."""
-    version = who.get(f"/students/me/assessments/{aid}").json().get("questions_version") or ""
-    return who.post(f"/students/me/assessments/{aid}/submissions", data={"questions_version": version}, files={"file": (name, png(42) if content is None else content)})
+    """As the page does: for the questions and instructions it shows now."""
+    page = who.get(f"/students/me/assessments/{aid}").json()
+    versions = {k: page.get(k) or "" for k in ("questions_version", "instructions_version")}
+    return who.post(f"/students/me/assessments/{aid}/submissions", data=versions, files={"file": (name, png(42) if content is None else content)})
 
 
 # ---------- existing assessments change nothing for students ----------
