@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, orchestrator, policy, review_service, storage
+from backend.app.services import audit, content_lock, orchestrator, policy, review_service, storage
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.materials_service import max_upload_bytes
 from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text
@@ -74,11 +74,19 @@ def _ext(name: str) -> str:
     return name[i:].lower() if i >= 0 else ""
 
 
+class QuestionsChangedError(SubmissionError):
+    """The sheet may answer questions that were corrected since (the API answers 409)."""
+
+
+NOT_APPROVED_ERROR = "Assessment materials must be approved by faculty before accepting submissions."
+
+
 def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, student_name: str, filename: str,
-                      content: bytes, actor: str, submitted_by=None) -> Dict:
-    """`submitted_by`: the account uploading (stored on a new submission, not on a duplicate)."""
+                      content: bytes, actor: str, submitted_by=None, answers_current_questions: bool = False) -> Dict:
+    """`submitted_by`: the account uploading (stored on a new submission, not on a duplicate).
+    `answers_current_questions`: the uploader says so; needed only if students were ever shown other questions."""
     if assessment.status != "MATERIALS_APPROVED":
-        raise SubmissionError("Assessment materials must be approved by faculty before accepting submissions.")
+        raise SubmissionError(NOT_APPROVED_ERROR)
     ext = _ext(filename)
     if ext not in ALLOWED:
         raise SubmissionError(f"Unsupported file type {ext or filename!r}. Allowed: {', '.join(sorted(ALLOWED))}")
@@ -118,11 +126,26 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
         if restored:
             audit.log(db, actor, "submission.file_restored", "submission", dup.id, {"roll_no": roll_no, "filename": dup.filename})
         return {"submission_id": str(dup.id), "duplicate": True, "status": dup.status, "restored": restored}
+    # From here the questions are answered (content_lock). An edit under way finishes first, and returned the materials
+    # to DRAFT: this sheet did not answer the edited questions.
+    content_lock.hold(db, assessment.id)
+    db.refresh(assessment)
+    if assessment.status != "MATERIALS_APPROVED":
+        raise SubmissionError(NOT_APPROVED_ERROR)
+    confirmed = {}
+    if content_lock.changed_since_shown(db, assessment.id):
+        if not answers_current_questions:
+            raise QuestionsChangedError(
+                "The questions were changed after students had seen them. Nothing was uploaded. Check that this answer "
+                "sheet was written for the questions as they are now, and confirm it with the upload. A sheet written "
+                "for the earlier questions belongs in a separate assessment.")
+        confirmed = {"answers_current_questions": True}
     sub = m.Submission(assessment_id=assessment.id, student_id=student.id, filename=filename, file_sha256=sha,
                        submitted_by_user_id=submitted_by, storage_path=storage.save(f"submissions/{assessment.id}", sha, filename, content))
     db.add(sub)
     db.flush()
-    audit.log(db, actor, "submission.uploaded", "submission", sub.id, {"roll_no": roll_no, "filename": filename})
+    audit.log(db, actor, "submission.uploaded", "submission", sub.id,
+              {"roll_no": roll_no, "filename": filename, **confirmed})
     return {"submission_id": str(sub.id), "duplicate": False, "status": sub.status}
 
 

@@ -5,7 +5,7 @@ in http_limits.AuthBeforeBodyMiddleware). The student is the one linked to the a
 request names a student."""
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from backend.app.api import access
@@ -39,18 +39,22 @@ def my_assessment(assessment_id: str, db: Session = Depends(get_db), who: Caller
 
 @router.post("/assessments/{assessment_id}/submissions", status_code=201)
 def upload_my_sheet(assessment_id: str, bg: BackgroundTasks, file: UploadFile = File(...),
-                    db: Session = Depends(get_db), who: Caller = Depends(access.student)):
+                    questions_version: str = Form("", max_length=64),
+                    instructions_version: str = Form("", max_length=64), db: Session = Depends(get_db),
+                    who: Caller = Depends(access.student)):
     """Once per assessment, while uploads are open. OCR then runs in the background; faculty confirm it, evaluate and
-    review as for any sheet. Marks reach the student only when faculty publish them."""
+    review as for any sheet. Marks reach the student only when faculty publish them.
+    `questions_version`, `instructions_version`: those the assignment named when the student read it; 409 if the
+    questions or the instructions have changed since."""
     a, student = _assigned(db, who, assessment_id)
     content = file.file.read()
     with _upload_lock:
         try:
             out = _wrap(portal.student_upload, db, a, student, who.user, filename=file.filename or "upload",
-                        content=content)
+                        content=content, questions_version=questions_version, instructions_version=instructions_version)
         except portal.StudentPortalError as exc:
             raise HTTPException(422, str(exc))
-        except portal.AlreadySubmitted as exc:
+        except (portal.AlreadySubmitted, portal.StaleQuestions) as exc:
             raise HTTPException(409, str(exc))
         claimed = subs.claim_processing(db, uuid.UUID(out["submission_id"]))
         db.commit()

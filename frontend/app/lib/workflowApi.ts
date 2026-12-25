@@ -60,10 +60,16 @@ export interface Item {
   model_answer: string | null; rubric: Criterion[] | null;
 }
 export interface DocRow { id?: string; kind: string; filename: string; approved: boolean; version: number; index_status: string }
+/** Why question content is locked, if it is: students were shown it. The server refuses changes with 409.
+ * `answered`: shown questions have an answer sheet, so hiding or unpublishing no longer lifts the lock. */
+export interface ContentLock { questions_shown: boolean; results_published: boolean; answered: boolean }
 export interface AssessmentDetail {
   id: string; title: string; status: string; subject: string; items: Item[]; documents: DocRow[];
   /** What this account may do here. The server checks again on every request. */
   my_role: "owner" | "grader" | null; can_publish: boolean; can_manage: boolean;
+  content_lock: ContentLock;
+  /** Students were once shown other questions: an answer sheet needs confirmation that it answers the present ones. */
+  questions_changed_since_shown: boolean;
 }
 export interface AssessmentRow {
   id: string; title: string; status: string; subject: string; is_demo: boolean;
@@ -123,6 +129,10 @@ export interface MyAssessment {
   id: string; title: string; subject: string; instructions: string; questions_available: boolean;
   uploads: StudentAccess["uploads"]; uploads_close_at: string | null; can_upload: boolean; submissions: MySubmission[];
   questions?: { id: string; text: string; max_marks: number | null }[];
+  /** Names the questions shown, null if none are. Sent back with the answer sheet: 409 if they have changed since. */
+  questions_version?: string | null;
+  /** The same for the instructions, null if there are none. */
+  instructions_version?: string | null;
 }
 
 const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
@@ -138,8 +148,9 @@ export const wf = {
   editItem: (id: string, sq: string, b: { text?: string; max_marks?: number; model_answer?: string; criteria?: Criterion[] }) =>
     call(`/assessments/${id}/subquestions/${sq}`, { ...json(b), method: "PATCH" }),
   approve: (id: string) => call<{ approved_items: number; issues: { full_id: string; issues: string[]; note?: string }[]; rag: { status: string; chunks: number; detail?: string } }>(`/assessments/${id}/approve`, { method: "POST" }),
-  submit: (id: string, roll: string, name: string, file: File) => {
+  submit: (id: string, roll: string, name: string, file: File, answersCurrentQuestions = false) => {
     const f = new FormData(); f.append("roll_no", roll); f.append("student_name", name); f.append("file", file);
+    if (answersCurrentQuestions) f.append("answers_current_questions", "true");
     return call<{ submission_id: string; duplicate: boolean }>(`/assessments/${id}/submissions`, { method: "POST", body: f });
   },
   process: (sid: string, force = false) => call(`/submissions/${sid}/process?force=${force}`, { method: "POST" }),
@@ -165,8 +176,10 @@ export const wf = {
   // Students: assigned assessments and their own upload (services/student_portal.py)
   myAssessments: () => call<MyAssessment[]>("/students/me/assessments"),
   myAssessment: (id: string) => call<MyAssessment>(`/students/me/assessments/${id}`),
-  uploadMine: (id: string, file: File) => {
+  uploadMine: (id: string, file: File, seen: Pick<MyAssessment, "questions_version" | "instructions_version">) => {
     const f = new FormData(); f.append("file", file);
+    f.append("questions_version", seen.questions_version ?? "");
+    f.append("instructions_version", seen.instructions_version ?? "");
     return call<{ submission_id: string; status: string }>(`/students/me/assessments/${id}/submissions`, { method: "POST", body: f });
   },
   // Owners: roster and what students see

@@ -20,6 +20,7 @@ import { Badge } from "../../../components/ui/Badge";
 import {
   wf,
   type AssessmentDetail,
+  type ContentLock,
   type Criterion,
   type Dashboard,
   type Item,
@@ -43,10 +44,12 @@ const fileInputClass =
 interface ItemProps {
   id: string;
   item: Item;
+  lock: ContentLock;
   onSaved: () => void;
 }
 
-function ItemFields({ id, item, onSaved }: ItemProps) {
+function ItemFields({ id, item, lock, onSaved }: ItemProps) {
+  const locked = lock.questions_shown || lock.results_published || lock.answered;
   const [text, setText] = useState(item.text);
   const [marks, setMarks] = useState(item.max_marks?.toString() ?? "");
   const [answer, setAnswer] = useState(item.model_answer ?? "");
@@ -82,6 +85,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
         <textarea
           rows={2}
           className={inputClass}
+          disabled={locked}
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
@@ -93,6 +97,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
           type="number"
           min="0"
           className={`${inputClass} mt-1 w-32`}
+          disabled={locked}
           value={marks}
           onChange={(e) => setMarks(e.target.value)}
         />
@@ -108,7 +113,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
         />
       </label>
 
-      <div>
+      <fieldset disabled={lock.results_published}>
         <p className="text-sm font-medium text-slate-700">
           Rubric criteria{" "}
           {crit.length === 0 && (
@@ -173,7 +178,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
         >
           + Add criterion
         </button>
-      </div>
+      </fieldset>
 
       {err && <p className="text-sm text-rose-600">{err}</p>}
 
@@ -189,7 +194,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
   );
 }
 
-function ItemEditor({ id, item, onSaved }: ItemProps) {
+function ItemEditor({ id, item, lock, onSaved }: ItemProps) {
   return (
     <details className="rounded-xl border border-slate-200 bg-white p-3">
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium text-slate-800">
@@ -210,6 +215,7 @@ function ItemEditor({ id, item, onSaved }: ItemProps) {
         key={JSON.stringify([item.text, item.max_marks, item.model_answer, item.rubric])}
         id={id}
         item={item}
+        lock={lock}
         onSaved={onSaved}
       />
     </details>
@@ -230,6 +236,7 @@ export default function AssessmentHub({
   const [busy, setBusy] = useState("");
   const [roll, setRoll] = useState("");
   const [name, setName] = useState("");
+  const [answersCurrent, setAnswersCurrent] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -273,6 +280,11 @@ export default function AssessmentHub({
 
   const approved = detail?.status === "MATERIALS_APPROVED";
   const manage = detail?.can_manage ?? false;
+  const mustConfirm = detail?.questions_changed_since_shown ?? false;
+  const sheetReady = approved && !!roll.trim() && !busy && manage && (!mustConfirm || answersCurrent);
+  const resultsPublished = detail?.content_lock.results_published ?? false;
+  const answered = detail?.content_lock.answered ?? false;
+  const contentLocked = resultsPublished || answered || (detail?.content_lock.questions_shown ?? false);
 
   return (
     <AppShell
@@ -291,7 +303,20 @@ export default function AssessmentHub({
       <SessionBar role="faculty" />
 
       {detail && <TeamCard assessmentId={id} owner={detail.my_role === "owner"} canPublish={detail.can_publish} />}
-      {detail && <StudentsCard assessmentId={id} owner={detail.my_role === "owner"} />}
+      {detail && <StudentsCard assessmentId={id} owner={detail.my_role === "owner"} lock={detail.content_lock} onSaved={() => void load()} />}
+
+      {detail && contentLocked && (
+        <p role="note" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="content-lock">
+          <b>Published: the questions are locked.</b> Students have been shown them, so their text, maximum marks and
+          the instructions cannot be changed{detail.content_lock.results_published ? ", nor the rubric" : ""}.{" "}
+          {answered
+            ? "Students have answered them, so hiding or unpublishing does not lift this: if a question was wrong, decide the affected marks in the review."
+            : `To correct them, first ${[
+              detail.content_lock.results_published && "unpublish every published result",
+              detail.content_lock.questions_shown && "stop showing the questions to students",
+            ].filter(Boolean).join(" and ")}.`}
+        </p>
+      )}
 
       {detail && !detail.can_manage && (
         <p role="note" className="mb-4 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-600" data-testid="grader-note">
@@ -342,7 +367,8 @@ export default function AssessmentHub({
                   id={`file-${kind}`}
                   type="file"
                   accept=".pdf,.docx,.txt"
-                  disabled={!!busy || !manage}
+                  disabled={!!busy || !manage || (kind === "question_paper" && contentLocked)
+                    || (kind === "rubric" && resultsPublished)}
                   className={fileInputClass}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
@@ -438,6 +464,7 @@ export default function AssessmentHub({
                 key={item.id}
                 id={id}
                 item={item}
+                lock={detail.content_lock}
                 onSaved={load}
               />
             ))}
@@ -488,7 +515,7 @@ export default function AssessmentHub({
 
             <div className="flex items-end">
               <label
-                className={`inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-indigo-700 bg-indigo-600 px-4 py-2 text-sm font-semibold text-white ${approved && roll.trim() && !busy
+                className={`inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-indigo-700 bg-indigo-600 px-4 py-2 text-sm font-semibold text-white ${sheetReady
                   ? "cursor-pointer hover:bg-indigo-700"
                   : "cursor-not-allowed opacity-50"
                   }`}
@@ -503,12 +530,13 @@ export default function AssessmentHub({
                   type="file"
                   accept=".pdf,.png,.jpg,.jpeg"
                   className="sr-only"
-                  disabled={!approved || !roll.trim() || !!busy || !manage}
+                  disabled={!sheetReady}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (file) {
                       void act("submit", async () => {
-                        const submission = await wf.submit(id, roll, name, file);
+                        const submission = await wf.submit(id, roll, name, file, mustConfirm && answersCurrent);
+                        setAnswersCurrent(false); // each sheet is confirmed by itself
                         if (!submission.duplicate) {
                           await wf.process(submission.submission_id);
                         } else {
@@ -522,6 +550,17 @@ export default function AssessmentHub({
               </label>
             </div>
           </div>
+
+          {mustConfirm && manage && (
+            <label className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <input type="checkbox" className="mt-1" checked={answersCurrent} disabled={!!busy}
+                onChange={(e) => setAnswersCurrent(e.target.checked)} />
+              <span>
+                This answer sheet was written for the questions as they are now. (They were changed after students had
+                seen them; a sheet for the earlier questions belongs in a separate assessment.)
+              </span>
+            </label>
+          )}
 
           <p className="mt-3 text-xs text-slate-700">
             First review the extracted text. AI evaluation should only proceed
