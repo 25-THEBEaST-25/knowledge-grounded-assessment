@@ -244,8 +244,8 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | POST | `/assessments` | Create an assessment (`subject_code`, `subject_name`, `title`) |
 | GET | `/assessments` | List assessments |
 | GET | `/assessments/{id}` | Items (questions, model answers, rubrics, issues) and documents |
-| POST | `/assessments/{id}/documents` | Upload material: form fields `kind`, `file` |
-| PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria |
+| POST | `/assessments/{id}/documents` | Upload material: form fields `kind`, `file`. 409 for a question paper (or `pyq`) once the assessment is published, and for a rubric once a result is |
+| PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria. 409 for a change to [locked content](../docs/assessment-workflow.md#published-content-is-locked) of a published assessment. Returns `changed`: an unchanged save is not an edit and keeps the approval |
 | POST | `/assessments/{id}/approve` | Approve materials and index them for RAG |
 | POST | `/assessments/{id}/submissions` | Upload an answer sheet: `roll_no`, `student_name`, `file` |
 | POST | `/submissions/{id}/process` | OCR and question mapping (`?force=`, `?sync=`); 409 if being evaluated, already processing, or (with `force`) already reviewed |
@@ -266,7 +266,7 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/assessments/{id}/students` | Roster: roll number, name, account?, sheet? (faculty members) |
 | POST | `/assessments/{id}/students` | `{"students": [{"roll_no", "name"?}]}`: add to the roster (owners; up to 500) |
 | DELETE | `/assessments/{id}/students/{roll_no}` | Remove from the roster; a submitted sheet stays (owners) |
-| GET / PATCH | `/assessments/{id}/student-access` | `instructions`, `questions_visible`, `student_uploads_open`, `uploads_close_at` (ISO time with zone, or null); PATCH for owners |
+| GET / PATCH | `/assessments/{id}/student-access` | `instructions`, `questions_visible`, `student_uploads_open`, `uploads_close_at` (ISO time with zone, or null); PATCH for owners. 409 for new `instructions` while the assessment is published |
 | GET | `/assessments/{id}/members` | Members, roles and publishing rights (members and admins) |
 | POST | `/assessments/{id}/members` | `{"email", "role": "owner" \| "grader", "can_publish"?}`: add or change (owner: graders, including publishing; admin: anyone, but cannot grant publishing) |
 | DELETE | `/assessments/{id}/members/{user_id}` | Remove a member (owner: graders; admin: anyone) |

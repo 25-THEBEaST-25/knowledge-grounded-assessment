@@ -14,7 +14,7 @@ from backend.app.api.access import GRADE, MANAGE, PUBLISH, VIEW, Caller
 from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
 from backend.app.services import materials_service as mat
-from backend.app.services import audit, document_sandbox, read_models, review_service, storage, submission_service as subs
+from backend.app.services import audit, content_lock, document_sandbox, read_models, review_service, storage, submission_service as subs
 from backend.app.services import student_portal as portal
 from backend.app.services.pdf_utils import render_pdf_pages
 
@@ -64,7 +64,7 @@ def _wrap(fn, *a, **kw):
     try:
         return fn(*a, **kw)
     except (mat.RubricInUseError, subs.ReviewedSubmissionError, subs.SubmissionBusyError,
-            review_service.ReviewConflictError) as exc:
+            review_service.ReviewConflictError, content_lock.PublishedContentLockedError) as exc:
         raise HTTPException(409, str(exc))
     except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError) as exc:
         raise HTTPException(422, str(exc))
@@ -138,11 +138,15 @@ def list_assessments(db: Session = Depends(get_db), who: Caller = Depends(access
 def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     a = _a(db, who, assessment_id, VIEW)
     member = access.membership(db, who, a.id)
+    lock = content_lock.current(db, a.id)
     return {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name,
             # what this caller may do, so the page can hide what the server would refuse (the server still checks)
             "my_role": member.role if member else None,
             "can_publish": access.allows(member, PUBLISH),
             "can_manage": access.allows(member, MANAGE),
+            # why question content is locked, if it is (services/content_lock.py)
+            "content_lock": {"questions_shown": lock.questions_shown, "results_published": lock.results_published,
+                             "answered": lock.answered},
             "items": mat.review_status(db, a.id),
             "documents": [{"id": str(d.id), "kind": d.kind, "filename": d.filename, "approved": d.approved,
                            "version": d.version, "index_status": d.index_status}
@@ -171,11 +175,10 @@ def edit_subquestion(assessment_id: str, subquestion_id: str, body: SubQuestionP
     sq = db.get(m.SubQuestion, _u(subquestion_id))
     if sq is None or sq.question.assessment_id != a.id:
         raise HTTPException(404, "Subquestion not found")
-    _wrap(mat.edit_subquestion, db, sq, text=body.text, max_marks=body.max_marks, model_answer=body.model_answer,
-          criteria=[c.model_dump() for c in body.criteria] if body.criteria is not None else None, actor=who.actor)
-    a.status = "DRAFT"
+    changed = _wrap(mat.edit_subquestion, db, sq, text=body.text, max_marks=body.max_marks, model_answer=body.model_answer,
+                    criteria=[c.model_dump() for c in body.criteria] if body.criteria is not None else None, actor=who.actor)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "changed": changed}  # an unchanged save keeps the approval, and students' access with it
 
 
 @router.post("/assessments/{assessment_id}/approve")
@@ -397,6 +400,8 @@ class StudentAccessIn(BaseModel):
 def _portal(fn, *a, **kw):
     try:
         return fn(*a, **kw)
+    except content_lock.PublishedContentLockedError as exc:
+        raise HTTPException(409, str(exc))
     except portal.StudentPortalError as exc:
         raise HTTPException(422, str(exc))
     except LookupError as exc:
