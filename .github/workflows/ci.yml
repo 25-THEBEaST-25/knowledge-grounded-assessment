@@ -67,8 +67,8 @@ jobs:
           GEMINI_API_KEY: ""
           SNAPTIX_TEST_POSTGRES_URL: postgresql+psycopg://snaptix:ci_password@localhost:5432/snaptix_test
         run: |
-          python -m pytest -q -rs -k postgres backend/tests/test_accounts.py backend/tests/test_invitations.py backend/tests/test_assessment_access.py backend/tests/test_migrations.py backend/tests/test_student_portal.py backend/tests/test_backup.py backend/tests/test_published_lock.py backend/tests/test_content_lock.py | tee /tmp/pg-accounts.txt
-          grep -qE "^214 passed" /tmp/pg-accounts.txt
+          python -m pytest -q -rs -k postgres backend/tests/test_accounts.py backend/tests/test_invitations.py backend/tests/test_assessment_access.py backend/tests/test_migrations.py backend/tests/test_student_portal.py backend/tests/test_backup.py backend/tests/test_published_lock.py backend/tests/test_content_lock.py backend/tests/test_question_saves.py | tee /tmp/pg-accounts.txt
+          grep -qE "^244 passed" /tmp/pg-accounts.txt
 
   migrations:
     # Real PostgreSQL: upgrade, downgrade, upgrade again. Verifies JSONB/UUID/FK DDL for real.

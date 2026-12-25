@@ -34,7 +34,7 @@ def test_audit_log_includes_subquestion_edits_and_respects_limit(env):
     aid = setup_assessment(env, approve=False)
     other = setup_assessment(env, approve=False)
     sq = env.get(f"/assessments/{aid}", headers=F).json()["items"][0]["id"]
-    assert env.patch(f"/assessments/{aid}/subquestions/{sq}", json={"max_marks": 4}, headers=F).status_code == 200
+    assert env.patch(f"/assessments/{aid}/subquestions/{sq}", json={"max_marks": 5}, headers=F).status_code == 200
 
     rows = env.get(f"/assessments/{aid}/audit", headers=F).json()
     assert ("subquestion.edited", sq) in {(r["action"], r["entity_id"]) for r in rows}

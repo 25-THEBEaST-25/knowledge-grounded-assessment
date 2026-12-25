@@ -49,7 +49,7 @@ interface ItemProps {
 }
 
 function ItemFields({ id, item, lock, onSaved }: ItemProps) {
-  const locked = lock.questions_shown || lock.results_published;
+  const locked = lock.questions_shown || lock.results_published || lock.answered;
   const [text, setText] = useState(item.text);
   const [marks, setMarks] = useState(item.max_marks?.toString() ?? "");
   const [answer, setAnswer] = useState(item.model_answer ?? "");
@@ -280,7 +280,8 @@ export default function AssessmentHub({
   const approved = detail?.status === "MATERIALS_APPROVED";
   const manage = detail?.can_manage ?? false;
   const resultsPublished = detail?.content_lock.results_published ?? false;
-  const contentLocked = resultsPublished || (detail?.content_lock.questions_shown ?? false);
+  const answered = detail?.content_lock.answered ?? false;
+  const contentLocked = resultsPublished || answered || (detail?.content_lock.questions_shown ?? false);
 
   return (
     <AppShell
@@ -304,11 +305,13 @@ export default function AssessmentHub({
       {detail && contentLocked && (
         <p role="note" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="content-lock">
           <b>Published: the questions are locked.</b> Students have been shown them, so their text, maximum marks and
-          the instructions cannot be changed{detail.content_lock.results_published ? ", nor the rubric" : ""}. To correct
-          them, first {[
-            detail.content_lock.results_published && "unpublish every published result",
-            detail.content_lock.questions_shown && "stop showing the questions to students",
-          ].filter(Boolean).join(" and ")}.
+          the instructions cannot be changed{detail.content_lock.results_published ? ", nor the rubric" : ""}.{" "}
+          {answered
+            ? "Students have answered them, so hiding or unpublishing does not lift this: if a question was wrong, decide the affected marks in the review."
+            : `To correct them, first ${[
+              detail.content_lock.results_published && "unpublish every published result",
+              detail.content_lock.questions_shown && "stop showing the questions to students",
+            ].filter(Boolean).join(" and ")}.`}
         </p>
       )}
 

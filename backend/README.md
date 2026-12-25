@@ -245,7 +245,7 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/assessments` | List assessments |
 | GET | `/assessments/{id}` | Items (questions, model answers, rubrics, issues) and documents |
 | POST | `/assessments/{id}/documents` | Upload material: form fields `kind`, `file`. 409 for a question paper (or `pyq`) once the assessment is published, and for a rubric once a result is |
-| PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria. 409 for a change to [locked content](../docs/assessment-workflow.md#published-content-is-locked) of a published assessment |
+| PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria. 409 for a change to [locked content](../docs/assessment-workflow.md#published-content-is-locked) of a published assessment. Returns `changed`: an unchanged save is not an edit and keeps the approval |
 | POST | `/assessments/{id}/approve` | Approve materials and index them for RAG |
 | POST | `/assessments/{id}/submissions` | Upload an answer sheet: `roll_no`, `student_name`, `file` |
 | POST | `/submissions/{id}/process` | OCR and question mapping (`?force=`, `?sync=`); 409 if being evaluated, already processing, or (with `force`) already reviewed |

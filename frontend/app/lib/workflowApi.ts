@@ -60,8 +60,9 @@ export interface Item {
   model_answer: string | null; rubric: Criterion[] | null;
 }
 export interface DocRow { id?: string; kind: string; filename: string; approved: boolean; version: number; index_status: string }
-/** Why question content is locked, if it is: students were shown it. The server refuses changes with 409. */
-export interface ContentLock { questions_shown: boolean; results_published: boolean }
+/** Why question content is locked, if it is: students were shown it. The server refuses changes with 409.
+ * `answered`: shown questions have an answer sheet, so hiding or unpublishing no longer lifts the lock. */
+export interface ContentLock { questions_shown: boolean; results_published: boolean; answered: boolean }
 export interface AssessmentDetail {
   id: string; title: string; status: string; subject: string; items: Item[]; documents: DocRow[];
   /** What this account may do here. The server checks again on every request. */

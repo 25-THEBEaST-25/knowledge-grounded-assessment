@@ -217,7 +217,7 @@ def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> 
     db.refresh(a)
     before = access_view(a)
     if not changes.get("questions_visible", a.questions_visible):  # hiding them in this request withdraws them
-        lock = content_lock.ContentLock(questions_shown=False, results_published=lock.results_published)
+        lock = lock.hiding_questions()
     if "instructions" in changes:
         text = (changes["instructions"] or "").strip()
         if len(text) > INSTRUCTIONS_LIMIT:

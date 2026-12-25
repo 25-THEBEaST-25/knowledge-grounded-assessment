@@ -329,15 +329,17 @@ AI-proposed marks, raw evidence and unpublished results are never returned to st
 
 ### Published content is locked
 
-What students were shown must not change under them. An assessment counts as **published** while either is true:
+What students were shown must not change under them. An assessment counts as **published** while any of these is true:
 
 - **a result is published**: any student's result in this assessment;
-- **the questions are shown**: `questions_visible` is on and the materials were approved at least once.
+- **the questions are shown**: `questions_visible` is on and the materials were approved at least once;
+- **shown questions were answered**: they were shown at some time, and the assessment has an answer sheet, uploaded by
+  the student or by faculty. This one is permanent: hiding the questions or unpublishing does not lift it.
 
 The assessment's status does not matter: new material returns it to `DRAFT`, and that does not lift the lock. Until
-the first approval, and while neither is true, everything is editable as before.
+the first approval, and while none is true, everything is editable as before.
 
-| Change | Result published | Only the questions shown |
+| Change | Result published | Questions shown, or shown and answered |
 | --- | --- | --- |
 | Question or subquestion text, maximum marks | **Locked** | **Locked** |
 | New question paper, or past paper (`pyq`: it sets question text too) | **Locked** | **Locked** |
@@ -353,8 +355,30 @@ A locked change is refused with 409, a message that says why and how to correct 
 that mixes locked and permitted fields is refused whole. Sending a locked field with its present value is not a change,
 and uploading the identical file again is still ignored as a duplicate. The title and subject have no edit route.
 
-**To correct a question**, withdraw it first: unpublish every published result (each with a reason) and stop showing
-the questions. Both are audited. Then edit, approve, and publish or show again. Reviews and marks are kept.
+**To correct a question before anyone has answered it**, stop showing the questions, edit, approve and show them again.
+
+**After students have answered shown questions they cannot be corrected**: the answers and marks would stand under a
+question nobody was asked. If a question was wrong, decide the affected marks in the faculty review, with a comment.
+
+**Questions that were never shown** (a paper exam whose sheets faculty upload) are faculty's transcription, so they
+stay correctable after sheets arrive. Once a result is published, unpublish every published result first, each with a
+reason. Reviews and marks are kept.
+
+Whether questions were ever shown is read from the audit log, which records every approval and change of the setting.
+
+### Saving and the audit log
+
+A save is compared with what is stored. If nothing differs, nothing happens: no audit row, no new approval, and
+students keep their questions and uploads (`{"changed": false}`). Otherwise the assessment returns to `DRAFT` until it is
+approved again, and `subquestion.edited` records only what changed, with the old and new value:
+
+```json
+{"full_id": "Q1a", "changes": {"max_marks": {"from": 4.0, "to": 5.0}}}
+```
+
+`document.uploaded` records the same per question for content an upload replaced. Uploading the identical file again is
+ignored; a different file is new material and needs approval, even if its questions read the same. Rows from before this
+was introduced have no `changes`.
 
 Two things to know:
 
@@ -364,7 +388,8 @@ Two things to know:
   used for retrieval. They cannot change the questions students see, so they are not locked.
 
 The check is in the services (`services/content_lock.py`), so it holds for every route. It takes the assessment row
-first, as publishing a result and showing the questions do, so a change cannot slip in while either is under way.
+first, as publishing a result, showing the questions and receiving an answer sheet do, so a change cannot slip in while
+one is under way. A sheet that arrives during an edit is refused (422) until the edited questions are approved.
 `GET /assessments/{id}` returns `content_lock`, which the assessment page uses to disable the locked fields.
 
 ### Students: assigned assessments and their own uploads

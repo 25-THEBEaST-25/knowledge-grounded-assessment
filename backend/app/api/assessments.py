@@ -145,7 +145,8 @@ def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Calle
             "can_publish": access.allows(member, PUBLISH),
             "can_manage": access.allows(member, MANAGE),
             # why question content is locked, if it is (services/content_lock.py)
-            "content_lock": {"questions_shown": lock.questions_shown, "results_published": lock.results_published},
+            "content_lock": {"questions_shown": lock.questions_shown, "results_published": lock.results_published,
+                             "answered": lock.answered},
             "items": mat.review_status(db, a.id),
             "documents": [{"id": str(d.id), "kind": d.kind, "filename": d.filename, "approved": d.approved,
                            "version": d.version, "index_status": d.index_status}
@@ -174,11 +175,10 @@ def edit_subquestion(assessment_id: str, subquestion_id: str, body: SubQuestionP
     sq = db.get(m.SubQuestion, _u(subquestion_id))
     if sq is None or sq.question.assessment_id != a.id:
         raise HTTPException(404, "Subquestion not found")
-    _wrap(mat.edit_subquestion, db, sq, text=body.text, max_marks=body.max_marks, model_answer=body.model_answer,
-          criteria=[c.model_dump() for c in body.criteria] if body.criteria is not None else None, actor=who.actor)
-    a.status = "DRAFT"
+    changed = _wrap(mat.edit_subquestion, db, sq, text=body.text, max_marks=body.max_marks, model_answer=body.model_answer,
+                    criteria=[c.model_dump() for c in body.criteria] if body.criteria is not None else None, actor=who.actor)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "changed": changed}  # an unchanged save keeps the approval, and students' access with it
 
 
 @router.post("/assessments/{assessment_id}/approve")
