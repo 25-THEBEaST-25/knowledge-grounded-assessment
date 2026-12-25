@@ -33,7 +33,7 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
     if (!file) return;
     setBusy(true); setError(""); setDone(false);
     try {
-      await wf.uploadMine(id, file);
+      await wf.uploadMine(id, file, a?.questions_version ?? null);
       setDone(true);
       setFile(null);
       await load();

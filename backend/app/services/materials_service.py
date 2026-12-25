@@ -10,7 +10,7 @@ from typing import Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, rag_service, storage
+from backend.app.services import audit, content_lock, rag_service, storage
 from backend.app.services.document_sandbox import DocumentTooComplexError
 from backend.app.services.ingestion_service import (
     UnsupportedDocumentError, _extract_marks, _extension, extract_text_from_document,
@@ -99,9 +99,12 @@ def create_assessment(db: Session, *, subject_code: str, subject_name: str, titl
     return a
 
 
-def _get_subq(db, assessment_id, full_id: str) -> m.SubQuestion:
+def _get_subq(db, assessment_id, full_id: str, lock: content_lock.ContentLock) -> m.SubQuestion:
+    """The subquestion, created if it is new; a published assessment gets no new questions."""
     qid, key = split_qid(full_id)
     q = db.query(m.Question).filter_by(assessment_id=assessment_id, qid=qid).first()
+    if lock and (q is None or db.query(m.SubQuestion.id).filter_by(question_id=q.id, key=key).first() is None):
+        lock.refuse(f"its list of questions ({full_id} is not in it)")
     if q is None:
         q = m.Question(assessment_id=assessment_id, qid=qid)
         db.add(q)
@@ -112,6 +115,26 @@ def _get_subq(db, assessment_id, full_id: str) -> m.SubQuestion:
         db.add(sq)
         db.flush()
     return sq
+
+
+def _content(sq: m.SubQuestion) -> Dict:
+    """What faculty edit of one question, as recorded in the audit log."""
+    return {"text": sq.text or "", "max_marks": sq.max_marks,
+            "model_answer": sq.model_answer.text if sq.model_answer else None,
+            "criteria": [{"code": c.code, "description": c.description, "max_marks": c.max_marks,
+                          "partial_credit": c.partial_credit} for c in sq.rubric.criteria] if sq.rubric else []}
+
+
+def _changes(before: Dict, after: Dict) -> Dict:
+    return {k: {"from": before[k], "to": after[k]} for k in before if before[k] != after[k]}
+
+
+def _refuse_locked_kind(lock: content_lock.ContentLock, kind: str) -> None:
+    """Whole kinds of material that would replace what students were shown."""
+    if lock and kind in ("question_paper", "pyq"):  # both set the question text and maximum marks
+        lock.refuse("its question paper")
+    if lock.results_published and kind == "rubric":  # published results list the criteria
+        lock.for_rubric().refuse("its rubric")
 
 
 def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str, content: bytes, actor: str) -> Dict:
@@ -138,22 +161,30 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
         if restored:
             audit.log(db, actor, "document.file_restored", "document", existing.id, {"filename": existing.filename})
         return {"document_id": str(existing.id), "duplicate": True, "items": 0, "restored": restored}
+    _refuse_locked_kind(content_lock.current(db, assessment.id), kind)  # before the slow parsing; checked again below
     try:
         text = extract_material_text(filename, content)
     except UnsupportedDocumentError as exc:
         raise MaterialError(str(exc)) from exc
 
+    lock = content_lock.hold(db, assessment.id)
+    db.refresh(assessment)  # its status may have changed while the file was parsed
+    _refuse_locked_kind(lock, kind)
     ver = 1 + db.query(m.Document).filter_by(assessment_id=assessment.id, kind=kind).count()
     doc = m.Document(assessment_id=assessment.id, kind=kind, filename=filename, sha256=sha, size_bytes=len(content),
                      storage_path=storage.save(f"assessments/{assessment.id}", sha, filename, content), version=ver)
     db.add(doc)
     db.flush()
     items = 0
+    touched: List[tuple] = []  # (subquestion, its content before)
     if kind in ("question_paper", "model_answer", "pyq"):
         for seg in segment_answers(text).segments:
             if not seg.text.strip():
                 continue
-            sq = _get_subq(db, assessment.id, seg.question_id)
+            sq = _get_subq(db, assessment.id, seg.question_id, lock)
+            touched.append((sq, _content(sq)))
+            if kind == "model_answer":
+                _refuse_first_answer(lock, sq)
             sq.approved = False
             if kind in ("question_paper", "pyq"):
                 sq.text = seg.text.strip()
@@ -168,13 +199,16 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
             items += 1
     elif kind == "rubric":
         for full_id, crits in parse_rubric_text(text).items():
-            sq = _get_subq(db, assessment.id, full_id)
+            sq = _get_subq(db, assessment.id, full_id, lock)
+            touched.append((sq, _content(sq)))
             _replace_rubric(db, sq, crits, doc.id)
             items += 1
     elif kind in ("reference", "notes", "lecture_notes"):
         items += 1
     assessment.status = "DRAFT"  # any new material needs (re-)approval
-    audit.log(db, actor, "document.uploaded", "document", doc.id, {"kind": kind, "filename": filename, "items": items})
+    changes = {sq.full_id: _changes(before, _content(sq)) for sq, before in reversed(touched)}  # a repeated one: its first
+    audit.log(db, actor, "document.uploaded", "document", doc.id,
+              {"kind": kind, "filename": filename, "items": items, "changes": {k: v for k, v in changes.items() if v}})
     return {"document_id": str(doc.id), "duplicate": False, "items": items}
 
 
@@ -214,10 +248,50 @@ def _replace_rubric(db, sq: m.SubQuestion, crits: List[Dict], source_doc_id=None
     return rub
 
 
+def _refuse_first_answer(lock: content_lock.ContentLock, sq: m.SubQuestion) -> None:
+    """A question without a model answer was never approved, so students were not shown it. Its first model answer
+    would add it, at the next approval, to the questions they are looking at."""
+    if (lock.questions_shown or lock.answered) and sq.model_answer is None:
+        lock.refuse(f"its list of questions ({sq.full_id} has no model answer and is not shown yet)")
+
+
+def _normalized(crits: List[Dict]) -> List[Dict]:
+    """Criteria as _replace_rubric would store them, comparable with _content()."""
+    return [{"code": c.get("code") or f"C{i + 1}", "description": c["description"], "max_marks": float(c["max_marks"]),
+             "partial_credit": bool(c.get("partial_credit", False))} for i, c in enumerate(crits)]
+
+
 def edit_subquestion(db, sq: m.SubQuestion, *, text: Optional[str], max_marks: Optional[float],
-                     model_answer: Optional[str], criteria: Optional[List[Dict]], actor: str) -> m.SubQuestion:
+                     model_answer: Optional[str], criteria: Optional[List[Dict]], actor: str) -> bool:
+    """Save the fields that differ from what is stored; True if any did. The page sends every field on each save, so
+    an equal value is not a change: a save without one changes and records nothing, and needs no new approval."""
     if max_marks is not None and max_marks <= 0:
         raise MaterialError("max_marks must be positive")
+    assessment = db.get(m.Assessment, sq.question.assessment_id)
+    lock = content_lock.hold(db, assessment.id)
+    db.refresh(assessment)
+    db.refresh(sq)  # compare with what is stored now, not with what was read before waiting for the row
+    before = _content(sq)
+    if text == before["text"]:
+        text = None
+    if max_marks == before["max_marks"]:
+        max_marks = None
+    if model_answer == before["model_answer"] or (before["model_answer"] is None and not (model_answer or "").strip()):
+        model_answer = None  # unchanged, or the page's empty field of a question without a model answer
+    if criteria is not None and _normalized(criteria) == before["criteria"]:
+        criteria = None
+    if text is None and max_marks is None and model_answer is None and criteria is None:
+        return False
+
+    if lock:  # checked before anything is set
+        if text is not None:
+            lock.refuse(f"the question text of {sq.full_id}")
+        if max_marks is not None:
+            lock.refuse(f"the maximum marks of {sq.full_id}")
+        if criteria is not None and lock.results_published:
+            lock.for_rubric().refuse(f"the rubric of {sq.full_id}")
+        if model_answer is not None:
+            _refuse_first_answer(lock, sq)
     if text is not None:
         sq.text = text
     if max_marks is not None:
@@ -231,8 +305,10 @@ def edit_subquestion(db, sq: m.SubQuestion, *, text: Optional[str], max_marks: O
     if criteria is not None:
         _replace_rubric(db, sq, criteria)
     sq.approved = False
-    audit.log(db, actor, "subquestion.edited", "subquestion", sq.id, {})
-    return sq
+    assessment.status = "DRAFT"  # a changed question needs (re-)approval
+    audit.log(db, actor, "subquestion.edited", "subquestion", sq.id,
+              {"full_id": sq.full_id, "changes": _changes(before, _content(sq))})
+    return True
 
 
 def review_status(db, assessment_id) -> List[Dict]:
@@ -272,6 +348,8 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
                 "check that the file is still in storage (and OCR is available for scanned PDFs), then try again."
             ) from exc
 
+    content_lock.hold(db, assessment.id)  # no question changes between reading it here and showing it to students
+    db.refresh(assessment)  # an edit it waited for returned it to DRAFT; a stale status would leave it there
     rows = review_status(db, assessment.id)
     approved, blocked = 0, []
     for row in rows:
@@ -336,5 +414,6 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
     index = rag_service.index_assessment(db, assessment, rag_service.get_rag(), lambda d: ref_texts[d.id])
     for d in db.query(m.Document).filter_by(assessment_id=assessment.id):
         d.index_status = index["status"]
-    audit.log(db, actor, "assessment.approved", "assessment", assessment.id, {"approved": approved, "rag": index["status"]})
+    audit.log(db, actor, "assessment.approved", "assessment", assessment.id,
+              {"approved": approved, "rag": index["status"], **content_lock.shown_now(db, assessment)})
     return {"approved_items": approved, "issues": blocked, "rag": index}

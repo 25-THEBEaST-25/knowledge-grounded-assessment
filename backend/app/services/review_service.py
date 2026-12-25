@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit
+from backend.app.services import audit, content_lock
 
 
 class ReviewError(ValueError):
@@ -201,7 +201,8 @@ def publish_result(db: Session, submission_id, *, reviewer: str) -> m.Assessment
         raise ReviewConflictError("The answer sheet is being processed or evaluated right now; publish when it ends.")
     if res.status != "FINAL":
         raise ReviewError("every question must be reviewed by faculty before publishing")
-    res.published = True
+    content_lock.hold(db, db.scalar(select(m.Submission.assessment_id).where(m.Submission.id == submission_id)))
+    res.published = True  # from here on the questions are locked too (content_lock)
     previous = _last_unpublish(db, res)
     if previous is None:
         audit.log(db, reviewer, "result.published", "assessment_result", res.id, {"final_total": res.final_total})

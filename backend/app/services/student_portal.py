@@ -6,7 +6,10 @@ owner makes them visible and the materials are approved; the status of its own s
 nothing else: no model answer, rubric, reference material, AI proposal or other student's work. Marks are only ever
 read from published results (api/assessments.py, /students/me/results).
 
-Owners manage the roster and these settings. Every change is audited."""
+Owners manage the roster and these settings. Every change is audited.
+
+An answer sheet is accepted only for the questions its student was shown. Shown questions can still be corrected while
+nobody has submitted, so the assignment names the version it shows (questions_version) and the upload sends it back."""
 import re
 import unicodedata
 from datetime import datetime, timezone
@@ -15,7 +18,7 @@ from typing import Dict, List
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit
+from backend.app.services import audit, content_lock
 from backend.app.services import submission_service as subs
 from backend.app.services.audit import Actor
 
@@ -29,6 +32,10 @@ class StudentPortalError(ValueError):
 
 class AlreadySubmitted(ValueError):
     """The student already has a submission in this assessment (409)."""
+
+
+class StaleQuestions(ValueError):
+    """The questions are no longer the ones the student was shown (409)."""
 
 
 def _now() -> datetime:
@@ -90,10 +97,24 @@ def _submission_view(db: Session, sub: m.Submission, user: m.User) -> Dict:
     }
 
 
-def _questions(db: Session, a: m.Assessment) -> List[Dict]:
+def _refuse_stale_questions(db: Session, a: m.Assessment, seen: str) -> None:
+    """The caller holds the assessment row, so the questions cannot change before the sheet is stored. `seen` is the
+    version the student's page showed, or empty if it showed no questions."""
+    now = content_lock.questions_version(content_lock.questions(db, a.id))
+    if a.questions_visible:
+        if seen != now:
+            raise StaleQuestions("The questions have changed since you opened this page. Nothing was submitted. Reload "
+                                 "it, check your answers against the questions shown now, then submit again.")
+        return
+    # Hidden: a reloaded page shows no questions, so compare what students were last shown, if anything.
+    if (seen or content_lock.version_last_shown(db, a.id) or now) != now:
+        raise StaleQuestions("The questions were changed after students saw them, and the new ones are not shown yet. "
+                             "Nothing was submitted. Your faculty must show them before you can submit.")
+
+
+def _questions(questions: List[m.SubQuestion]) -> List[Dict]:
     """Approved question text and maximum marks only: never the model answer or the rubric."""
-    rows = (db.query(m.SubQuestion).join(m.Question, m.SubQuestion.question_id == m.Question.id)
-            .filter(m.Question.assessment_id == a.id, m.SubQuestion.approved.is_(True)).all())
+    rows = [sq for sq in questions if sq.approved]
     return [{"id": sq.full_id, "text": sq.text, "max_marks": sq.max_marks}
             for sq in sorted(rows, key=lambda sq: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", sq.full_id)])]
 
@@ -111,7 +132,9 @@ def assessment_view(db: Session, a: m.Assessment, student: m.Student, user: m.Us
         "submissions": [_submission_view(db, s, user) for s in mine],
     }
     if detail:
-        view["questions"] = _questions(db, a) if view["questions_available"] else []
+        shown = content_lock.questions(db, a.id) if view["questions_available"] else []  # read once: the version names this text
+        view["questions"] = _questions(shown)
+        view["questions_version"] = content_lock.questions_version(shown) if view["questions_available"] else None
     return view
 
 
@@ -134,8 +157,11 @@ def assigned_assessment(db: Session, user: m.User, assessment_id) -> tuple[m.Ass
 
 
 def student_upload(db: Session, a: m.Assessment, student: m.Student, user: m.User, *, filename: str,
-                   content: bytes) -> Dict:
-    """The student's own answer sheet, checked as a faculty upload is (type, content, size), once per assessment."""
+                   content: bytes, questions_version: str = "") -> Dict:
+    """The student's own answer sheet, checked as a faculty upload is (type, content, size), once per assessment, and
+    only for the questions the student was shown."""
+    content_lock.hold(db, a.id)  # until commit: neither the settings nor the questions change under these checks
+    db.refresh(a)
     state = uploads_state(a)
     if state != "open":
         raise StudentPortalError({
@@ -146,6 +172,7 @@ def student_upload(db: Session, a: m.Assessment, student: m.Student, user: m.Use
     if db.query(m.Submission.id).filter_by(assessment_id=a.id, student_id=student.id).first():
         raise AlreadySubmitted("You have already submitted an answer sheet for this assessment. "
                                "Ask your faculty if it needs to be replaced.")
+    _refuse_stale_questions(db, a, questions_version)
     out = subs.upload_submission(db, a, roll_no=student.roll_no, student_name=student.name, filename=filename,
                                  content=content, actor=Actor(user.name, user.id), submitted_by=user.id)
     return out
@@ -213,11 +240,17 @@ def roster_view(db: Session, a: m.Assessment) -> List[Dict]:
 
 def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> Dict:
     """instructions, questions_visible, student_uploads_open, uploads_close_at (ISO time or None)."""
+    lock = content_lock.hold(db, a.id)
+    db.refresh(a)
     before = access_view(a)
+    if not changes.get("questions_visible", a.questions_visible):  # hiding them in this request withdraws them
+        lock = lock.hiding_questions()
     if "instructions" in changes:
         text = (changes["instructions"] or "").strip()
         if len(text) > INSTRUCTIONS_LIMIT:
             raise StudentPortalError(f"Instructions are too long (at most {INSTRUCTIONS_LIMIT} characters).")
+        if lock and text != (a.instructions or ""):
+            lock.refuse("the instructions for students")
         a.instructions = text or None
     for field in ("questions_visible", "student_uploads_open"):
         if field in changes:
@@ -230,8 +263,10 @@ def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> 
     db.flush()
     after = access_view(a)
     if after != before:
-        audit.log(db, actor, "assessment.student_access_changed", "assessment", a.id,
-                  {k: {"from": before[k], "to": after[k]} for k in after if after[k] != before[k]})
+        payload = {k: {"from": before[k], "to": after[k]} for k in after if after[k] != before[k]}
+        if "questions_visible" in payload:
+            payload.update(content_lock.shown_now(db, a))
+        audit.log(db, actor, "assessment.student_access_changed", "assessment", a.id, payload)
     return after
 
 
