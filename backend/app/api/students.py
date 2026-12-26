@@ -44,7 +44,7 @@ def upload_my_sheet(assessment_id: str, bg: BackgroundTasks, file: UploadFile = 
     review as for any sheet. Marks reach the student only when faculty publish them."""
     a, student = _assigned(db, who, assessment_id)
     content = file.file.read()
-    with _upload_lock:
+    with _upload_lock("sheet", a.id):
         try:
             out = _wrap(portal.student_upload, db, a, student, who.user, filename=file.filename or "upload",
                         content=content)

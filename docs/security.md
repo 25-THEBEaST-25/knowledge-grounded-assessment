@@ -41,7 +41,7 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | Rare image formats, where most Pillow advisories are | Only JPEG, PNG and WebP are decoded | `services/ocr_service.py` |
 | DOCX that unpacks to a huge size | Refused above 100 MB unpacked | `services/ingestion_service.py` |
 | PDF or DOCX built to keep a parser busy (a 64 KB DOCX froze the API for 15 s, a 2 KB PDF rendered for over 2 minutes) | Parsed in a child process without server secrets: 30 s to read text, 120 s to render (30 s for the page view), 2 GB memory on Linux and macOS, two at a time | `services/document_sandbox.py` |
-| One slow upload blocked every other request | Uploads run in worker threads | `api/assessments.py`, `api/materials.py` |
+| One slow upload blocked every other request | Uploads run in worker threads and wait only for uploads of the same kind (material or answer sheet) to the same assessment; scanned material is read one file at a time | `api/assessments.py`, `api/materials.py` |
 | `Infinity` as marks made an assessment unreadable | Refused with 422; validation errors no longer echo submitted values | `api/assessments.py`, `main.py` |
 | Overlong names caused HTTP 500 | 422, or the stored file name is shortened | `submission_service.py`, `materials_service.py`, `storage.py` |
 | Internal OCR errors shown to the client | Logged; generic message | `services/ingestion_service.py` |

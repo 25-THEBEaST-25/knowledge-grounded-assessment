@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import re
+import threading
 import uuid
 from typing import Dict, List, Optional
 
@@ -42,6 +43,11 @@ def split_qid(full: str) -> tuple[str, str]:
     return (mt.group(1), mt.group(2)) if mt else (full, "")
 
 
+# Scanned material is read one file at a time, whatever its assessment: PaddleOCR gives no promise about parallel use.
+# Nobody waits here with a database lock: uploads and approvals read their files before they take the assessment row.
+_scan_lock = threading.Lock()
+
+
 def extract_material_text(filename: str, content: bytes) -> str:
     """Text-layer extraction first; OCR fallback for scanned PDFs."""
     try:
@@ -55,7 +61,8 @@ def extract_material_text(filename: str, content: bytes) -> str:
         pages = render_pdf_pages(content)
     except ValueError as exc:
         raise UnsupportedDocumentError(str(exc)) from exc
-    text = "\n".join(extract_text(p).text for p in pages)
+    with _scan_lock:
+        text = "\n".join(extract_text(p).text for p in pages)
     if not text.strip():
         raise UnsupportedDocumentError("No text found, even with OCR.")
     return text
@@ -156,10 +163,11 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
         raise MaterialError(str(exc)) from exc
 
     lock = content_lock.hold(db, assessment.id)
+    db.refresh(assessment)  # its status may have changed while the file was parsed
     _refuse_locked_kind(lock, kind)
     ver = 1 + db.query(m.Document).filter_by(assessment_id=assessment.id, kind=kind).count()
     doc = m.Document(assessment_id=assessment.id, kind=kind, filename=filename, sha256=sha, size_bytes=len(content),
-                     storage_path=storage.save(f"assessments/{assessment.id}", sha, filename, content), version=ver)
+                     storage_path=storage.path_for(f"assessments/{assessment.id}", sha, filename), version=ver)
     db.add(doc)
     db.flush()
     items = 0
@@ -191,6 +199,8 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
         items += 1
     assessment.status = "DRAFT"  # any new material needs (re-)approval
     audit.log(db, actor, "document.uploaded", "document", doc.id, {"kind": kind, "filename": filename, "items": items})
+    db.flush()
+    storage.save(f"assessments/{assessment.id}", sha, filename, content)  # last: a refusal above leaves no file
     return {"document_id": str(doc.id), "duplicate": False, "items": items}
 
 
@@ -317,6 +327,7 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
             ) from exc
 
     content_lock.hold(db, assessment.id)  # no question changes between reading it here and showing it to students
+    db.refresh(assessment)  # an edit it waited for returned it to DRAFT; a stale status would leave it there
     rows = review_status(db, assessment.id)
     approved, blocked = 0, []
     for row in rows:

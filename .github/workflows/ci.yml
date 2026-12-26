@@ -51,8 +51,8 @@ jobs:
           GEMINI_API_KEY: ""
           SNAPTIX_TEST_POSTGRES_URL: postgresql+psycopg://snaptix:ci_password@localhost:5432/snaptix_test
         run: |
-          python -m pytest -q -rs backend/tests/test_evaluation_concurrency_postgres.py | tee /tmp/pg-tests.txt
-          grep -qE "^12 passed" /tmp/pg-tests.txt
+          python -m pytest -q -rs -k postgres backend/tests/test_evaluation_concurrency_postgres.py backend/tests/test_upload_concurrency.py | tee /tmp/pg-tests.txt
+          grep -qE "^29 passed" /tmp/pg-tests.txt
 
       # The backup test restores a pg_dump, so the client must be the server's major version. The runner's own
       # client follows the Ubuntu release (no 16 on 26.04): use the service container's tools, which are the server's.
