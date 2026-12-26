@@ -7,6 +7,7 @@ import logging
 from typing import Callable, Dict, List, Optional
 
 from sqlalchemy import select, update
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
@@ -100,9 +101,7 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
     # Case-insensitive: r001 is the student already on record as R001, whose roll_no keeps its first form.
     student = db.query(m.Student).filter_by(roll_key=m.roll_key(roll_no)).first()
     if student is None:
-        student = m.Student(roll_no=roll_no.strip(), name=student_name.strip() or roll_no.strip())
-        db.add(student)
-        db.flush()
+        student = _new_student(db, roll_no.strip(), student_name.strip() or roll_no.strip())
     sha = hashlib.sha256(content).hexdigest()
     dup = db.query(m.Submission).filter_by(assessment_id=assessment.id, student_id=student.id, file_sha256=sha).first()
     if dup:  # same student re-uploading the same file: idempotent
@@ -119,15 +118,26 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
             audit.log(db, actor, "submission.file_restored", "submission", dup.id, {"roll_no": roll_no, "filename": dup.filename})
         return {"submission_id": str(dup.id), "duplicate": True, "status": dup.status, "restored": restored}
     sub = m.Submission(assessment_id=assessment.id, student_id=student.id, filename=filename, file_sha256=sha,
-                       submitted_by_user_id=submitted_by, storage_path=storage.save(f"submissions/{assessment.id}", sha, filename, content))
+                       submitted_by_user_id=submitted_by, storage_path=storage.path_for(f"submissions/{assessment.id}", sha, filename))
     db.add(sub)
     db.flush()
     audit.log(db, actor, "submission.uploaded", "submission", sub.id, {"roll_no": roll_no, "filename": filename})
+    db.flush()
+    storage.save(f"submissions/{assessment.id}", sha, filename, content)  # last: a failure above leaves no file
     return {"submission_id": str(sub.id), "duplicate": False, "status": sub.status}
 
 
 MISSING_FILE_ERROR = ("Answer sheet file is missing from storage. Re-upload the same file for this roll number "
                       "to restore it, then process again.")
+
+
+def _new_student(db: Session, roll_no: str, name: str) -> m.Student:
+    """Add the student, or return the one that an upload to another assessment added at the same moment: the unique
+    index decides (the insert waits for the other transaction), and the loser goes on with the winner's row."""
+    insert = postgresql.insert if db.get_bind().dialect.name == "postgresql" else sqlite.insert
+    key = m.roll_key(roll_no)
+    db.execute(insert(m.Student).values(roll_no=roll_no, roll_key=key, name=name).on_conflict_do_nothing())
+    return db.query(m.Student).filter_by(roll_key=key).one()
 
 
 def _pages(sub: m.Submission, content: bytes) -> List[bytes]:

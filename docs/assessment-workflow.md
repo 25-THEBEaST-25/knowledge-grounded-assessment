@@ -305,9 +305,9 @@ audit row. Publishing an already published result changes and records nothing.
 
 **A published result is locked.** Every change to its answers or marks is refused with 409: reviews (accept, modify,
 reject), OCR text corrections, re-evaluation and re-extraction. (OCR confirmation of a fully reviewed sheet was already
-refused, with 422.) The question text and other materials are not part of the lock: editing a subquestion or uploading
-a new question paper still changes the question text a student sees next to a published result. The check is in the services, after
-the submission row is taken, so it holds for every route and cannot race with publishing.
+refused, with 422.) The check is in the
+services, after the submission row is taken, so it holds for every route and cannot race with publishing. The questions
+themselves are locked too: see [Published content is locked](#published-content-is-locked).
 
 **Corrections** go through an explicit unpublish:
 
@@ -327,6 +327,46 @@ the submission row is taken, so it holds for every route and cannot race with pu
 
 AI-proposed marks, raw evidence and unpublished results are never returned to students.
 
+### Published content is locked
+
+What students were shown must not change under them. An assessment counts as **published** while either is true:
+
+- **a result is published**: any student's result in this assessment;
+- **the questions are shown**: `questions_visible` is on and the materials were approved at least once.
+
+The assessment's status does not matter: new material returns it to `DRAFT`, and that does not lift the lock. Until
+the first approval, and while neither is true, everything is editable as before.
+
+| Change | Result published | Only the questions shown |
+| --- | --- | --- |
+| Question or subquestion text, maximum marks | **Locked** | **Locked** |
+| New question paper, or past paper (`pyq`: it sets question text too) | **Locked** | **Locked** |
+| Adding a question (a model answer or rubric upload that names a new one) | **Locked** | **Locked** |
+| First model answer of a question that has none (approval would then show it) | Editable | **Locked** |
+| Instructions for students | **Locked** | **Locked** |
+| Rubric criteria (students see them with a published result) | **Locked** | Editable, unless graded answers use them |
+| Existing model answers; reference and lecture notes; approving again | Editable | Editable |
+| Showing or hiding the questions, opening uploads, the deadline | Editable | Editable |
+| Roster, members, answer sheets; review and publishing of other results | Editable | Editable |
+
+A locked change is refused with 409, a message that says why and how to correct it, and nothing is changed: a request
+that mixes locked and permitted fields is refused whole. Sending a locked field with its present value is not a change,
+and uploading the identical file again is still ignored as a duplicate. The title and subject have no edit route.
+
+**To correct a question**, withdraw it first: unpublish every published result (each with a reason) and stop showing
+the questions. Both are audited. Then edit, approve, and publish or show again. Reviews and marks are kept.
+
+Two things to know:
+
+- New model answers or notes still need approving again. Until then the assessment is in `DRAFT`, so students
+  temporarily see no question list and cannot upload; after approval they see the same questions as before.
+- The older `/materials/approve` and `/handwritten/evaluate` routes write only to the in-memory knowledge repository
+  used for retrieval. They cannot change the questions students see, so they are not locked.
+
+The check is in the services (`services/content_lock.py`), so it holds for every route. It takes the assessment row
+first, as publishing a result and showing the questions do, so a change cannot slip in while either is under way.
+`GET /assessments/{id}` returns `content_lock`, which the assessment page uses to disable the locked fields.
+
 ### Students: assigned assessments and their own uploads
 
 A student is **assigned** an assessment when its owner puts the roll number on the roster (assessment page →
@@ -335,7 +375,7 @@ setting is off for existing and new assessments:
 
 | Setting | Off (default) | On |
 | --- | --- | --- |
-| Instructions | Not shown | Shown to roster students |
+| Instructions | Not shown | Shown to roster students; [locked](#published-content-is-locked) once published |
 | `questions_visible` | No questions | Approved question text and maximum marks: never model answers, rubrics or reference material |
 | `student_uploads_open` | Only faculty upload sheets | A roster student uploads their own sheet once, while the materials are approved and before `uploads_close_at` |
 
