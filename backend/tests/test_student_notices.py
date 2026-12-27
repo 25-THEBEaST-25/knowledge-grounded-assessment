@@ -336,7 +336,7 @@ def test_a_sheet_that_arrives_after_the_removal_is_refused(open_):
 def test_an_edit_that_waited_for_a_hiding_finds_the_questions_hidden(open_):
     w = open_
     assert _second_waits_for_first(lambda db: _hiding(db, w), lambda: edit(w, text="Corrected?")).status_code == 200
-    assert on_page(w) == [] and len(notices(w["sam"])) == 1
+    assert on_page(w) == [] and [n["kind"] for n in notices(w["sam"])] == ["uploads_paused", "questions_hidden"]
 
 
 def test_two_hidings_at_once_tell_students_once(open_):

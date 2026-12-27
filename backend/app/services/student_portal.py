@@ -14,19 +14,22 @@ The same holds for the instructions ("answer any two"), separately: they are sho
 faculty may change them, for example to say when to upload, while the questions stay as they were."""
 import hashlib
 import unicodedata
-from datetime import datetime, timezone
 from typing import Dict, List
 
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock
+from backend.app.services import audit, content_lock, upload_pause
 from backend.app.services import student_notices as notices
 from backend.app.services import submission_service as subs
 from backend.app.services.audit import Actor
 
 INSTRUCTIONS_LIMIT = 5000
 ROSTER_BATCH_LIMIT = 500
+
+
+_PAUSED = "Uploads are paused while your faculty updates the marking material. Nothing was submitted."
+_PAUSED_BY_HIDING = "Uploads are paused while the questions are hidden. Nothing was submitted."
 
 
 class StudentPortalError(ValueError):
@@ -39,16 +42,6 @@ class AlreadySubmitted(ValueError):
 
 class StaleQuestions(ValueError):
     """The questions or instructions are no longer the ones the student was shown (409)."""
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _aware(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)  # SQLite returns naive values
 
 
 def student_of(db: Session, user: m.User) -> m.Student | None:
@@ -65,18 +58,6 @@ def is_assigned(db: Session, student: m.Student, assessment_id) -> bool:
     return bool(
         db.query(m.AssessmentStudent.id).filter_by(student_id=student.id, assessment_id=assessment_id).first()
         or db.query(m.Submission.id).filter_by(student_id=student.id, assessment_id=assessment_id).first())
-
-
-def uploads_state(a: m.Assessment, now: datetime | None = None) -> str:
-    """open | closed | deadline_passed | not_ready (materials not approved)."""
-    if not a.student_uploads_open:
-        return "closed"
-    if a.status != "MATERIALS_APPROVED":
-        return "not_ready"
-    close = _aware(a.uploads_close_at)
-    if close is not None and (now or _now()) >= close:
-        return "deadline_passed"
-    return "open"
 
 
 # Plain words for students. Internal states, errors and confidence values are for faculty only.
@@ -126,14 +107,15 @@ def _refuse_stale_instructions(a: m.Assessment, seen: str) -> None:
 
 
 def assessment_view(db: Session, a: m.Assessment, student: m.Student, user: m.User, *, detail: bool) -> Dict:
-    state = uploads_state(a)
+    state = upload_pause.state(a)
     mine = (db.query(m.Submission).filter_by(assessment_id=a.id, student_id=student.id)
             .order_by(m.Submission.created_at).all())
     view = {
         "id": str(a.id), "title": a.title, "subject": a.subject.name if a.subject else "",
         "instructions": a.instructions or "",
         "questions_available": a.shown_questions is not None,  # not the approval: content_lock.show_questions
-        "uploads": state, "uploads_close_at": _aware(a.uploads_close_at).isoformat() if a.uploads_close_at else None,
+        "uploads": state, "uploads_close_at": upload_pause.aware(a.uploads_close_at).isoformat() if a.uploads_close_at else None,
+        "uploads_wait_for_questions": bool(a.interrupted_by_hiding),  # else a pause waits for the approval
         "can_upload": state == "open" and not mine,
         "submissions": [_submission_view(db, s, user) for s in mine],
     }
@@ -170,10 +152,12 @@ def student_upload(db: Session, a: m.Assessment, student: m.Student, user: m.Use
     db.refresh(a)
     if not is_assigned(db, student, a.id):  # removed from the roster since the request began
         raise LookupError("Assessment not found")
-    state = uploads_state(a)
+    state = upload_pause.state(a)
     if state != "open":
         raise StudentPortalError({
             "closed": "Uploads are not open for this assessment.",
+            "paused": (_PAUSED_BY_HIDING if a.interrupted_by_hiding else _PAUSED)
+            + (" Your deadline will be moved by the time lost." if a.uploads_close_at else ""),
             "not_ready": "This assessment is not ready for answers yet.",
             "deadline_passed": "The deadline for uploads has passed.",
         }[state])
@@ -260,7 +244,7 @@ def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> 
     display also needs hide_reason: students are told, and read it."""
     lock = content_lock.hold(db, a.id)
     db.refresh(a)
-    before = access_view(a)
+    before, new_deadline = access_view(a), False
     hiding = lock.questions_shown and not changes.get("questions_visible", True)
     reason = notices.clean_reason(changes.get("hide_reason"), "hiding the questions") if hiding else None
     if not changes.get("questions_visible", a.questions_visible):  # hiding them in this request withdraws them
@@ -279,18 +263,24 @@ def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> 
         value = changes["uploads_close_at"]
         if value is not None and value.tzinfo is None:
             raise StudentPortalError("Give the deadline with its time zone.")
-        a.uploads_close_at = value
+        new_deadline = value != upload_pause.aware(a.uploads_close_at)
+        if new_deadline:
+            a.uploads_close_at = value
+            upload_pause.deadline_set_by_owner(a)
     hidden = [q["id"] for q in a.shown_questions or []] or [
         sq.full_id for sq in content_lock.questions(db, a.id) if sq.question.approved] if hiding else []
     if not a.questions_visible:
         a.shown_questions = None
     content_lock.show_questions(db, a)
+    time_back = hiding and upload_pause.questions_hidden(a, uploads_worked=before["uploads"] == "open")
+    upload_pause.resume_if_over(db, a, actor, deadline_just_set=new_deadline)
     db.flush()
     after = access_view(a)
     if after != before:
         payload = {k: {"from": before[k], "to": after[k]} for k in after if after[k] != before[k]}
         if hiding:
-            told = notices.tell(db, a.id, notices.QUESTIONS_HIDDEN, reason=reason)
+            told = notices.tell(db, a.id, notices.QUESTIONS_HIDDEN, reason=reason,
+                                details={"deadline_moves": time_back and a.uploads_close_at is not None})
             payload.update(hide_reason=reason, questions_hidden=hidden, students_told=told)
         if "questions_visible" in payload:
             payload.update(content_lock.shown_now(db, a))
@@ -301,6 +291,6 @@ def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> 
 def access_view(a: m.Assessment) -> Dict:
     return {"instructions": a.instructions or "", "questions_visible": bool(a.questions_visible),
             "student_uploads_open": bool(a.student_uploads_open),
-            "uploads_close_at": _aware(a.uploads_close_at).isoformat() if a.uploads_close_at else None,
-            "uploads": uploads_state(a)}
+            "uploads_close_at": upload_pause.aware(a.uploads_close_at).isoformat() if a.uploads_close_at else None,
+            "uploads": upload_pause.state(a)}
 

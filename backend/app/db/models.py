@@ -141,6 +141,9 @@ class Assessment(_Row, Base):
     uploads_close_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # The questions students see now ({id, text, max_marks}), NULL if none (0009): content_lock.show_questions.
     shown_questions: Mapped[list | None] = mapped_column(NullableJson, nullable=True)
+    # Since when open uploads do not work, and whether hidden questions are a cause (0010): services/upload_pause.py.
+    uploads_interrupted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    interrupted_by_hiding: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     subject = relationship("Subject")
 
 

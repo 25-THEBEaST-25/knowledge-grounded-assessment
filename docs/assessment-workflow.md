@@ -376,10 +376,26 @@ themselves are locked too: see [Published content is locked](#published-content-
 
 AI-proposed marks, raw evidence and unpublished results are never returned to students.
 
+### When uploads stop because of the faculty
+
+Open uploads are interrupted when approved marking material changes, which withdraws the approval, and when the owner
+hides questions that students were answering. Students must not lose that time (`services/upload_pause.py`):
+
+| | |
+| --- | --- |
+| **Start** | The first of these while uploads work: switched on, approved, and before the deadline. Later changes do not start it again. Students get one notice; the page and the refused upload say why. The owner is warned before saving |
+| **End** | Uploads work again: approved, hidden questions shown again, uploads switched on. An approval never switches uploads on that the owner switched off |
+| **Deadline** | In the same transaction it moves by all the time lost and by at least 60 minutes, and at least 60 minutes are then left. Whole minutes, rounded up. Students get a notice with it |
+| **Audit** | `assessment.uploads_paused` (since when), `assessment.uploads_resumed` (both deadlines, students told) |
+
+Without a deadline there is nothing to move. A deadline that had already passed stays. If the owner sets a new deadline
+during an interruption, only the time after that counts; one set in the same request that ends it is taken as it is.
+While questions are hidden but approved, sheets are still accepted until the old deadline. Received sheets are never touched.
+
 ### Notices to students
 
-`student_notices` has one row for each student and event: the questions were hidden, or the student was removed from the
-roster. It is written in the transaction of the change and its audit row, so none exists without the others. Everyone
+`student_notices` has one row for each student and event: the questions were hidden, the student was removed from the
+roster, or uploads were paused or opened again. It is written in the transaction of the change and its audit row, so none exists without the others. Everyone
 assigned the assessment at that moment is told; SNAPTIX does not record who opened the questions. Students read their own
 notices on their dashboard and on the assessment (`GET /students/me/notices`), with the faculty's reason as plain text and
 without faculty names, accounts or audit data. No route changes or deletes a notice. It proves that a notice was issued,
@@ -485,7 +501,7 @@ was introduced have no `changes`.
 Two things to know:
 
 - New model answers or notes still need approving again. Until then the assessment is in `DRAFT`: students see the same
-  questions as before, but cannot upload.
+  questions as before, but their uploads are [paused](#when-uploads-stop-because-of-the-faculty).
 - The older `/materials/approve` and `/handwritten/evaluate` routes write only to the in-memory knowledge repository
   used for retrieval. They cannot change the questions students see, so they are not locked.
 

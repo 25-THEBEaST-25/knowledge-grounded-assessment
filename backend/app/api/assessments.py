@@ -16,7 +16,7 @@ from backend.app.api.access import GRADE, MANAGE, PUBLISH, VIEW, Caller
 from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
 from backend.app.services import materials_service as mat
-from backend.app.services import audit, content_lock, document_sandbox, read_models, review_service, storage, submission_service as subs
+from backend.app.services import audit, content_lock, document_sandbox, read_models, review_service, storage, submission_service as subs, upload_pause
 from backend.app.services import student_notices as notices
 from backend.app.services import student_portal as portal
 from backend.app.services.pdf_utils import render_pdf_pages
@@ -155,6 +155,8 @@ def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Calle
                              "answered": lock.answered},
             # an answer sheet then needs the uploader's confirmation (upload_submission)
             "questions_changed_since_shown": content_lock.changed_since_shown(db, a.id),
+            # "open": saving material now pauses the students' uploads (services/upload_pause.py)
+            "student_uploads": upload_pause.state(a),
             "items": mat.review_status(db, a.id),
             "documents": [{"id": str(d.id), "kind": d.kind, "filename": d.filename, "approved": d.approved,
                            "version": d.version, "index_status": d.index_status}
