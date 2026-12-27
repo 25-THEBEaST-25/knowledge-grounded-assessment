@@ -15,7 +15,7 @@ from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.materials_service import max_upload_bytes
 from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text
 from backend.app.services.pdf_utils import render_pdf_pages
-from backend.app.services.answer_mapping import AnswerSheetMapper
+from backend.app.services.answer_mapping import AnswerSheetMapper, MappedAnswer
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +48,13 @@ class ProcessingInProgressError(SubmissionBusyError):
     """Refused because the answer sheet is being processed (OCR + segmentation)."""
 
 
+class WaitingForApprovalError(SubmissionBusyError):
+    """Refused because the materials wait for (re-)approval: an unapproved answer would not be stored."""
+
+
 EVALUATING = "EVALUATING"
 PROCESSING = "PROCESSING"
+APPROVED = "MATERIALS_APPROVED"
 _NOT_CLAIMABLE = ("UPLOADED", PROCESSING, "FAILED", EVALUATING)
 PROCESS_DURING_EVALUATION_ERROR = (
     "Not processed: this submission is being evaluated right now, and processing the answer sheet again would "
@@ -59,6 +64,11 @@ PROCESS_DURING_EVALUATION_ERROR = (
 PROCESSING_ALREADY_RUNNING_ERROR = (
     "This answer sheet is already being processed. Nothing new was started. Wait until processing finishes "
     "(status no longer PROCESSING), then review the extracted answers and confirm the OCR.")
+WAITING_FOR_APPROVAL_ERROR = (
+    "The answer sheet was not read: the assessment's materials are waiting for approval. The sheet and every answer "
+    "already stored were kept. Approve the assessment, then process the sheet again.")
+CLAIM_LOST_ERROR = ("This reading of the answer sheet was discarded: the sheet was released or processed again "
+                    "meanwhile. The stored answers were not changed.")
 CORRECTION_DURING_PROCESSING_ERROR = (
     "This answer was not changed: the answer sheet is being processed again right now, which replaces every "
     "extracted answer. Wait until processing finishes, then correct the new text if needed and confirm the OCR.")
@@ -77,7 +87,7 @@ def _ext(name: str) -> str:
 def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, student_name: str, filename: str,
                       content: bytes, actor: str, submitted_by=None) -> Dict:
     """`submitted_by`: the account uploading (stored on a new submission, not on a duplicate)."""
-    if assessment.status != "MATERIALS_APPROVED":
+    if assessment.status != APPROVED:
         raise SubmissionError("Assessment materials must be approved by faculty before accepting submissions.")
     ext = _ext(filename)
     if ext not in ALLOWED:
@@ -150,23 +160,36 @@ def _refuse_if_busy(status: str) -> None:
         raise ProcessingInProgressError(PROCESSING_ALREADY_RUNNING_ERROR)
 
 
+ADD, REPLACE = "add", "replace"  # what a reading may do with the answers already stored
+
+
 def claim_processing(db: Session, submission_id, *, force: bool = False) -> bool:
-    """Atomically move the submission to PROCESSING before any work is scheduled; the caller commits on True
-    and must roll back on an exception. Returns False (nothing claimed, nothing to do) for an unforced request
-    on an already-extracted submission.
+    """claim_reading() for callers that only need to know whether the submission was claimed."""
+    return claim_reading(db, submission_id, force=force) is not None
+
+
+def claim_reading(db: Session, submission_id, *, force: bool = False) -> Optional[str]:
+    """Atomically move the submission to PROCESSING before any work is scheduled; the caller commits a claim and must
+    roll back on an exception. Returns what the reading may do, for run_claimed_processing():
+
+    - None: nothing claimed, nothing to do (an unforced request on a sheet that has every answer);
+    - ADD: store missing answers only. A first reading, an approved question without an answer, and every retry of a
+      FAILED sheet, forced or not: the failure kept the stored answers, so the retry keeps them too;
+    - REPLACE: a forced second reading, which also replaces uncorrected answers.
 
     A compare-and-set on the submission row, the row claim_evaluation(), correct_response_text(),
     confirm_ocr_review() and review_service.record_review() also write: it succeeds only if the status is still
     the one read here, so an evaluation that started in between makes it match nothing. Raises
-    EvaluationInProgressError / ProcessingInProgressError / SubmissionBusyError (409), or
-    ReviewedSubmissionError (409) when re-extracting would delete faculty reviews."""
+    EvaluationInProgressError / ProcessingInProgressError / SubmissionBusyError (409), ReviewedSubmissionError (409)
+    when a second reading would replace reviewed answers, or WaitingForApprovalError (409)."""
     sub = db.get(m.Submission, submission_id)
     if sub is None:
         raise SubmissionError("Submission not found.")
     observed = sub.status
     _refuse_if_busy(observed)  # fast refusal: a plain read never waits on another writer's lock (SQLite)
-    if not _will_reextract(sub, force):
-        return False  # an unforced run on an extracted submission is a harmless skip
+    if not _will_reextract(sub, force) and not review_service.missing_answers(db, sub.id):
+        return None  # an unforced run on a completely extracted submission is a harmless skip
+    mode = REPLACE if force and observed != "FAILED" else ADD
     won = db.execute(
         update(m.Submission)
         .where(m.Submission.id == sub.id, m.Submission.status == observed)
@@ -183,84 +206,147 @@ def claim_processing(db: Session, submission_id, *, force: bool = False) -> bool
     review_service.refuse_if_published(db, sub.id)  # the row is ours now: a published sheet is never re-extracted
     # Checked after the update: the row is now ours (PostgreSQL row lock / SQLite write lock), and a review
     # committed before it is visible to this new statement. A review arriving later sees PROCESSING and is refused.
-    if _has_reviews(db, sub.id):
+    if mode == REPLACE and _has_reviews(db, sub.id):
         raise ReviewedSubmissionError(REVIEWED_REPROCESS_ERROR)
-    return True
+    if review_service.hold_assessment(db, sub.assessment_id) != APPROVED:
+        raise WaitingForApprovalError(WAITING_FOR_APPROVAL_ERROR)
+    return mode
 
 
 def process_submission(db: Session, submission_id, *, ocr_fn: Callable[[bytes], OCRResult] = extract_text,
                        force: bool = False, actor: str = "system") -> Dict:
     """Claim and process in one transaction (caller commits). Idempotent: an already-extracted submission is
     left alone unless force=True, which is refused once faculty have reviewed any answer."""
-    if not claim_processing(db, submission_id, force=force):
+    mode = claim_reading(db, submission_id, force=force)
+    if mode is None:
         return {"status": db.get(m.Submission, submission_id).status, "skipped": True}
-    return run_claimed_processing(db, submission_id, ocr_fn=ocr_fn, actor=actor)
+    return run_claimed_processing(db, submission_id, ocr_fn=ocr_fn, actor=actor, mode=mode)
 
 
 def run_claimed_processing(db: Session, submission_id, *, ocr_fn: Callable[[bytes], OCRResult] = extract_text,
-                           actor: str = "system") -> Dict:
-    """OCR + segmentation + response creation for a submission claimed with claim_processing(); the caller
-    commits. Ends the claim: NEEDS_REVIEW on success, FAILED (with the reason) on a recorded failure. An
-    unexpected exception leaves PROCESSING for the caller to mark FAILED after rolling back."""
+                           actor: str = "system", mode: str = ADD) -> Dict:
+    """Read a submission claimed with claim_reading() and store its answers; the caller commits. Ends the claim:
+    NEEDS_REVIEW on success, FAILED (with the reason) on a recorded failure. An unexpected exception leaves PROCESSING
+    for the caller to mark FAILED after rolling back.
+
+    The whole sheet is read first, while nothing is written or deleted. The answers are then stored in one step that
+    holds the submission and the assessment, using the questions approved at that moment. So a failed, interrupted or
+    outdated reading changes no stored answer."""
     sub = db.get(m.Submission, submission_id)
     if sub is None or sub.status != PROCESSING:
         raise SubmissionError("Processing was not claimed for this submission.")
-    if _has_reviews(db, sub.id):  # defence in depth: reviews are refused while PROCESSING
-        raise ReviewedSubmissionError(REVIEWED_REPROCESS_ERROR)
-    existing = db.query(m.StudentResponse).filter_by(submission_id=sub.id)
-    has_existing = existing.count() > 0
-
-    try:  # read the stored sheet before any existing responses are deleted
-        content = storage.read(sub.storage_path)
-    except (FileNotFoundError, ValueError) as exc:
-        reason = "file_missing" if isinstance(exc, FileNotFoundError) else "invalid_storage_path"
-        sub.status = "FAILED"
-        sub.error = MISSING_FILE_ERROR if reason == "file_missing" else "Answer sheet storage path is invalid."
-        audit.log(db, actor, "submission.failed", "submission", sub.id, {"error": sub.error, "reason": reason})
-        db.flush()
-        return {"status": "FAILED", "error": sub.error}
-
-    if has_existing:
-        for r in existing.all():
-            db.delete(r)
-        db.flush()
-
-    sub.ocr_review_confirmed = False  # already reset by the claim; kept so this transaction asserts it too
-    subqs = [sq for q in db.query(m.Question).filter_by(assessment_id=sub.assessment_id) for sq in q.subquestions if sq.approved]
-    expected = [sq.full_id for sq in subqs]
-    mapper = AnswerSheetMapper(expected)
-    page_confs: List[float] = []
     try:
-        for page_no, img in enumerate(_pages(sub, content), start=1):
-            ocr = ocr_fn(img)
-            page_confs.append(ocr.mean_confidence)
-            mapper.add_page(page_no, ocr)
+        content = storage.read(sub.storage_path)
+    except FileNotFoundError:
+        return _reading_failed(db, sub, actor, MISSING_FILE_ERROR, "file_missing")
+    except ValueError:
+        return _reading_failed(db, sub, actor, "Answer sheet storage path is invalid.", "invalid_storage_path")
+    try:
+        pages = [ocr_fn(img) for img in _pages(sub, content)]
     except (OCRUnavailableError, InvalidImageError, ValueError) as exc:
-        sub.status, sub.error = "FAILED", str(exc)[:500]  # honest failure; retry later via process(force)
-        audit.log(db, actor, "submission.failed", "submission", sub.id, {"error": sub.error})
-        return {"status": "FAILED", "error": sub.error}
+        return _reading_failed(db, sub, actor, str(exc)[:500])  # honest failure; retry later
 
-    answers = mapper.answers()
-    for sq in subqs:
-        a = answers.get(sq.full_id)
-        if a is None:
-            db.add(m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text="", detected=False,
-                                     needs_review=True, review_reasons=["ANSWER_NOT_FOUND"]))
-            continue
-        reasons = []
-        if a.ocr_confidence < policy.ocr_flag_threshold():
-            reasons.append("LOW_OCR_CONFIDENCE")
-        if a.mapping_confidence < policy.review_threshold():
-            reasons.append("UNCERTAIN_QUESTION_MAPPING")
-        db.add(m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text=a.text, detected=True,
-                                 ocr_confidence=a.ocr_confidence, mapping_confidence=a.mapping_confidence,
-                                 region_ref={"regions": a.regions}, needs_review=bool(reasons), review_reasons=reasons))
-    sub.ocr_confidence = round(sum(page_confs) / len(page_confs), 4) if page_confs else 0.0
-    sub.status = "NEEDS_REVIEW"
-    audit.log(db, actor, "submission.extracted", "submission", sub.id, {"pages": len(page_confs), "subquestions": len(subqs)})
+    _hold_claim(db, sub)
+    if review_service.hold_assessment(db, sub.assessment_id) != APPROVED:  # withdrawn since the claim
+        return _reading_failed(db, sub, actor, WAITING_FOR_APPROVAL_ERROR, "waiting_for_approval")
+    return _store_answers(db, sub, pages, actor, mode)
+
+
+def _hold_claim(db: Session, sub: m.Submission) -> None:
+    """Take the submission row until commit, only while it is still PROCESSING."""
+    held = db.execute(update(m.Submission).where(m.Submission.id == sub.id, m.Submission.status == PROCESSING)
+                      .values(status=PROCESSING).execution_options(synchronize_session=False)).rowcount
+    if held != 1:
+        raise SubmissionBusyError(CLAIM_LOST_ERROR)
+
+
+def _reading_failed(db: Session, sub: m.Submission, actor: str, error: str, reason: Optional[str] = None) -> Dict:
+    _hold_claim(db, sub)
+    sub.status, sub.error = "FAILED", error
+    audit.log(db, actor, "submission.failed", "submission", sub.id, {"error": error, **({"reason": reason} if reason else {})})
     db.flush()
-    return {"status": "NEEDS_REVIEW", "responses": len(subqs), "ocr_confidence": sub.ocr_confidence}
+    return {"status": "FAILED", "error": error}
 
+
+def _store_answers(db: Session, sub: m.Submission, pages: List[OCRResult], actor: str, mode: str) -> Dict:
+    """One answer row per approved question. The caller holds the submission and the assessment."""
+    questions = list(db.scalars(select(m.SubQuestion).join(m.Question)
+                                .where(m.Question.assessment_id == sub.assessment_id)
+                                .execution_options(populate_existing=True)))
+    # Every question's marker splits the text, approved or not: otherwise the text of an unapproved question would be
+    # appended to the answer before it. Approved ones first: a sheet without any marker goes to the first.
+    questions.sort(key=lambda sq: not sq.approved)
+    approved = [sq for sq in questions if sq.approved]
+    mapper = AnswerSheetMapper([sq.full_id for sq in questions])
+    for page_no, ocr in enumerate(pages, start=1):
+        mapper.add_page(page_no, ocr)
+    found = mapper.answers()
+
+    stored = {r.subquestion_id: r for r in db.scalars(select(m.StudentResponse).where(m.StudentResponse.submission_id == sub.id)
+                                                      .execution_options(populate_existing=True))}
+    reviewed = set(db.scalars(select(m.HumanReview.response_id).join(m.StudentResponse)
+                              .where(m.StudentResponse.submission_id == sub.id)))
+    to_write, replaced = [], []
+    for sq in approved:
+        old, new = stored.get(sq.id), found.get(sq.full_id)
+        if old is not None and _keeps(old, new, mode, old.id in reviewed):
+            _flag_difference(old, new)
+            continue
+        if old is not None:
+            replaced.append({"subquestion": sq.full_id, "text": old.text,
+                             "ai_marks": review_service.response_marks(db, old)["ai_marks"]})
+            db.delete(old)
+        to_write.append((sq, new))
+    db.flush()  # the deletions first: one row per question
+    if replaced:
+        audit.log(db, actor, "submission.answers_replaced", "submission", sub.id, {"answers": replaced})
+    for sq, new in to_write:
+        db.add(_new_response(sub, sq, new))
+
+    confidences = [p.mean_confidence for p in pages]
+    sub.ocr_confidence = round(sum(confidences) / len(confidences), 4) if confidences else 0.0
+    sub.ocr_review_confirmed = False  # already reset by the claim; kept so this transaction asserts it too
+    sub.status = "NEEDS_REVIEW"
+    db.flush()
+    if db.scalar(select(m.AssessmentResult.id).where(m.AssessmentResult.submission_id == sub.id)):
+        review_service.recompute_submission_result(db, sub.id)  # its totals follow the answers stored now
+    audit.log(db, actor, "submission.extracted", "submission", sub.id,
+              {"pages": len(pages), "subquestions": len(approved), "written": [sq.full_id for sq, _ in to_write],
+               "not_approved": sorted(sq.full_id for sq in questions if not sq.approved and sq.full_id in found)})
+    db.flush()
+    return {"status": sub.status, "responses": len(approved), "ocr_confidence": sub.ocr_confidence}
+
+
+def _keeps(old: m.StudentResponse, new: Optional[MappedAnswer], mode: str, reviewed: bool) -> bool:
+    """Whether a stored answer stays as it is. Never replaced: a faculty correction, a reviewed answer, and any answer
+    by a reading that found nothing. An empty one is filled in by any reading that finds text."""
+    if old.extraction_edited or reviewed or new is None:
+        return True
+    return mode == ADD and bool(old.text.strip())
+
+
+def _flag_difference(old: m.StudentResponse, new: Optional[MappedAnswer]) -> None:
+    """Tell faculty when the sheet no longer reads like the answer that was kept (a correction differs on purpose)."""
+    if old.extraction_edited or (new.text if new else "") == old.text:
+        return
+    reason = "SHEET_READS_DIFFERENTLY" if new else "EARLIER_ANSWER_KEPT"
+    old.needs_review = True
+    if reason not in (old.review_reasons or []):
+        old.review_reasons = [*(old.review_reasons or []), reason]
+
+
+def _new_response(sub: m.Submission, sq: m.SubQuestion, a: Optional[MappedAnswer]) -> m.StudentResponse:
+    if a is None:
+        return m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text="", detected=False,
+                                 needs_review=True, review_reasons=["ANSWER_NOT_FOUND"])
+    reasons = []
+    if a.ocr_confidence < policy.ocr_flag_threshold():
+        reasons.append("LOW_OCR_CONFIDENCE")
+    if a.mapping_confidence < policy.review_threshold():
+        reasons.append("UNCERTAIN_QUESTION_MAPPING")
+    return m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text=a.text, detected=True,
+                             ocr_confidence=a.ocr_confidence, mapping_confidence=a.mapping_confidence,
+                             region_ref={"regions": a.regions}, needs_review=bool(reasons), review_reasons=reasons)
 
 
 def _refuse_correction_if_busy(status: Optional[str]) -> None:

@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 from sqlalchemy import create_engine, text, update
+from sqlalchemy.exc import OperationalError
 
 from backend.app.db import models as m
 from backend.app.db.session import new_session, set_engine
@@ -291,3 +292,118 @@ def test_correction_racing_an_uncommitted_process_claim_waits_then_is_refused(pg
                 lambda db: subs.correct_response_text(db, rid, CORRECTED, actor="Dr. Rao"))
     assert isinstance(out.get("error"), subs.ProcessingInProgressError), out
     assert _text(rid) != CORRECTED
+
+
+# ---------------------------------------------------------------- stored answers and approvals (test_lost_answers.py)
+def _claimed(c, *, force):
+    """A sheet whose Q1a was corrected by faculty, claimed (committed) for another reading."""
+    sid = uuid.UUID(submit(c, setup_assessment(c)))
+    run(c, str(sid), evaluate="false")
+    with new_session() as db:
+        q1a = (db.query(m.StudentResponse).join(m.SubQuestion).filter(m.StudentResponse.submission_id == sid,
+                                                                     m.SubQuestion.full_id == "Q1a").one())
+        subs.correct_response_text(db, q1a.id, CORRECTED, actor="Dr. Rao")
+        db.commit()
+    if force:
+        with new_session() as db:
+            assert subs.claim_reading(db, sid, force=True) == subs.REPLACE
+            db.commit()
+    return sid
+
+
+def _answers(sid):
+    with new_session() as db:
+        return {full_id: text_ for full_id, text_ in db.query(m.SubQuestion.full_id, m.StudentResponse.text)
+                .join(m.StudentResponse, m.StudentResponse.subquestion_id == m.SubQuestion.id)
+                .filter(m.StudentResponse.submission_id == sid)}
+
+
+def _withdraw_approval(db, sid):
+    """What editing Q1a does (materials_service.edit_subquestion and its route)."""
+    a = db.get(m.Assessment, db.get(m.Submission, sid).assessment_id)
+    q = db.query(m.SubQuestion).join(m.Question).filter(m.Question.assessment_id == a.id, m.SubQuestion.full_id == "Q1a").one()
+    q.approved, a.status = False, "DRAFT"
+    db.flush()
+
+
+def _approve_new_question(db, sid):
+    a = db.get(m.Assessment, db.get(m.Submission, sid).assessment_id)
+    q = db.query(m.Question).filter_by(assessment_id=a.id).first()
+    db.add(m.SubQuestion(question_id=q.id, key="c", full_id="Q1c", text="New?", max_marks=1, approved=True))
+    db.execute(update(m.Assessment).where(m.Assessment.id == a.id).values(status="MATERIALS_APPROVED"))
+    db.flush()
+
+
+def _store(db, sid):
+    return subs.run_claimed_processing(db, sid, mode=subs.REPLACE)
+
+
+def test_storing_answers_waits_for_an_uncommitted_edit_then_stores_nothing(pg):
+    sid = _claimed(pg, force=True)
+    before = _answers(sid)
+    out = _race(lambda db: _withdraw_approval(db, sid), lambda db: _store(db, sid))
+    assert out["value"]["status"] == "FAILED" and "approv" in out["value"]["error"], out
+    assert _answers(sid) == before and _sub_state(sid)[0] == "FAILED"
+
+
+def test_an_edit_waits_for_answers_being_stored_and_loses_none(pg):
+    sid = _claimed(pg, force=True)
+    out = _race(lambda db: _store(db, sid), lambda db: _withdraw_approval(db, sid))
+    assert "error" not in out, out
+    assert _answers(sid)["Q1a"] == CORRECTED and set(_answers(sid)) == {"Q1a", "Q1b"}
+
+
+def test_two_runs_of_one_claim_store_the_answers_once(pg):
+    sid = _claimed(pg, force=True)
+    out = _race(lambda db: _store(db, sid), lambda db: _store(db, sid))
+    assert isinstance(out.get("error"), subs.SubmissionBusyError), out
+    assert _answers(sid)["Q1a"] == CORRECTED and set(_answers(sid)) == {"Q1a", "Q1b"}
+    assert _sub_state(sid)[0] == "NEEDS_REVIEW"
+
+
+def test_two_requests_for_a_missing_answer_exactly_one_reads_the_sheet(pg):
+    sid = _claimed(pg, force=False)
+    with new_session() as db:
+        _approve_new_question(db, sid)
+        db.commit()
+    out = _race(lambda db: subs.claim_reading(db, sid), lambda db: subs.claim_reading(db, sid))
+    assert isinstance(out.get("error"), subs.ProcessingInProgressError), out
+
+
+def test_publishing_waits_for_an_uncommitted_approval_then_names_the_missing_answer(pg):
+    sid, _ = _evaluated(pg)
+    for r in pg.get(f"/submissions/{sid}", headers=F).json()["responses"]:
+        assert pg.post(f"/responses/{r['id']}/review", json={"action": "ACCEPT"}, headers=F).status_code == 200
+    out = _race(lambda db: _approve_new_question(db, sid),
+                lambda db: review_service.publish_result(db, sid, reviewer="Dr. Rao"))
+    assert isinstance(out.get("error"), review_service.ReviewConflictError) and "Q1c" in str(out["error"]), out
+
+
+@pytest.mark.parametrize("moment", ["while reading", "after writing"])
+def test_a_lost_database_connection_keeps_every_earlier_answer(pg, monkeypatch, moment):
+    sid = _claimed(pg, force=True)
+    before = _answers(sid)
+    ocr = FakeOCR("Q1(a) Another reading.\nQ1(b) Another reading.")
+    with new_session() as db:
+        pid = db.scalar(text("SELECT pg_backend_pid()"))
+
+        def cut():
+            with new_session() as other:
+                other.execute(text("SELECT pg_terminate_backend(:pid)"), {"pid": pid})
+        if moment == "while reading":
+            read = lambda image: (cut(), ocr.extract(image))[1]  # noqa: E731
+        else:
+            read, original = ocr.extract, subs.audit.log
+
+            def cut_before_the_last_record(session, actor, action, *a, **kw):
+                if action == "submission.extracted":
+                    cut()
+                return original(session, actor, action, *a, **kw)
+            monkeypatch.setattr(subs.audit, "log", cut_before_the_last_record)
+        with pytest.raises(OperationalError):
+            subs.run_claimed_processing(db, sid, ocr_fn=read, mode=subs.REPLACE)
+    monkeypatch.undo()
+
+    assert _answers(sid) == before and _sub_state(sid)[0] == "PROCESSING"
+    assert subs.release_interrupted_processing(new_session)  # the next start
+    assert _answers(sid) == before and _sub_state(sid)[0] == "FAILED"

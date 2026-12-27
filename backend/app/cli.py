@@ -2,10 +2,12 @@
 
     backend/.venv312/bin/python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"
     backend/.venv312/bin/python -m backend.app.cli invite --by you@college.edu --role faculty [--email them@college.edu]
+    backend/.venv312/bin/python -m backend.app.cli check-answers
 
-It writes to the database DATABASE_URL names (the local SQLite file when it is unset), which must already be migrated
-(`alembic -c backend/alembic.ini upgrade head`). The password is asked for twice without echo, or read from standard
-input with --password-stdin; it is never accepted as an argument, where it would land in the shell history."""
+They use the database DATABASE_URL names (the local SQLite file when it is unset). check-answers only reads it; the
+others write to it, and it must already be migrated (`alembic -c backend/alembic.ini upgrade head`). The password is
+asked for twice without echo, or read from standard input with --password-stdin; it is never accepted as an argument,
+where it would land in the shell history."""
 import argparse
 import getpass
 import sys
@@ -131,6 +133,33 @@ def invite(args) -> int:
     return 0
 
 
+def check_answers(args) -> int:
+    """List the extracted sheets on which an approved question was never read. Reads only, and prints ids and question
+    numbers, never a student's name, roll number or answer."""
+    from backend.app.db import models as m
+    from backend.app.db.session import get_engine, new_session
+    from backend.app.services import review_service
+
+    engine = get_engine()
+    if "student_responses" not in inspect(engine).get_table_names():
+        return _fail(f"{engine.url.render_as_string(hide_password=True)} is not a SNAPTIX database")
+    print(f"Database: {engine.url.render_as_string(hide_password=True)}")
+    with new_session() as db:
+        sheets = db.query(m.Submission).filter(m.Submission.status.not_in(("UPLOADED", "PROCESSING"))).all()
+        found = 0
+        for sub in sheets:
+            missing = review_service.missing_answers(db, sub.id)
+            never_read = db.query(m.StudentResponse).filter_by(submission_id=sub.id).count() == 0
+            if not missing or (sub.status == "FAILED" and never_read):  # complete, or Retry reads all of it
+                continue
+            found += 1
+            res = db.query(m.AssessmentResult).filter_by(submission_id=sub.id).first()
+            print(f"  sheet {sub.id} of assessment {sub.assessment_id}: no answer for {', '.join(missing)}"
+                  + (" (published)" if res and res.published else ""))
+        print(f"{found} of {len(sheets)} sheets have approved questions that were never read.")
+    return 0
+
+
 def main(argv=None) -> int:
     load_project_env()
     parser = argparse.ArgumentParser(prog="python -m backend.app.cli")
@@ -146,8 +175,9 @@ def main(argv=None) -> int:
     p.add_argument("--roll-no", help="student invitations: the roll number the account will own")
     p.add_argument("--email", help="only this address may register with it")
     p.add_argument("--hours", type=int, default=72, help="how long it stays valid (default 72)")
+    commands.add_parser("check-answers", help="list sheets with approved questions that were never read (read-only)")
     args = parser.parse_args(argv)
-    return create_admin(args) if args.command == "create-admin" else invite(args)
+    return {"create-admin": create_admin, "invite": invite, "check-answers": check_answers}[args.command](args)
 
 
 if __name__ == "__main__":
