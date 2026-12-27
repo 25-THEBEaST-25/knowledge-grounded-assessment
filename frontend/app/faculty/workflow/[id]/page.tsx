@@ -324,7 +324,8 @@ export default function AssessmentHub({
       <SessionBar role="faculty" />
 
       {detail && <TeamCard assessmentId={id} owner={detail.my_role === "owner"} canPublish={detail.can_publish} />}
-      {detail && <StudentsCard assessmentId={id} owner={detail.my_role === "owner"} lock={detail.content_lock} onSaved={() => void load()} />}
+      {detail && <StudentsCard assessmentId={id} owner={detail.my_role === "owner"} lock={detail.content_lock}
+        uploads={detail.student_uploads} onSaved={() => void load()} />}
 
       {detail && contentLocked && (
         <p role="note" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="content-lock">
@@ -360,6 +361,18 @@ export default function AssessmentHub({
           className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"
         >
           {msg}
+        </p>
+      )}
+
+      {manage && (detail?.student_uploads === "open" || detail?.student_uploads === "paused") && (
+        <p role="note" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="uploads-warning">
+          {detail.student_uploads === "open" ? (
+            <><b>Students can upload now.</b> Uploading material or saving a question pauses their uploads until you approve
+              the materials again. They are told, and a deadline moves by the time lost, by at least an hour.</>
+          ) : (
+            <><b>Student uploads are paused.</b> They open again when the materials are approved and hidden questions are
+              shown again. A deadline then moves by the time lost, by at least an hour.</>
+          )}
         </p>
       )}
 

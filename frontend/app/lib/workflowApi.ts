@@ -70,6 +70,8 @@ export interface AssessmentDetail {
   /** What this account may do here. The server checks again on every request. */
   my_role: "owner" | "grader" | null; can_publish: boolean; can_manage: boolean;
   content_lock: ContentLock;
+  /** `open`: saving new material now pauses the students' uploads until the next approval. */
+  student_uploads: StudentAccess["uploads"];
   /** Students were once shown other questions: an answer sheet needs confirmation that it answers the present ones. */
   questions_changed_since_shown: boolean;
 }
@@ -133,12 +135,15 @@ export interface StudentResult {
 export interface RosterRow { roll_no: string; name: string; on_roster: boolean; has_account: boolean; submitted: boolean }
 export interface StudentAccess {
   instructions: string; questions_visible: boolean; student_uploads_open: boolean; uploads_close_at: string | null;
-  uploads: "open" | "closed" | "deadline_passed" | "not_ready";
+  /** `paused`: open uploads stopped by a change of the faculty; the deadline moves by the time lost. */
+  uploads: "open" | "closed" | "paused" | "deadline_passed" | "not_ready";
 }
 export interface MySubmission { id: string; filename: string; submitted_at: string; by_you: boolean; status: string; published: boolean }
 export interface MyAssessment {
   id: string; title: string; subject: string; instructions: string; questions_available: boolean;
   uploads: StudentAccess["uploads"]; uploads_close_at: string | null; can_upload: boolean; submissions: MySubmission[];
+  /** A pause lasts until hidden questions are shown again, not only until an approval. */
+  uploads_wait_for_questions: boolean;
   questions?: { id: string; text: string; max_marks: number | null }[];
   /** Names the questions shown, null if none are. Sent back with the answer sheet: 409 if they have changed since. */
   questions_version?: string | null;
@@ -149,7 +154,7 @@ export interface MyAssessment {
 /** What a student was told about a change by faculty. `reason` is plain text written by faculty. */
 export interface StudentNotice {
   id: string; assessment_id: string; assessment: string; kind: string; reason: string | null; at: string;
-  details: { submitted?: boolean };
+  details: { submitted?: boolean; deadline?: string | null; moved?: boolean; deadline_moves?: boolean };
 }
 
 const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });

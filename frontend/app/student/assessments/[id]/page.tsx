@@ -10,7 +10,7 @@ import { Card, CardBody, CardHeader } from "../../../components/ui/Card";
 import { Badge } from "../../../components/ui/Badge";
 import { StudentNotices } from "../../../components/StudentNotices";
 import { wf, type MyAssessment, type StudentNotice } from "../../../lib/workflowApi";
-import { uploadsLabel } from "../../../lib/studentUploads";
+import { pauseText, uploadsLabel } from "../../../lib/studentUploads";
 
 const ACCEPT = ".pdf,.png,.jpg,.jpeg";
 
@@ -102,7 +102,7 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
                     </button>
                   </form>
                 ) : a.submissions.length === 0 ? (
-                  <p className="text-sm text-slate-500">You cannot upload here at the moment.</p>
+                  <p className="text-sm text-slate-500" data-testid="no-upload">{a.uploads === "paused" ? pauseText(a) : "You cannot upload here at the moment."}</p>
                 ) : null}
                 {a.submissions.length > 0 && (
                   <ul className="mt-2 divide-y divide-slate-100 text-sm" data-testid="my-submissions">

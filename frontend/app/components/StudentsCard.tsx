@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect -- data is fetched after mount; state is set after awaited calls */
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, UserPlus } from "lucide-react";
 import { Card, CardBody, CardHeader } from "./ui/Card";
 import { OneTimeCode } from "./OneTimeCode";
@@ -19,9 +19,13 @@ function toLocalInput(iso: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+const toDraft = (s: StudentAccess) => ({ instructions: s.instructions, questions_visible: s.questions_visible,
+  student_uploads_open: s.student_uploads_open, close: toLocalInput(s.uploads_close_at) });
+
 const UPLOADS: Record<StudentAccess["uploads"], string> = {
   open: "Open: students on the roster can upload their answer sheet once.",
   closed: "Closed: students cannot upload.",
+  paused: "Paused: students cannot upload until uploads work again. Their deadline then moves by the time lost, by at least an hour.",
   deadline_passed: "Closed: the deadline has passed.",
   not_ready: "Waiting: uploads open once the materials are approved.",
 };
@@ -38,8 +42,8 @@ function ReasonField({ label, value, onChange }: { label: string; value: string;
 
 /** The students of one assessment: who is on the roster, what they see, and whether they may upload. Owners change
  * these; graders see them. The server checks every change again. */
-export function StudentsCard({ assessmentId, owner, lock, onSaved }: {
-  assessmentId: string; owner: boolean; lock: ContentLock; onSaved: () => void;
+export function StudentsCard({ assessmentId, owner, lock, uploads, onSaved }: {
+  assessmentId: string; owner: boolean; lock: ContentLock; uploads: StudentAccess["uploads"]; onSaved: () => void;
 }) {
   const [rows, setRows] = useState<RosterRow[] | null>(null);
   const [settings, setSettings] = useState<StudentAccess | null>(null);
@@ -52,18 +56,27 @@ export function StudentsCard({ assessmentId, owner, lock, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<{ code: string; label: string; delivery?: Delivery } | null>(null);
 
-  const load = useCallback(async () => {
+  const saved = useRef<ReturnType<typeof toDraft> | null>(null); // what the form was last filled with
+
+  /** `keepEdits`: something else changed (an approval, a pause), so what is being typed here stays. */
+  const load = useCallback(async (keepEdits = false) => {
     try {
       const [r, s] = await Promise.all([wf.roster(assessmentId), wf.studentAccess(assessmentId)]);
+      const now = toDraft(s), before = saved.current;
+      saved.current = now;
       setRows(r);
       setSettings(s);
-      setDraft({ instructions: s.instructions, questions_visible: s.questions_visible,
-        student_uploads_open: s.student_uploads_open, close: toLocalInput(s.uploads_close_at) });
+      setDraft((d) => !keepEdits || !before ? now : {
+        instructions: d.instructions === before.instructions ? now.instructions : d.instructions,
+        questions_visible: d.questions_visible === before.questions_visible ? now.questions_visible : d.questions_visible,
+        student_uploads_open: d.student_uploads_open === before.student_uploads_open ? now.student_uploads_open : d.student_uploads_open,
+        close: d.close === before.close ? now.close : d.close,
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the students.");
     }
   }, [assessmentId]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(true); }, [load, uploads]); // an approval opens uploads again and may move the deadline
 
   async function run(fn: () => Promise<unknown>, done: string) {
     setBusy(true); setError(""); setNote("");

@@ -102,8 +102,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0009 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0010 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -132,6 +132,10 @@ not fit their questions.
 `0009` adds the table `student_notices` and the column `assessments.shown_questions`, filled for assessments whose approved
 questions students see now. It prints how many visible assessments wait for approval: their students see the questions again
 after it. No other value changes. Downgrading drops the notices.
+
+`0010` adds `assessments.uploads_interrupted_at` (NULL) and `interrupted_by_hiding` (false). No existing value changes. It
+prints how many assessments have student uploads switched on but wait for approval: since when is not known, so their owners
+must check the deadline themselves.
 
 ## 6. Start the backend
 

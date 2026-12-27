@@ -16,6 +16,8 @@ from backend.app.services.visible_text import has_visible_text
 
 QUESTIONS_HIDDEN = "questions_hidden"
 REMOVED = "removed"
+UPLOADS_PAUSED = "uploads_paused"
+UPLOADS_RESUMED = "uploads_resumed"
 
 REASON_MAX = 500
 

@@ -6,7 +6,14 @@ import type { StudentNotice } from "../lib/workflowApi";
 function describe(n: StudentNotice): string {
   switch (n.kind) {
     case "questions_hidden":
-      return "Your faculty has hidden the questions you could see. Answer sheets, marks and results you already have are not affected.";
+      return "Your faculty has hidden the questions you could see. Answer sheets, marks and results you already have are not affected."
+        + (n.details.deadline_moves ? " Your deadline will be moved by the time they are hidden." : "");
+    case "uploads_paused":
+      return "Uploads are paused while your faculty updates the marking material. An answer sheet you have already submitted is safe."
+        + (n.details.deadline ? " Your deadline will be moved by the time lost." : "");
+    case "uploads_resumed":
+      return "Uploads are open again."
+        + (n.details.deadline ? ` ${n.details.moved ? "Your new deadline" : "The deadline"} is ${new Date(n.details.deadline).toLocaleString()}.` : "");
     case "removed":
       return n.details.submitted
         ? "Your faculty has removed you from the student list. Your answer sheet, its marks and your result are kept, and you can still see them."

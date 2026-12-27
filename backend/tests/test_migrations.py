@@ -494,3 +494,32 @@ def test_0009_downgrade_restores_the_0008_data_and_schema_exactly(db_url):
     assert snapshot(db_url) == before and schema(db_url) == shape
     alembic("upgrade", "0009")  # and up again
     assert _shown(db_url)[0]
+
+
+# ---------- 0010: interrupted uploads ----------
+def test_0010_keeps_every_existing_value_and_interrupts_nothing(db_url, capsys):
+    alembic("upgrade", "0009")
+    seed(db_url)
+    engine = sa.create_engine(db_url)
+    with engine.begin() as c:
+        c.execute(sa.text("UPDATE assessments SET student_uploads_open = :on"), {"on": True})
+    before = snapshot(db_url)
+    alembic("upgrade", "0010")
+    assert version(db_url) == "0010" and "0010: 2 assessments" in capsys.readouterr().out
+    new = {("assessments", "uploads_interrupted_at"), ("assessments", "interrupted_by_hiding")}
+    keep = {t: [c["name"] for c in sa.inspect(engine).get_columns(t) if (t, c["name"]) not in new] for t in before}
+    assert snapshot(db_url, keep) == before
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT uploads_interrupted_at, interrupted_by_hiding FROM assessments")).all()
+    engine.dispose()
+    assert rows and all((at, bool(hidden)) == (None, False) for at, hidden in rows)
+
+
+def test_0010_downgrade_restores_the_0009_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0009")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0010")
+    alembic("downgrade", "0009")
+    assert version(db_url) == "0009"
+    assert snapshot(db_url) == before and schema(db_url) == shape
