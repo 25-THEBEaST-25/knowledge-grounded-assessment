@@ -1,8 +1,10 @@
 import logging
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from typing import List, Optional
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -14,7 +16,7 @@ from backend.app.api.access import GRADE, MANAGE, PUBLISH, VIEW, Caller
 from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
 from backend.app.services import materials_service as mat
-from backend.app.services import audit, document_sandbox, read_models, review_service, storage, submission_service as subs
+from backend.app.services import audit, content_lock, document_sandbox, read_models, review_service, storage, submission_service as subs
 from backend.app.services import student_portal as portal
 from backend.app.services.pdf_utils import render_pdf_pages
 
@@ -64,7 +66,7 @@ def _wrap(fn, *a, **kw):
     try:
         return fn(*a, **kw)
     except (mat.RubricInUseError, subs.ReviewedSubmissionError, subs.SubmissionBusyError,
-            review_service.ReviewConflictError) as exc:
+            review_service.ReviewConflictError, content_lock.PublishedContentLockedError) as exc:
         raise HTTPException(409, str(exc))
     except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError) as exc:
         raise HTTPException(422, str(exc))
@@ -138,27 +140,43 @@ def list_assessments(db: Session = Depends(get_db), who: Caller = Depends(access
 def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     a = _a(db, who, assessment_id, VIEW)
     member = access.membership(db, who, a.id)
+    lock = content_lock.current(db, a.id)
     return {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name,
             # what this caller may do, so the page can hide what the server would refuse (the server still checks)
             "my_role": member.role if member else None,
             "can_publish": access.allows(member, PUBLISH),
             "can_manage": access.allows(member, MANAGE),
+            # why question content is locked, if it is (services/content_lock.py)
+            "content_lock": {"questions_shown": lock.questions_shown, "results_published": lock.results_published},
             "items": mat.review_status(db, a.id),
             "documents": [{"id": str(d.id), "kind": d.kind, "filename": d.filename, "approved": d.approved,
                            "version": d.version, "index_status": d.index_status}
                           for d in db.query(m.Document).filter_by(assessment_id=a.id)]}
 
 
-# Uploads run in worker threads, so reading a slow document does not block other requests. One at a time: two identical
-# uploads at once would otherwise both miss the duplicate check and one would fail.
-_upload_lock = threading.Lock()
+# Uploads run in worker threads, so reading a slow document does not block other requests. Uploads of one kind to one
+# assessment go one at a time: two identical ones at once would otherwise both miss the duplicate check and one would
+# fail. Never wider than that: a material upload may wait here for the assessment row while an approval indexes
+# (content_lock.hold), and a student's sheet must wait for neither that nor another assessment.
+_upload_locks: WeakValueDictionary = WeakValueDictionary()  # (kind, assessment id) -> lock, gone when nobody uses it
+_upload_locks_guard = threading.Lock()  # only for the lookup, never while waiting
+
+
+@contextmanager
+def _upload_lock(kind: str, assessment_id):
+    """`kind`: "material" or "sheet". They share no duplicate check, so neither waits for the other."""
+    key = (kind, _u(assessment_id))
+    with _upload_locks_guard:
+        lock = _upload_locks.setdefault(key, threading.Lock())
+    with lock:
+        yield
 
 
 @router.post("/assessments/{assessment_id}/documents", status_code=201)
 def upload_document(assessment_id: str, kind: str = Form(...), file: UploadFile = File(...),
                           db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     content = file.file.read()
-    with _upload_lock:
+    with _upload_lock("material", assessment_id):
         out = _wrap(mat.add_document, db, _a(db, who, assessment_id, MANAGE), kind, file.filename or "upload", content, who.actor)
         db.commit()
     return out
@@ -190,7 +208,7 @@ def approve(assessment_id: str, db: Session = Depends(get_db), who: Caller = Dep
 def upload_submission(assessment_id: str, roll_no: str = Form(...), student_name: str = Form(""),
                             file: UploadFile = File(...), db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     content = file.file.read()
-    with _upload_lock:
+    with _upload_lock("sheet", assessment_id):
         out = _wrap(subs.upload_submission, db, _a(db, who, assessment_id, MANAGE), roll_no=roll_no, student_name=student_name,
                     filename=file.filename or "upload", content=content, actor=who.actor, submitted_by=who.user.id)
         db.commit()
@@ -397,6 +415,8 @@ class StudentAccessIn(BaseModel):
 def _portal(fn, *a, **kw):
     try:
         return fn(*a, **kw)
+    except content_lock.PublishedContentLockedError as exc:
+        raise HTTPException(409, str(exc))
     except portal.StudentPortalError as exc:
         raise HTTPException(422, str(exc))
     except LookupError as exc:

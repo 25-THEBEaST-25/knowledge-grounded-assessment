@@ -60,10 +60,13 @@ export interface Item {
   model_answer: string | null; rubric: Criterion[] | null;
 }
 export interface DocRow { id?: string; kind: string; filename: string; approved: boolean; version: number; index_status: string }
+/** Why question content is locked, if it is: students were shown it. The server refuses changes with 409. */
+export interface ContentLock { questions_shown: boolean; results_published: boolean }
 export interface AssessmentDetail {
   id: string; title: string; status: string; subject: string; items: Item[]; documents: DocRow[];
   /** What this account may do here. The server checks again on every request. */
   my_role: "owner" | "grader" | null; can_publish: boolean; can_manage: boolean;
+  content_lock: ContentLock;
 }
 export interface AssessmentRow {
   id: string; title: string; status: string; subject: string; is_demo: boolean;

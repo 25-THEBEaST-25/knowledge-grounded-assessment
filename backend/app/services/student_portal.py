@@ -15,7 +15,7 @@ from typing import Dict, List
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit
+from backend.app.services import audit, content_lock
 from backend.app.services import submission_service as subs
 from backend.app.services.audit import Actor
 
@@ -213,11 +213,17 @@ def roster_view(db: Session, a: m.Assessment) -> List[Dict]:
 
 def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> Dict:
     """instructions, questions_visible, student_uploads_open, uploads_close_at (ISO time or None)."""
+    lock = content_lock.hold(db, a.id)
+    db.refresh(a)
     before = access_view(a)
+    if not changes.get("questions_visible", a.questions_visible):  # hiding them in this request withdraws them
+        lock = content_lock.ContentLock(questions_shown=False, results_published=lock.results_published)
     if "instructions" in changes:
         text = (changes["instructions"] or "").strip()
         if len(text) > INSTRUCTIONS_LIMIT:
             raise StudentPortalError(f"Instructions are too long (at most {INSTRUCTIONS_LIMIT} characters).")
+        if lock and text != (a.instructions or ""):
+            lock.refuse("the instructions for students")
         a.instructions = text or None
     for field in ("questions_visible", "student_uploads_open"):
         if field in changes:

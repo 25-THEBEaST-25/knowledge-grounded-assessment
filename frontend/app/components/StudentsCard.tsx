@@ -6,7 +6,7 @@ import { Loader2, UserPlus } from "lucide-react";
 import { Card, CardBody, CardHeader } from "./ui/Card";
 import { OneTimeCode } from "./OneTimeCode";
 import { accounts, type Delivery } from "../lib/session";
-import { wf, type RosterRow, type StudentAccess } from "../lib/workflowApi";
+import { wf, type ContentLock, type RosterRow, type StudentAccess } from "../lib/workflowApi";
 
 const input = "mt-1 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm";
 const small = "rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
@@ -28,7 +28,9 @@ const UPLOADS: Record<StudentAccess["uploads"], string> = {
 
 /** The students of one assessment: who is on the roster, what they see, and whether they may upload. Owners change
  * these; graders see them. The server checks every change again. */
-export function StudentsCard({ assessmentId, owner }: { assessmentId: string; owner: boolean }) {
+export function StudentsCard({ assessmentId, owner, lock, onSaved }: {
+  assessmentId: string; owner: boolean; lock: ContentLock; onSaved: () => void;
+}) {
   const [rows, setRows] = useState<RosterRow[] | null>(null);
   const [settings, setSettings] = useState<StudentAccess | null>(null);
   const [draft, setDraft] = useState({ instructions: "", questions_visible: false, student_uploads_open: false, close: "" });
@@ -58,12 +60,14 @@ export function StudentsCard({ assessmentId, owner }: { assessmentId: string; ow
     finally { setBusy(false); }
   }
 
+  // The instructions are part of what students were shown; hiding the questions in the same save withdraws them.
+  const instructionsLocked = lock.results_published || (lock.questions_shown && draft.questions_visible);
   const saveSettings = () => run(() => wf.setStudentAccess(assessmentId, {
     instructions: draft.instructions,
     questions_visible: draft.questions_visible,
     student_uploads_open: draft.student_uploads_open,
     uploads_close_at: draft.close ? new Date(draft.close).toISOString() : null,
-  }), "Saved.");
+  }).then(onSaved), "Saved.");
 
   const addEntries = () => {
     const list = entries.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
@@ -103,7 +107,7 @@ export function StudentsCard({ assessmentId, owner }: { assessmentId: string; ow
               <p className="mb-2 text-sm text-slate-700" data-testid="uploads-state">{UPLOADS[settings.uploads]}</p>
               <fieldset disabled={!owner || busy} className="space-y-3">
                 <label className="block text-xs font-medium text-slate-600">Instructions for students
-                  <textarea className={input} rows={3} maxLength={5000} value={draft.instructions}
+                  <textarea className={input} rows={3} maxLength={5000} value={draft.instructions} disabled={instructionsLocked}
                     onChange={(e) => setDraft({ ...draft, instructions: e.target.value })} />
                 </label>
                 <label className="flex items-center gap-2 text-sm text-slate-700">
