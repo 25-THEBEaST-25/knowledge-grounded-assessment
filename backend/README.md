@@ -102,8 +102,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0010 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0011 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -136,6 +136,9 @@ after it. No other value changes. Downgrading drops the notices.
 `0010` adds `assessments.uploads_interrupted_at` (NULL) and `interrupted_by_hiding` (false). No existing value changes. It
 prints how many assessments have student uploads switched on but wait for approval: since when is not known, so their owners
 must check the deadline themselves.
+
+`0011` adds `submissions.task` (NULL): the questions and instructions each new sheet was uploaded for. Existing sheets stay
+NULL. Downgrading drops these records.
 
 ## 6. Start the backend
 
@@ -278,7 +281,9 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/assessments/{id}/students` | Roster: roll number, name, account?, sheet? (faculty members) |
 | POST | `/assessments/{id}/students` | `{"students": [{"roll_no", "name"?}]}`: add to the roster (owners; up to 500) |
 | DELETE | `/assessments/{id}/students/{roll_no}` | Remove from the roster (owners). `{"reason"}` is required and the student reads it; a submitted sheet stays |
-| GET / PATCH | `/assessments/{id}/student-access` | `instructions`, `questions_visible`, `student_uploads_open`, `uploads_close_at` (ISO time with zone, or null), `hide_reason` (required to hide questions students see); PATCH for owners. 409 for new `instructions` while the assessment is published |
+| GET / PATCH | `/assessments/{id}/student-access` | `instructions`, `questions_visible`, `student_uploads_open`, `uploads_close_at` (ISO time with zone, or null), `hide_reason` (required to hide questions students see); PATCH for owners. 409 for new `instructions` once they are locked |
+| GET | `/assessments/{id}/instructions` | Every version of the instructions, oldest first |
+| POST | `/assessments/{id}/instructions/corrections` | Owner: `instructions` and `reason`, only once they are locked; students are told. 409 while a result is published |
 | GET | `/assessments/{id}/members` | Members, roles and publishing rights (members and admins) |
 | POST | `/assessments/{id}/members` | `{"email", "role": "owner" \| "grader", "can_publish"?}`: add or change (owner: graders, including publishing; admin: anyone, but cannot grant publishing) |
 | DELETE | `/assessments/{id}/members/{user_id}` | Remove a member (owner: graders; admin: anyone) |

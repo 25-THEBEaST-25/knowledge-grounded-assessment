@@ -9,6 +9,7 @@ import { AppShell } from "../../../../../components/AppShell";
 import { SessionBar } from "../../../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../../../components/ui/Card";
 import { Badge } from "../../../../../components/ui/Badge";
+import { SheetTaskCard } from "../../../../../components/SheetTaskCard";
 import { reasonLabel } from "../../../../../lib/reviewReasons";
 import { wf, type ResponseView, type SubmissionView } from "../../../../../lib/workflowApi";
 
@@ -874,6 +875,8 @@ export default function ReviewPage({
           not available for a fully reviewed submission; use Modify to adjust the marks if needed.
         </p>
       )}
+
+      {sub && <SheetTaskCard sub={sub} />}
 
       <div className="mb-5 flex flex-wrap gap-2">
         {sub?.responses.map((response, i) => (

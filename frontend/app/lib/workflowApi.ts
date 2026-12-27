@@ -72,6 +72,8 @@ export interface AssessmentDetail {
   content_lock: ContentLock;
   /** `open`: saving new material now pauses the students' uploads until the next approval. */
   student_uploads: StudentAccess["uploads"];
+  /** Students have submitted under the instructions: only a correction with a reason changes them. */
+  instructions_answered: boolean;
   /** Students were once shown other questions: an answer sheet needs confirmation that it answers the present ones. */
   questions_changed_since_shown: boolean;
 }
@@ -118,7 +120,18 @@ export interface ResponseView {
   } | null;
   history: { plan_id: string; status: string; current: boolean; at: string; model: string | null; prompt_version: string | null; errors: string[] }[];
 }
+/** The questions and instructions an answer sheet was uploaded for. Recorded once, never changed. */
+export interface SheetTask {
+  by_student: boolean; questions_shown: boolean; questions: { id: string; text: string; max_marks: number | null }[];
+  instructions: string; instructions_version: string | null; instructions_current: boolean; questions_current: boolean;
+}
+/** One version of the instructions; `at` and `by` are null if nobody recorded who set the first one. */
+export interface InstructionVersion {
+  version: number; text: string; version_id: string | null; at: string | null; by: string | null; correction: boolean; reason: string | null;
+}
 export interface SubmissionView {
+  /** null: uploaded before this was recorded. */
+  task: SheetTask | null;
   id: string; assessment_id: string; student: { roll_no: string; name: string }; filename: string; status: string; error: string | null;
   ocr_confidence: number | null;
   /** False after any OCR text correction: faculty must confirm again before evaluation. */
@@ -154,7 +167,7 @@ export interface MyAssessment {
 /** What a student was told about a change by faculty. `reason` is plain text written by faculty. */
 export interface StudentNotice {
   id: string; assessment_id: string; assessment: string; kind: string; reason: string | null; at: string;
-  details: { submitted?: boolean; deadline?: string | null; moved?: boolean; deadline_moves?: boolean };
+  details: { from?: string; to?: string; submitted?: boolean; deadline?: string | null; moved?: boolean; deadline_moves?: boolean };
 }
 
 const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
@@ -212,6 +225,10 @@ export const wf = {
   /** The student reads the reason. */
   removeFromRoster: (id: string, roll: string, reason: string) =>
     call(`/assessments/${id}/students/${encodeURIComponent(roll)}`, { ...json({ reason }), method: "DELETE" }),
+  instructions: (id: string) => call<InstructionVersion[]>(`/assessments/${id}/instructions`),
+  /** Students read the reason and both texts. */
+  correctInstructions: (id: string, instructions: string, reason: string) =>
+    call<InstructionVersion[]>(`/assessments/${id}/instructions/corrections`, json({ instructions, reason })),
   studentAccess: (id: string) => call<StudentAccess>(`/assessments/${id}/student-access`),
   /** `hide_reason`: needed to hide questions students see; they read it. */
   setStudentAccess: (id: string, b: Partial<Omit<StudentAccess, "uploads">> & { hide_reason?: string }) =>

@@ -11,7 +11,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, orchestrator, policy, review_service, storage
+from backend.app.services import audit, content_lock, instructions, orchestrator, policy, review_service, storage
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.materials_service import max_upload_bytes
 from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text
@@ -150,7 +150,9 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
                 "for the earlier questions belongs in a separate assessment.")
         confirmed = {"answers_current_questions": True}
     sub = m.Submission(assessment_id=assessment.id, student_id=student.id, filename=filename, file_sha256=sha,
-                       submitted_by_user_id=submitted_by, storage_path=storage.path_for(f"submissions/{assessment.id}", sha, filename))
+                       submitted_by_user_id=submitted_by, storage_path=storage.path_for(f"submissions/{assessment.id}", sha, filename),
+                       task=instructions.task_now(db, assessment, by_student=submitted_by is not None
+                                                  and submitted_by == student.user_id))
     db.add(sub)
     db.flush()
     audit.log(db, actor, "submission.uploaded", "submission", sub.id,

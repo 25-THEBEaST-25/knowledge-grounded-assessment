@@ -56,7 +56,6 @@ POLICIES = {
     ("POST", "/auth/admin/users/{user_id}/reset-code"): "admin session",
     ("GET", "/students/me/results"): "student",
     ("GET", "/students/me/notices"): "student",
-
     ("GET", "/students/me/assessments"): "student",
     ("GET", "/students/me/assessments/{assessment_id}"): "student",
     ("POST", "/students/me/assessments/{assessment_id}/submissions"): "student",
@@ -68,6 +67,8 @@ POLICIES = {
         # Roster and student settings: faculty members of the assessment (admins are members of nothing).
         ("GET", "/assessments/{assessment_id}/students"), ("POST", "/assessments/{assessment_id}/students"),
         ("DELETE", "/assessments/{assessment_id}/students/{roll_no}"),
+        ("GET", "/assessments/{assessment_id}/instructions"),
+        ("POST", "/assessments/{assessment_id}/instructions/corrections"),
         ("GET", "/assessments/{assessment_id}/student-access"), ("PATCH", "/assessments/{assessment_id}/student-access"),
     ]},
     **{route: "assessment" for route in [

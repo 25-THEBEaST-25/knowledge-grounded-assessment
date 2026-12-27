@@ -392,10 +392,28 @@ Without a deadline there is nothing to move. A deadline that had already passed 
 during an interruption, only the time after that counts; one set in the same request that ends it is taken as it is.
 While questions are hidden but approved, sheets are still accepted until the old deadline. Received sheets are never touched.
 
+### Correcting the instructions
+
+Instructions decide what a complete answer is, so they are fixed for students who have answered under them. Once a student
+has submitted their own sheet, or while the questions are locked, the ordinary change is refused (409). The owner then
+corrects them with a reason: `POST /assessments/{id}/instructions/corrections`.
+
+- Every assigned student gets a notice with the reason and both texts. The audit row is
+  `assessment.instructions_corrected`.
+- No answer sheet, mark, review or result changes. A student who has answered does not get a second upload for it.
+- While a result is published a correction is refused: unpublish it with a reason first.
+- Members read every version, from the original on, at `GET /assessments/{id}/instructions`. It is built from the audit
+  log, so there is no second copy that could differ.
+
+**Each sheet keeps its task.** `submissions.task` records the questions and instructions in force when the sheet was
+uploaded, whether students had been shown those questions, and who uploaded it. It is never changed. The review page shows
+it, and warns if the instructions were changed since. Older sheets say "not recorded": SNAPTIX does not guess.
+
 ### Notices to students
 
 `student_notices` has one row for each student and event: the questions were hidden, the student was removed from the
-roster, or uploads were paused or opened again. It is written in the transaction of the change and its audit row, so none exists without the others. Everyone
+roster, uploads were paused or opened again, or the instructions were corrected. It is written in the transaction of the
+change and its audit row, so none exists without the others. Everyone
 assigned the assessment at that moment is told; SNAPTIX does not record who opened the questions. Students read their own
 notices on their dashboard and on the assessment (`GET /students/me/notices`), with the faculty's reason as plain text and
 without faculty names, accounts or audit data. No route changes or deletes a notice. It proves that a notice was issued,
@@ -419,7 +437,7 @@ the first approval, and while none is true, everything is editable as before.
 | New question paper, or past paper (`pyq`: it sets question text too) | **Locked** | **Locked** |
 | Adding a question (a model answer or rubric upload that names a new one) | **Locked** | **Locked** |
 | First model answer of a question that has none (approval would then show it) | Editable | **Locked** |
-| Instructions for students | **Locked** | **Locked** |
+| Instructions for students, also once a student has submitted their own sheet | **Locked** | [Corrected](#correcting-the-instructions) with a reason |
 | Rubric criteria (students see them with a published result) | **Locked** | Editable, unless graded answers use them |
 | Existing model answers; reference and lecture notes; approving again | Editable | Editable |
 | Showing or hiding the questions, opening uploads, the deadline | Editable | Editable |

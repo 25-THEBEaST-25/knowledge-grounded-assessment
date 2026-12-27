@@ -325,7 +325,7 @@ export default function AssessmentHub({
 
       {detail && <TeamCard assessmentId={id} owner={detail.my_role === "owner"} canPublish={detail.can_publish} />}
       {detail && <StudentsCard assessmentId={id} owner={detail.my_role === "owner"} lock={detail.content_lock}
-        uploads={detail.student_uploads} onSaved={() => void load()} />}
+        answered={detail.instructions_answered} uploads={detail.student_uploads} onSaved={() => void load()} />}
 
       {detail && contentLocked && (
         <p role="note" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="content-lock">
