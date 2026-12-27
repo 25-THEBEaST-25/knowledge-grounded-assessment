@@ -8,7 +8,8 @@ import { AppShell } from "../../../components/AppShell";
 import { SessionBar } from "../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../components/ui/Card";
 import { Badge } from "../../../components/ui/Badge";
-import { wf, type MyAssessment } from "../../../lib/workflowApi";
+import { StudentNotices } from "../../../components/StudentNotices";
+import { wf, type MyAssessment, type StudentNotice } from "../../../lib/workflowApi";
 import { uploadsLabel } from "../../../lib/studentUploads";
 
 const ACCEPT = ".pdf,.png,.jpg,.jpeg";
@@ -17,13 +18,17 @@ const ACCEPT = ".pdf,.png,.jpg,.jpeg";
 export default function StudentAssessment({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const [a, setA] = useState<MyAssessment | null>(null);
+  const [notices, setNotices] = useState<StudentNotice[]>([]);
   const [error, setError] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
 
   const load = useCallback(async () => {
-    try { setA(await wf.myAssessment(id)); setError(""); }
+    try {
+      const [mine, told] = await Promise.all([wf.myAssessment(id), wf.myNotices()]);
+      setA(mine); setNotices(told.filter((n) => n.assessment_id === id)); setError("");
+    }
     catch (e) { setError(e instanceof Error ? e.message : "Could not load the assessment."); }
   }, [id]);
   useEffect(() => { void load(); }, [load]);
@@ -56,6 +61,7 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
       {!a ? (!error && <p className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={16} className="animate-spin" /> Loading…</p>) : (
         <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
           <div className="space-y-6">
+            <StudentNotices notices={notices} withTitle={false} />
             <Card>
               <CardHeader title="Instructions" />
               <CardBody>

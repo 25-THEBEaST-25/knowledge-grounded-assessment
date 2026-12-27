@@ -1,0 +1,38 @@
+import { BellRing } from "lucide-react";
+import { Card, CardBody, CardHeader } from "./ui/Card";
+import type { StudentNotice } from "../lib/workflowApi";
+
+/** What happened, in the student's words. The reason below it is the faculty's own text. */
+function describe(n: StudentNotice): string {
+  switch (n.kind) {
+    case "questions_hidden":
+      return "Your faculty has hidden the questions you could see. Answer sheets, marks and results you already have are not affected.";
+    case "removed":
+      return n.details.submitted
+        ? "Your faculty has removed you from the student list. Your answer sheet, its marks and your result are kept, and you can still see them."
+        : "Your faculty has removed you from the student list. You can no longer open this assessment or upload an answer sheet.";
+    default:
+      return "Your faculty has changed this assessment.";
+  }
+}
+
+export function StudentNotices({ notices, withTitle = true }: { notices: StudentNotice[]; withTitle?: boolean }) {
+  if (notices.length === 0) return null;
+  return (
+    <Card className={withTitle ? "mb-6" : ""}>
+      <CardHeader title={<span className="inline-flex items-center gap-2"><BellRing size={16} aria-hidden /> Messages from your faculty</span>} />
+      <CardBody>
+        <ul className="divide-y divide-slate-100 text-sm" data-testid="notices">
+          {notices.map((n) => (
+            <li key={n.id} className="py-3">
+              {withTitle && <p className="font-medium text-slate-800">{n.assessment}</p>}
+              <p className="text-slate-700">{describe(n)}</p>
+              {n.reason && <p className="mt-1 whitespace-pre-line break-words text-slate-700"><b>Reason:</b> {n.reason}</p>}
+              <p className="mt-1 text-xs text-slate-500">{new Date(n.at).toLocaleString()}</p>
+            </li>
+          ))}
+        </ul>
+      </CardBody>
+    </Card>
+  );
+}

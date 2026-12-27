@@ -31,7 +31,7 @@ def submit(w, version, who="sam", seed=70, instructions=None):
 
 
 def hide(w, **extra):
-    assert access(w["alice"], aid(w), questions_visible=False, **extra).status_code == 200
+    assert access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.", **extra).status_code == 200
 
 
 def approve(w):
@@ -192,7 +192,7 @@ def test_a_second_sheet_is_refused_as_before(open_):
 def _correct_in(db, w):
     """A whole correction in one open transaction: hide, edit, approve, show."""
     a = db.get(m.Assessment, uuid.UUID(aid(w)))
-    student_portal.update_access(db, a, "Alice", {"questions_visible": False})
+    student_portal.update_access(db, a, "Alice", {"questions_visible": False, "hide_reason": "A question was wrong."})
     sq = db.get(m.SubQuestion, uuid.UUID(items(w)[0]["id"]))
     assert materials_service.edit_subquestion(db, sq, text="Corrected meanwhile", max_marks=None, model_answer=None,
                                               criteria=None, actor="Alice")
@@ -223,7 +223,7 @@ def test_a_correction_during_a_submission_waits_and_is_refused(open_):
         a, student = student_portal.assigned_assessment(db, user, uuid.UUID(aid(w)))
         student_portal.student_upload(db, a, student, user, filename="mine.png", content=png(72),
                                       questions_version=version)
-        pending = pool.submit(access, w["alice"], aid(w), questions_visible=False)
+        pending = pool.submit(access, w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.")
         try:
             with pytest.raises(TimeoutError):
                 pending.result(timeout=1)

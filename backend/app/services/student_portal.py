@@ -13,7 +13,6 @@ nobody has submitted, so the assignment names the version it shows (questions_ve
 The same holds for the instructions ("answer any two"), separately: they are shown without the questions too, and
 faculty may change them, for example to say when to upload, while the questions stay as they were."""
 import hashlib
-import re
 import unicodedata
 from datetime import datetime, timezone
 from typing import Dict, List
@@ -22,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
 from backend.app.services import audit, content_lock
+from backend.app.services import student_notices as notices
 from backend.app.services import submission_service as subs
 from backend.app.services.audit import Actor
 
@@ -125,13 +125,6 @@ def _refuse_stale_instructions(a: m.Assessment, seen: str) -> None:
                              "it, check your answers against the instructions shown now, then submit again.")
 
 
-def _questions(questions: List[m.SubQuestion]) -> List[Dict]:
-    """Approved question text and maximum marks only: never the model answer or the rubric."""
-    rows = [sq for sq in questions if sq.approved]
-    return [{"id": sq.full_id, "text": sq.text, "max_marks": sq.max_marks}
-            for sq in sorted(rows, key=lambda sq: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", sq.full_id)])]
-
-
 def assessment_view(db: Session, a: m.Assessment, student: m.Student, user: m.User, *, detail: bool) -> Dict:
     state = uploads_state(a)
     mine = (db.query(m.Submission).filter_by(assessment_id=a.id, student_id=student.id)
@@ -139,16 +132,15 @@ def assessment_view(db: Session, a: m.Assessment, student: m.Student, user: m.Us
     view = {
         "id": str(a.id), "title": a.title, "subject": a.subject.name if a.subject else "",
         "instructions": a.instructions or "",
-        "questions_available": bool(a.questions_visible and a.status == "MATERIALS_APPROVED"),
+        "questions_available": a.shown_questions is not None,  # not the approval: content_lock.show_questions
         "uploads": state, "uploads_close_at": _aware(a.uploads_close_at).isoformat() if a.uploads_close_at else None,
         "can_upload": state == "open" and not mine,
         "submissions": [_submission_view(db, s, user) for s in mine],
     }
     if detail:
         view["instructions_version"] = _instructions_version(a)
-        shown = content_lock.questions(db, a.id) if view["questions_available"] else []  # read once: the version names this text
-        view["questions"] = _questions(shown)
-        view["questions_version"] = content_lock.questions_version(shown) if view["questions_available"] else None
+        view["questions"] = a.shown_questions or []
+        view["questions_version"] = None if a.shown_questions is None else content_lock.shown_version(a.shown_questions)
     return view
 
 
@@ -176,6 +168,8 @@ def student_upload(db: Session, a: m.Assessment, student: m.Student, user: m.Use
     only for the questions and instructions the student was shown."""
     content_lock.hold(db, a.id)  # until commit: neither the settings nor the questions change under these checks
     db.refresh(a)
+    if not is_assigned(db, student, a.id):  # removed from the roster since the request began
+        raise LookupError("Assessment not found")
     state = uploads_state(a)
     if state != "open":
         raise StudentPortalError({
@@ -234,14 +228,21 @@ def add_to_roster(db: Session, a: m.Assessment, actor: Actor, entries: List[Dict
     return {"added": added, "already_on_roster": already}
 
 
-def remove_from_roster(db: Session, a: m.Assessment, actor: Actor, roll_no: str) -> None:
-    """Removes the roster row only. A submission the student has stays, and keeps the assessment assigned."""
+def remove_from_roster(db: Session, a: m.Assessment, actor: Actor, roll_no: str, reason: str | None) -> None:
+    """Removes the roster row only, for a reason the student reads. A submission the student has stays, with its marks
+    and result, and keeps the assessment assigned. Takes the assessment row as an upload does: either the sheet arrives
+    first and stays, or it is refused."""
+    reason = notices.clean_reason(reason, "removing this student")
+    content_lock.hold(db, a.id)
     student = db.query(m.Student).filter_by(roll_key=m.roll_key(roll_no or "")).first()
     row = student and db.query(m.AssessmentStudent).filter_by(assessment_id=a.id, student_id=student.id).first()
     if not row:
         raise LookupError("This roll number is not on the roster.")
     db.delete(row)
-    audit.log(db, actor, "roster.removed", "assessment", a.id, {"roll_no": student.roll_no})
+    submitted = db.query(m.Submission.id).filter_by(assessment_id=a.id, student_id=student.id).first() is not None
+    notices.tell(db, a.id, notices.REMOVED, reason=reason, details={"submitted": submitted}, students=[student.id])
+    audit.log(db, actor, "roster.removed", "assessment", a.id,
+              {"roll_no": student.roll_no, "reason": reason, "submitted": submitted})
 
 
 def roster_view(db: Session, a: m.Assessment) -> List[Dict]:
@@ -255,10 +256,13 @@ def roster_view(db: Session, a: m.Assessment) -> List[Dict]:
 
 
 def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> Dict:
-    """instructions, questions_visible, student_uploads_open, uploads_close_at (ISO time or None)."""
+    """instructions, questions_visible, student_uploads_open, uploads_close_at (ISO time or None). Hiding questions on
+    display also needs hide_reason: students are told, and read it."""
     lock = content_lock.hold(db, a.id)
     db.refresh(a)
     before = access_view(a)
+    hiding = lock.questions_shown and not changes.get("questions_visible", True)
+    reason = notices.clean_reason(changes.get("hide_reason"), "hiding the questions") if hiding else None
     if not changes.get("questions_visible", a.questions_visible):  # hiding them in this request withdraws them
         lock = lock.hiding_questions()
     if "instructions" in changes:
@@ -276,10 +280,18 @@ def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> 
         if value is not None and value.tzinfo is None:
             raise StudentPortalError("Give the deadline with its time zone.")
         a.uploads_close_at = value
+    hidden = [q["id"] for q in a.shown_questions or []] or [
+        sq.full_id for sq in content_lock.questions(db, a.id) if sq.question.approved] if hiding else []
+    if not a.questions_visible:
+        a.shown_questions = None
+    content_lock.show_questions(db, a)
     db.flush()
     after = access_view(a)
     if after != before:
         payload = {k: {"from": before[k], "to": after[k]} for k in after if after[k] != before[k]}
+        if hiding:
+            told = notices.tell(db, a.id, notices.QUESTIONS_HIDDEN, reason=reason)
+            payload.update(hide_reason=reason, questions_hidden=hidden, students_told=told)
         if "questions_visible" in payload:
             payload.update(content_lock.shown_now(db, a))
         audit.log(db, actor, "assessment.student_access_changed", "assessment", a.id, payload)

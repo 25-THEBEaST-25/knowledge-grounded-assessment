@@ -102,8 +102,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0008 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0009 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -128,6 +128,10 @@ false for every existing assessment) and `uploads_close_at`; the roster table `a
 `0008` adds `human_reviews.max_marks` (NULL for existing reviews): the maximum a review was given out of. No existing
 value changes. After upgrading, run `python -m backend.app.cli check-marks` (read-only) to list results whose marks do
 not fit their questions.
+
+`0009` adds the table `student_notices` and the column `assessments.shown_questions`, filled for assessments whose approved
+questions students see now. It prints how many visible assessments wait for approval: their students see the questions again
+after it. No other value changes. Downgrading drops the notices.
 
 ## 6. Start the backend
 
@@ -263,13 +267,14 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/assessments/{id}/dashboard` | Per-assessment summary |
 | GET | `/assessments/{id}/audit` | Audit trail (`?limit=`, max 1000) |
 | GET | `/students/me/results` | Student: published results only |
+| GET | `/students/me/notices` | Student: what faculty changed in their assessments, with the reason |
 | GET | `/students/me/assessments` | Student: assigned assessments (roster or a submission), upload state, own submissions in plain words |
 | GET | `/students/me/assessments/{id}` | Student: instructions, and the approved questions with maximum marks when the owner shows them; 404 if not assigned |
 | POST | `/students/me/assessments/{id}/submissions` | Student: upload their own sheet (`file`), once, while uploads are open; OCR then runs in the background. `questions_version`: as returned by the assignment (empty if it showed no questions); 409 if the questions have changed since. `instructions_version`: the same for the instructions (empty if there were none) |
 | GET | `/assessments/{id}/students` | Roster: roll number, name, account?, sheet? (faculty members) |
 | POST | `/assessments/{id}/students` | `{"students": [{"roll_no", "name"?}]}`: add to the roster (owners; up to 500) |
-| DELETE | `/assessments/{id}/students/{roll_no}` | Remove from the roster; a submitted sheet stays (owners) |
-| GET / PATCH | `/assessments/{id}/student-access` | `instructions`, `questions_visible`, `student_uploads_open`, `uploads_close_at` (ISO time with zone, or null); PATCH for owners. 409 for new `instructions` while the assessment is published |
+| DELETE | `/assessments/{id}/students/{roll_no}` | Remove from the roster (owners). `{"reason"}` is required and the student reads it; a submitted sheet stays |
+| GET / PATCH | `/assessments/{id}/student-access` | `instructions`, `questions_visible`, `student_uploads_open`, `uploads_close_at` (ISO time with zone, or null), `hide_reason` (required to hide questions students see); PATCH for owners. 409 for new `instructions` while the assessment is published |
 | GET | `/assessments/{id}/members` | Members, roles and publishing rights (members and admins) |
 | POST | `/assessments/{id}/members` | `{"email", "role": "owner" \| "grader", "can_publish"?}`: add or change (owner: graders, including publishing; admin: anyone, but cannot grant publishing) |
 | DELETE | `/assessments/{id}/members/{user_id}` | Remove a member (owner: graders; admin: anyone) |

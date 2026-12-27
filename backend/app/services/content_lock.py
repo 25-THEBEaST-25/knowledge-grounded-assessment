@@ -14,6 +14,7 @@ once questions were shown and the assessment has an answer sheet, they stay lock
 a student's answer, and its mark, would stand under a question the student was never asked."""
 import hashlib
 import json
+import re
 from dataclasses import dataclass, replace
 from typing import Dict, List
 
@@ -72,9 +73,30 @@ def questions_version(rows: List[m.SubQuestion]) -> str:
     """Identifies exactly what students read: question ids, text and maximum marks. Computed, not stored, so the same
     questions always have the same version. Counts every question an approval includes (approve_assessment), approved
     or not, so a model answer waiting for approval does not change it."""
-    read = sorted([sq.full_id, sq.text, sq.max_marks] for sq in rows
-                  if sq.text.strip() and sq.model_answer is not None)
-    return hashlib.sha256(json.dumps(read).encode()).hexdigest()
+    return _version([sq.full_id, sq.text, sq.max_marks] for sq in rows
+                    if sq.text.strip() and sq.model_answer is not None)
+
+
+def _version(read) -> str:
+    return hashlib.sha256(json.dumps(sorted(read)).encode()).hexdigest()
+
+
+def shown_version(shown: List[Dict]) -> str:
+    """questions_version() of what is shown (Assessment.shown_questions)."""
+    return _version([q["id"], q["text"], None if q["max_marks"] is None else float(q["max_marks"])] for q in shown)
+
+
+def show_questions(db: Session, a: m.Assessment) -> None:
+    """Called by both actions that can put questions on display: turning the setting on, and an approval. From here on
+    students see this list until the owner hides it: new material withdraws the approval, not the questions, and the
+    lock keeps their text and marks as they are. Never the model answer or the rubric."""
+    if a.questions_visible and a.status == "MATERIALS_APPROVED" and a.shown_questions is None:
+        rows = sorted((sq for sq in questions(db, a.id) if sq.approved), key=lambda sq: _natural(sq.full_id))
+        a.shown_questions = [{"id": sq.full_id, "text": sq.text, "max_marks": sq.max_marks} for sq in rows]
+
+
+def _natural(full_id: str) -> list:
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", full_id)]
 
 
 def shown_now(db: Session, a: m.Assessment) -> Dict:
@@ -117,7 +139,10 @@ def _ever_shown(db: Session, assessment_id) -> bool:
         if action == "assessment.approved":
             approved = True
         else:
-            visible = (payload or {}).get("questions_visible", {}).get("to", visible)
+            change = (payload or {}).get("questions_visible", {})
+            if change.get("from") and approved:  # they were on display until this change, however that came about
+                return True
+            visible = change.get("to", visible)
         if visible and approved:
             return True
     return False

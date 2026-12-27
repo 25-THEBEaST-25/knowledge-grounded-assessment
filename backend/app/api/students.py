@@ -12,6 +12,7 @@ from backend.app.api import access
 from backend.app.api.access import Caller
 from backend.app.api.assessments import _bg_process_and_evaluate, _upload_lock, _wrap
 from backend.app.db.session import get_db
+from backend.app.services import student_notices as notices
 from backend.app.services import student_portal as portal
 from backend.app.services import submission_service as subs
 
@@ -29,6 +30,12 @@ def _assigned(db: Session, who: Caller, assessment_id: str):
 @router.get("/assessments")
 def my_assessments(db: Session = Depends(get_db), who: Caller = Depends(access.student)):
     return portal.my_assessments(db, who.user)
+
+
+@router.get("/notices")
+def my_notices(db: Session = Depends(get_db), who: Caller = Depends(access.student)):
+    """What faculty changed in this student's assessments, newest first. Kept after a removal from the roster."""
+    return notices.mine(db, who.user)
 
 
 @router.get("/assessments/{assessment_id}")
@@ -56,6 +63,8 @@ def upload_my_sheet(assessment_id: str, bg: BackgroundTasks, file: UploadFile = 
             raise HTTPException(422, str(exc))
         except (portal.AlreadySubmitted, portal.StaleQuestions) as exc:
             raise HTTPException(409, str(exc))
+        except LookupError:  # removed from the roster since the request began
+            raise HTTPException(404, NOT_FOUND)
         db.commit()  # the student's sheet is safe before anything else can be refused
         try:
             claimed = subs.claim_processing(db, uuid.UUID(out["submission_id"]))

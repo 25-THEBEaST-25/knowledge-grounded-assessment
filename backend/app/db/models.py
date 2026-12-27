@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
 
 JsonType = JSON().with_variant(JSONB(), "postgresql")
+NullableJson = JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")  # None is NULL, not 'null'
 
 
 def _now() -> datetime:
@@ -138,6 +139,8 @@ class Assessment(_Row, Base):
     questions_visible: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     student_uploads_open: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     uploads_close_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The questions students see now ({id, text, max_marks}), NULL if none (0009): content_lock.show_questions.
+    shown_questions: Mapped[list | None] = mapped_column(NullableJson, nullable=True)
     subject = relationship("Subject")
 
 
@@ -150,6 +153,16 @@ class AssessmentStudent(_Row, Base):
     assessment_id: Mapped[uuid.UUID] = fk("assessments.id", index=True)
     student_id: Mapped[uuid.UUID] = fk("students.id", ondelete="RESTRICT", index=True)
     added_by: Mapped[uuid.UUID | None] = fk("users.id", ondelete="RESTRICT", nullable=True)
+
+
+class StudentNotice(_Row, Base):
+    """What a student was told about a change by faculty (0009). Only ever added: services/student_notices.py."""
+    __tablename__ = "student_notices"
+    student_id: Mapped[uuid.UUID] = fk("students.id", ondelete="RESTRICT", index=True)
+    assessment_id: Mapped[uuid.UUID] = fk("assessments.id", ondelete="RESTRICT", index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)  # as faculty wrote it, shown as plain text
+    details: Mapped[dict] = mapped_column(JsonType, default=dict)
 
 
 class Document(_Row, Base):

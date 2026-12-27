@@ -40,6 +40,7 @@ test("published questions are locked on the page and by the server; hiding them 
   expect((await refused.json()).detail).toContain("its questions are shown to students");
 
   await showQuestions.uncheck();
+  await students.getByLabel("Reason for hiding the questions").fill("A question was wrong.");
   await students.getByRole("button", { name: "Save student settings" }).click();
   await expect(banner).toHaveCount(0);
   await expect(question).toBeEnabled();
@@ -82,6 +83,7 @@ test("hiding answered questions does not unlock them, and an unchanged save keep
   await extractedSubmission(request, id, unique("R"));
 
   await showQuestions.uncheck();
+  await students.getByLabel("Reason for hiding the questions").fill("A question was wrong.");
   await saveSettings.click();
   await expect(banner).toContainText("Students have answered them");
   await expect(item.getByLabel(/^Question/)).toBeDisabled();

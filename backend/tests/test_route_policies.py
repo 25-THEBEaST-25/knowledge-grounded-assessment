@@ -55,6 +55,8 @@ POLICIES = {
     ("POST", "/auth/admin/users/{user_id}/activate"): "admin session",
     ("POST", "/auth/admin/users/{user_id}/reset-code"): "admin session",
     ("GET", "/students/me/results"): "student",
+    ("GET", "/students/me/notices"): "student",
+
     ("GET", "/students/me/assessments"): "student",
     ("GET", "/students/me/assessments/{assessment_id}"): "student",
     ("POST", "/students/me/assessments/{assessment_id}/submissions"): "student",
