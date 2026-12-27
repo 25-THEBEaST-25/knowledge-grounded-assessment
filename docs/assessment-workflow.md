@@ -88,10 +88,16 @@ faculty account that is a member of the assessment; the student endpoint needs t
    by the same deterministic question-marker detector used for answer sheets. The rubric is parsed one
    criterion per line, for example `- Server replies SYN-ACK (2 marks) (partial credit)`. Lines without marks
    are ignored, never guessed. Faculty can edit question text, maximum marks, model answer and criteria.
-   Any upload or edit returns the assessment to `DRAFT`.
+   Any upload or edit returns the assessment to `DRAFT`. **A model answer needs a visible character**: spaces, zero-width
+   and other invisible characters are not an answer. Emptying one is refused (422), and an uploaded one without visible
+   text is skipped, which keeps the earlier one. Changing the maximum of a question that is already marked has
+   its own rules: see [Changing the maximum marks of a marked question](#changing-the-maximum-marks-of-a-marked-question).
 3. **Reference material and approval.** Reference documents are stored whole. Approval checks every
    subquestion: one with missing question text or a missing model answer is **not** approved. One with no rubric is
-   approved but reported as "cannot be auto-graded". All reference documents are read **before** anything is
+   approved but reported as "cannot be auto-graded". If a model answer saved by an earlier version is empty
+   (`MODEL_ANSWER_EMPTY`), nothing is approved (422) and the question is named; until it is written, the AI proposes no
+   marks for the question, its earlier AI marks cannot be accepted, and results with it cannot be published (409). Existing
+   marks and published results are not changed. All reference documents are read **before** anything is
    approved. If one cannot be read, nothing is approved. Approved material is then indexed into Qdrant and
    the assessment becomes `MATERIALS_APPROVED`.
 4. **Answer-sheet upload.** Allowed only after approval. PDF, PNG and JPEG are accepted; the file's content
@@ -123,13 +129,17 @@ Implemented in `submission_service.process_submission`, using `ocr_service` (Pad
 `segmentation_service` and `pipeline_service.build_answer_evidence`.
 
 1. The stored file is read first. If it is missing or its path is invalid, the submission becomes `FAILED`
-   with a recovery message **before** any existing extraction is deleted.
+   with a recovery message. The whole sheet is read before any stored answer is touched.
 2. PDF pages are rendered to images (pypdfium2); an image file is one page.
 3. Each page is OCR'd. Preprocessing (upscale, autocontrast, optional denoise) applies only to the copy given
    to the OCR engine. Lines are sorted into reading order, and results are cached by image hash.
-4. The page text is segmented against the **approved** subquestion IDs, giving a mapping confidence per segment.
+4. The page text is segmented at the markers of **every** subquestion of the assessment, giving a mapping confidence
+   per segment. Text under the marker of an unapproved question is therefore never added to its neighbour; it gets no
+   answer row and no marks, and the audit entry `submission.extracted` names it in `not_approved`.
 5. Per-answer OCR confidence and the answer's bounding box are computed.
-6. One `student_responses` row is written per approved subquestion:
+6. The answers are stored in one short transaction that holds the submission and the assessment, for the questions
+   approved at that moment. If the approval was withdrawn meanwhile, nothing is stored and the sheet becomes `FAILED`
+   ("waiting for approval"). One `student_responses` row is written per approved subquestion:
 
 | Field | Value |
 | --- | --- |
@@ -144,12 +154,14 @@ Implemented in `submission_service.process_submission`, using `ocr_service` (Pad
 | `ANSWER_NOT_FOUND` | No text mapped to the subquestion | — |
 | `LOW_OCR_CONFIDENCE` | `ocr_confidence < CONF_OCR_FLAG` | 0.80 |
 | `UNCERTAIN_QUESTION_MAPPING` | `mapping_confidence < CONF_REVIEW_RECOMMENDED` | 0.75 |
+| `EARLIER_ANSWER_KEPT` | Another reading found no text for an answer that was already stored | — |
+| `SHEET_READS_DIFFERENTLY` | Another reading differs from the stored answer that was kept | — |
 
 **Missing question markers.** Answers are split at markers such as `Q1(b)`. If a marker is not read (faint
 ink, an OCR error, or a student who left it out), that answer's text stays inside the answer before it and the
 subquestion is reported `ANSWER_NOT_FOUND`. The extracted text cannot show whether the student skipped the
 question or the marker was lost, or where the absorbed answer starts, so nothing is moved or guessed. Instead,
-when any approved subquestion is not found anywhere on the sheet, every detected answer on that sheet has its
+when any subquestion of the assessment is not found anywhere on the sheet, every detected answer on that sheet has its
 `mapping_confidence` capped at 0.5 and is flagged `UNCERTAIN_QUESTION_MAPPING`. Marks are not affected. A
 genuinely skipped question therefore also flags the other answers for review: the cost of never presenting a
 possibly merged answer as a confident match (`answer_mapping.AnswerSheetMapper`).
@@ -158,10 +170,22 @@ Low confidence is **flagged, never penalised**: it routes the answer to review. 
 mandatory for the whole submission, every extracted answer is seen by faculty before evaluation regardless
 of its confidence. Reprocessing is refused once any faculty review exists for the submission: the API answers
 `409` with an explanation before any background work starts, and the existing answers, reviews and marks are kept.
-A forced reprocess of an unreviewed submission replaces its extracted answers and resets OCR confirmation, so the
-new text must be confirmed again before evaluation. The old answers are deleted before OCR runs. If that OCR then
-fails (OCR unavailable, invalid image), the submission becomes `FAILED` **without** its previous answers, plans or
-proposed marks; **Retry** extracts the sheet again (see Known limitations). Processing is refused with `409` while
+
+**What another reading may change.** A stored answer is never lost because a sheet is read again:
+
+- *Processing without `force`* skips a sheet that has a row for every approved question. If a question was approved
+  after the sheet was read, only its answer is added (**Read missing answers** on the assessment page); this also works
+  after reviews. Existing answers, evaluations, marks and reviews stay as they are, and the total covers the new
+  question once it is reviewed. A published result must be unpublished first.
+- *Retry of a `FAILED` sheet*, forced or not, does the same: it keeps what is stored and adds what is missing.
+- *A forced reprocess* of an unreviewed sheet also replaces answers, but never a faculty correction, and never an
+  answer for which the new reading finds no text (`EARLIER_ANSWER_KEPT`). The replaced text and proposed marks are
+  kept in the audit entry `submission.answers_replaced`.
+- An empty answer that nobody corrected or reviewed is filled in when a reading finds its text.
+
+Every new reading resets OCR confirmation. A reading that fails or is interrupted changes no stored answer. Sheets that
+lost an answer before this rule existed can be listed, without changing anything, with
+`python -m backend.app.cli check-answers`. Processing is refused with `409` while
 the submission is being evaluated or is already being processed. While it is `PROCESSING`, reviews, text corrections and OCR confirmation
 are refused with `409` because the answers they would change are about to be replaced.
 
@@ -271,6 +295,7 @@ Re-evaluating keeps the earlier plans (superseded); the review page lists every 
 output is not deterministic, so the same inputs can give a different proposal: the fingerprints show whether the
 inputs were the same, and faculty decide every mark.
 - `audit_logs` records every state change, including `assessment.created`, `document.uploaded`, `subquestion.edited`,
+  `subquestion.max_marks_changed`,
   `assessment.approved`, `submission.uploaded`, `submission.extracted`, `submission.failed`, `response.text_corrected`
   (with the previous text), `submission.ocr_review_confirmed`, `plan.created`, `response.scored`, `review.accept`,
   `review.modify`, `review.reject`, `result.published`, `result.unpublished` and `result.republished`. View them with `GET /assessments/{id}/audit`.
@@ -295,6 +320,30 @@ Final marks must be between 0 and the answer's maximum. Reviews are **append-onl
 overwritten, and the latest review defines the final marks. Each review writes an audit row and recomputes the
 submission totals. When every answer has been reviewed, the result becomes `FINAL` and the submission `FINAL`.
 
+### Changing the maximum marks of a marked question
+
+A review records the question's maximum it was given out of (`human_reviews.max_marks`) and counts only while the
+question still has it. "4 out of 4" is impossible out of 3, and "2 out of 4" is another judgement than "2 out of 3", so
+a person decides again. SNAPTIX never converts, lowers or removes a mark.
+
+- Once faculty or the AI marked an answer to the question, only the owner can change its maximum, with a reason
+  (`marks_reason`, at most 500 characters; 422 without). The audit row `subquestion.max_marks_changed` holds both
+  values, the reason and the submissions concerned.
+- It is refused with 409 while a published result contains the question. Unpublish those results first, with a reason.
+- A question paper that states another maximum for a marked question is refused as a whole (409): an upload has no
+  reason. Change the maximum on the question.
+- The answers go back to review: the result is no longer `FINAL` and cannot be published. The review page shows the
+  earlier marks and what they were out of. Putting the old maximum back makes the earlier review count again.
+- If the AI's criteria add up to more than the new maximum, its proposal is limited to it and the page says so.
+- Marks sent from a page that still shows the old maximum are refused (409): the page sends the `max_marks` it shows.
+- Publishing checks every question and both totals again, whatever changed them.
+
+Reviews from before migration `0008` have no recorded maximum. They count while their marks fit; when the maximum is
+next changed, the one valid until then is recorded on them.
+
+`python -m backend.app.cli check-marks` lists results whose marks do not fit their questions, published ones included.
+It only reads. A published one stays as the student saw it until someone unpublishes it with a reason.
+
 ---
 
 ## Publishing and student result access
@@ -305,9 +354,9 @@ audit row. Publishing an already published result changes and records nothing.
 
 **A published result is locked.** Every change to its answers or marks is refused with 409: reviews (accept, modify,
 reject), OCR text corrections, re-evaluation and re-extraction. (OCR confirmation of a fully reviewed sheet was already
-refused, with 422.) The question text and other materials are not part of the lock: editing a subquestion or uploading
-a new question paper still changes the question text a student sees next to a published result. The check is in the services, after
-the submission row is taken, so it holds for every route and cannot race with publishing.
+refused, with 422.) The check is in the
+services, after the submission row is taken, so it holds for every route and cannot race with publishing. The questions
+themselves are locked too: see [Published content is locked](#published-content-is-locked).
 
 **Corrections** go through an explicit unpublish:
 
@@ -327,6 +376,110 @@ the submission row is taken, so it holds for every route and cannot race with pu
 
 AI-proposed marks, raw evidence and unpublished results are never returned to students.
 
+### Published content is locked
+
+What students were shown must not change under them. An assessment counts as **published** while any of these is true:
+
+- **a result is published**: any student's result in this assessment;
+- **the questions are shown**: `questions_visible` is on and the materials were approved at least once;
+- **shown questions were answered**: they were shown at some time, and the assessment has an answer sheet, uploaded by
+  the student or by faculty. This one is permanent: hiding the questions or unpublishing does not lift it.
+
+The assessment's status does not matter: new material returns it to `DRAFT`, and that does not lift the lock. Until
+the first approval, and while none is true, everything is editable as before.
+
+| Change | Result published | Questions shown, or shown and answered |
+| --- | --- | --- |
+| Question or subquestion text, maximum marks | **Locked** | **Locked** |
+| New question paper, or past paper (`pyq`: it sets question text too) | **Locked** | **Locked** |
+| Adding a question (a model answer or rubric upload that names a new one) | **Locked** | **Locked** |
+| First model answer of a question that has none (approval would then show it) | Editable | **Locked** |
+| Instructions for students | **Locked** | **Locked** |
+| Rubric criteria (students see them with a published result) | **Locked** | Editable, unless graded answers use them |
+| Existing model answers; reference and lecture notes; approving again | Editable | Editable |
+| Showing or hiding the questions, opening uploads, the deadline | Editable | Editable |
+| Roster, members, answer sheets; review and publishing of other results | Editable | Editable |
+
+A locked change is refused with 409, a message that says why and how to correct it, and nothing is changed: a request
+that mixes locked and permitted fields is refused whole. Sending a locked field with its present value is not a change,
+and uploading the identical file again is still ignored as a duplicate. The title and subject have no edit route.
+
+**To correct a question before anyone has answered it**, stop showing the questions, edit, approve and show them again.
+
+A student may have the page open meanwhile. An answer sheet is accepted only for the questions its student was shown:
+the assignment names their version (`questions_version`), the upload sends it back, and a sheet for an older version is
+refused (409, nothing stored, the one upload not used up). The student reloads, checks the answers against the corrected
+questions and submits again. If corrected questions are still hidden, sheets are refused until they are shown. Hiding
+unchanged questions, for example when an exam ends, refuses nobody.
+
+The instructions are checked in the same way (`instructions_version`), because they can decide what a complete answer is
+("answer any two"). They are a version of their own: students see them even while no questions are shown, and faculty may
+then change them. Changing the deadline, the roster, or opening and closing uploads refuses nobody.
+
+**A sheet that faculty upload** names no version: only the person holding it knows which questions it answers. If
+students were ever shown other questions than the present ones (`questions_changed_since_shown`), the upload is refused
+(409) until faculty confirm that the sheet was written for the present questions. The confirmation is asked for each
+sheet and recorded in `submission.uploaded`. A sheet written for the earlier questions belongs in a separate assessment.
+
+**After students have answered shown questions they cannot be corrected**: the answers and marks would stand under a
+question nobody was asked, so the question stays as it was asked. If it was wrong, correct the marks instead:
+
+1. If the result is published, unpublish it with a reason (`result.unpublished`). The student sees no result meanwhile.
+2. Review the affected answers again (`MODIFY` with a comment that names the mistake). Earlier reviews stay in the history.
+3. Publish again (`result.republished`, with the old and the new total). The student sees the comment and the new marks.
+
+To ask a corrected question, create a new assessment.
+
+**Questions that were never shown** (a paper exam whose sheets faculty upload) are faculty's transcription, so they
+stay correctable after sheets arrive. Once a result is published, unpublish every published result first, each with a
+reason. Reviews and marks are kept.
+
+This is the difference between the two ways of running an assessment:
+
+| | Paper exam | Online assessment |
+| --- | --- | --- |
+| What students answered | The printed paper, outside SNAPTIX | The questions SNAPTIX showed them |
+| Setting | "Show questions" never switched on | "Show questions" switched on, now or earlier |
+| The questions in SNAPTIX are | Faculty's transcription of the paper | The question paper itself |
+| Correcting them before any sheet arrives | Yes | Yes, after hiding them |
+| Correcting them after a sheet arrives | Yes, to match the printed paper; after grading, check the marks again | No: correct the marks, or create a new assessment |
+| Sheets faculty upload | No confirmation | Confirmation, if the questions changed after students saw them |
+
+SNAPTIX cannot see the printed paper, so for a paper exam faculty are responsible for the transcription matching it.
+Every edit is in the audit log.
+
+Whether questions were ever shown is read from the audit log, which records every approval and change of the setting.
+
+### Saving and the audit log
+
+A save is compared with what is stored. If nothing differs, nothing happens: no audit row, no new approval, and
+students keep their questions and uploads (`{"changed": false}`). Otherwise the assessment returns to `DRAFT` until it is
+approved again, and `subquestion.edited` records only what changed, with the old and new value:
+
+```json
+{"full_id": "Q1a", "changes": {"max_marks": {"from": 4.0, "to": 5.0}}}
+```
+
+`document.uploaded` records the same per question for content an upload replaced. Uploading the identical file again is
+ignored; a different file is new material and needs approval, even if its questions read the same. Rows from before this
+was introduced have no `changes`.
+
+Two things to know:
+
+- New model answers or notes still need approving again. Until then the assessment is in `DRAFT`, so students
+  temporarily see no question list and cannot upload; after approval they see the same questions as before.
+- The older `/materials/approve` and `/handwritten/evaluate` routes write only to the in-memory knowledge repository
+  used for retrieval. They cannot change the questions students see, so they are not locked.
+
+**Restarts and updates.** The versions are computed from the stored content, so a restart changes nothing: an open page
+can still submit, and an outdated one is still refused. A page opened before an update that introduced or changed a
+version check is refused once and works after a reload; nothing is lost. Update outside an exam where possible.
+
+The check is in the services (`services/content_lock.py`), so it holds for every route. It takes the assessment row
+first, as publishing a result, showing the questions and receiving an answer sheet do, so a change cannot slip in while
+one is under way. A sheet that arrives during an edit is refused (422) until the edited questions are approved.
+`GET /assessments/{id}` returns `content_lock`, which the assessment page uses to disable the locked fields.
+
 ### Students: assigned assessments and their own uploads
 
 A student is **assigned** an assessment when its owner puts the roll number on the roster (assessment page →
@@ -335,7 +488,7 @@ setting is off for existing and new assessments:
 
 | Setting | Off (default) | On |
 | --- | --- | --- |
-| Instructions | Not shown | Shown to roster students |
+| Instructions | Not shown | Shown to roster students; [locked](#published-content-is-locked) once published |
 | `questions_visible` | No questions | Approved question text and maximum marks: never model answers, rubrics or reference material |
 | `student_uploads_open` | Only faculty upload sheets | A roster student uploads their own sheet once, while the materials are approved and before `uploads_close_at` |
 
@@ -355,13 +508,15 @@ upload a replacement. Roster changes and setting changes are audited (`roster.ad
 | Upload rejected (wrong type, content mismatch, empty, too large, not approved yet) | HTTP 422 with a reason; nothing stored | Fix the file or approve materials first |
 | Reference document unreadable at approval | HTTP 422; nothing approved, nothing indexed | Re-upload the document, or ensure OCR is available for scanned PDFs |
 | Rubric replacement after grading | HTTP 409; grades and reviews preserved | Adjust marks through faculty review |
-| OCR engine not installed, invalid image | Submission `FAILED` with the error. On a forced reprocess the previously extracted answers (and their plans and proposed marks) are already deleted and stay unavailable | Fix the cause, then **Retry** (`POST /submissions/{id}/process`; a `FAILED` sheet is re-extracted without `force`) |
+| OCR engine not installed, invalid image | Submission `FAILED` with the error. Every stored answer, evaluation, mark and review is kept | Fix the cause, then **Retry** (`POST /submissions/{id}/process`), which keeps the stored answers and adds missing ones |
+| Processing requested while the materials wait for (re-)approval | HTTP 409 "waiting for approval"; the sheet and its answers are untouched. A student's upload is still received and stays `UPLOADED` | Approve the assessment, then process the sheet |
+| Publishing while an approved question was never read from the sheet, or an answered question is no longer approved | HTTP 409 naming the question; nothing is published | **Read missing answers** and review them, or approve the assessment; then publish |
 | Stored answer sheet missing from disk | Submission `FAILED`: "Answer sheet file is missing from storage..." | Re-upload the identical file for the same roll (restores it), then **Retry** |
 | Unexpected error during background processing | Logged; the transaction is rolled back and the submission set from `PROCESSING` to `FAILED` | **Retry** |
 | Processing (forced or not) requested while the submission is `EVALUATING` | HTTP 409: "Not processed: this submission is being evaluated right now... Nothing was changed..."; nothing is scheduled | Wait until the status leaves `EVALUATING`, check the results, then reprocess with `force` if the sheet really must be extracted again |
 | Processing requested while the sheet is already `PROCESSING` | HTTP 409: "This answer sheet is already being processed..."; nothing new is started | Wait for processing to finish, then review and confirm the extracted answers |
 | Review, text correction, OCR confirmation or evaluation while the sheet is `PROCESSING` | HTTP 409; nothing is saved or scheduled | Wait for processing to finish; then confirm, evaluate and review the new answers |
-| Server restarted during processing | At the next start, submissions left `PROCESSING` are set to `FAILED` ("interrupted", audit `submission.processing_interrupted`). Processing commits only when it finishes, so a crash rolls back its deletions and the previous answers are kept. This holds only with a single worker (see Known limitations) | **Retry** |
+| Server restarted during processing | At the next start, submissions left `PROCESSING` are set to `FAILED` ("interrupted", audit `submission.processing_interrupted`). Processing commits only when it finishes, so the previous answers are kept. This holds only with a single worker (see Known limitations) | **Retry** |
 | Wrong OCR text | Correction saved; OCR confirmation reset; review page shows the confirmation banner | Click **Confirm OCR & evaluate**; only the corrected answers are re-evaluated |
 | Evaluation requested on unconfirmed or unextracted OCR | HTTP 422 with the reason; nothing is evaluated | Confirm the OCR (or process the sheet) first |
 | Text correction (or OCR confirmation) while the submission is `EVALUATING` | HTTP 409: "This answer was not changed: the submission is being evaluated right now..."; nothing is saved | Wait until the status leaves `EVALUATING`, then save the correction again, re-confirm and evaluate |
@@ -470,8 +625,9 @@ student/document text is delimited as untrusted data.
 - Accounts are invite-only and codes are handed over by hand; there is no SSO or email delivery.
 - Page images are shown unannotated; bbox regions are stored but not overlaid.
 - Technical debt: `GET /assessments/{id}/audit` scopes rows by resolving the assessment's current entities, because
-  `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission deletes its old
-  `student_responses` (and their evaluation plans); their audit rows stay in the database but no longer appear in
+  `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission replaces its uncorrected
+  `student_responses` (and their evaluation plans; the replaced text and proposed marks go to the audit log); their
+  own audit rows stay in the database but no longer appear in
   that assessment's audit view. Fix later with an `assessment_id` column plus a backfill migration.
 - Tests use fakes for Gemini/OCR/embeddings and SQLite; the CI `migrations` job exercises real PostgreSQL DDL,
   and the CI `backend` job runs the evaluation/processing/correction/review concurrency tests against a real PostgreSQL service
@@ -495,9 +651,6 @@ student/document text is delimited as untrusted data.
   corrections and reprocessing are no longer refused for the rest of that run. For processing, the sheet shows
   `FAILED` with an "interrupted ... answers were kept" message while its answers are in fact being replaced, and a
   **Retry** starts a second extraction that conflicts with the first (one of them fails on the unique constraint).
-- Forced reprocessing is not atomic with respect to the old answers: they are deleted before OCR runs, so a failed
-  forced OCR leaves the submission `FAILED` with its previously extracted answers, plans and proposed marks gone
-  (faculty reviews are never at risk: reprocessing is refused once any answer is reviewed). Retry re-extracts it.
 - Correcting text after every answer has been reviewed resets OCR confirmation, but a `FINAL` submission cannot be
   re-confirmed or re-evaluated; the review page says so, and marks are adjusted with **Modify**.
 - While a submission is `EVALUATING`, text corrections, OCR confirmation, further evaluation requests and processing

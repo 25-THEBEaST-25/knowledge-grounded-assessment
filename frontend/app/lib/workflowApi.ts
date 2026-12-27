@@ -57,13 +57,21 @@ const json = (body: unknown): RequestInit => ({
 export interface Criterion { code?: string; description: string; max_marks: number; partial_credit: boolean }
 export interface Item {
   id: string; full_id: string; text: string; max_marks: number | null; approved: boolean; issues: string[];
+  /** An answer to it was marked by faculty or the AI: changing its maximum marks needs a reason. */
+  marked: boolean;
   model_answer: string | null; rubric: Criterion[] | null;
 }
 export interface DocRow { id?: string; kind: string; filename: string; approved: boolean; version: number; index_status: string }
+/** Why question content is locked, if it is: students were shown it. The server refuses changes with 409.
+ * `answered`: shown questions have an answer sheet, so hiding or unpublishing no longer lifts the lock. */
+export interface ContentLock { questions_shown: boolean; results_published: boolean; answered: boolean }
 export interface AssessmentDetail {
   id: string; title: string; status: string; subject: string; items: Item[]; documents: DocRow[];
   /** What this account may do here. The server checks again on every request. */
   my_role: "owner" | "grader" | null; can_publish: boolean; can_manage: boolean;
+  content_lock: ContentLock;
+  /** Students were once shown other questions: an answer sheet needs confirmation that it answers the present ones. */
+  questions_changed_since_shown: boolean;
 }
 export interface AssessmentRow {
   id: string; title: string; status: string; subject: string; is_demo: boolean;
@@ -72,7 +80,9 @@ export interface AssessmentRow {
 export interface Dashboard {
   assessment: { id: string; title: string; status: string; subject: string; is_demo: boolean };
   documents: DocRow[];
-  submissions: { id: string; roll_no: string; name: string; filename: string; status: string; error: string | null }[];
+  submissions: { id: string; roll_no: string; name: string; filename: string; status: string; error: string | null;
+    /** Approved questions whose answer was never read from the sheet, e.g. approved after it was read. */
+    missing_answers: string[] }[];
   submissions_by_status: Record<string, number>;
   question_progress: Record<string, { responses: number; evaluated: number; reviewed: number; needs_review: number }>;
   review_queue: { response_id: string; submission_id: string; roll_no: string; subquestion: string; reasons: string[] }[];
@@ -86,14 +96,20 @@ export interface CriterionView {
 }
 export interface ResponseView {
   id: string; subquestion: string; question_text: string; model_answer: string | null; student_text: string;
+  /** No visible model answer: AI marks compare with nothing and cannot be accepted, and the result cannot be published. */
+  model_answer_empty: boolean;
   detected: boolean; extraction_edited: boolean; needs_review: boolean; review_reasons: string[];
   region_ref: { regions?: { page: number; bbox: number[] }[] };
   ocr_confidence: number; mapping_confidence: number; evaluator_confidence: number; overall_confidence: number;
   confidence_band: string; accepted_failed_evaluation: boolean; ai_marks: number | null; max_marks: number; final_marks: number | null; reviewed: boolean;
+  /** The latest review no longer counts: the question's maximum changed after it. Its own maximum is null if unknown. */
+  review_outdated: { final_marks: number; max_marks: number | null } | null;
+  /** What the AI's criteria add up to, when that is more than the question's maximum. */
+  ai_marks_before_limit: number | null;
   criteria: CriterionView[];
   plan: { id: string; type: string; status: string; tasks: { evaluator: string; status: string; reason: string; attempts: number; error: string | null }[] } | null;
   retrieval: { status: string; sources: { ref: string; source: string; doc_type: string; scope: string; score: number }[] } | null;
-  reviews: { reviewer: string; action: string; ai_marks: number | null; final_marks: number; comment: string; at: string }[];
+  reviews: { reviewer: string; action: string; ai_marks: number | null; final_marks: number; max_marks: number | null; comment: string; at: string }[];
   provenance: {
     model: string; prompt_version: string; prompt_sha256: string; answer_sha256: string; evaluated_at: string;
     retrieval: { status: string; refs: string[] };
@@ -105,6 +121,7 @@ export interface SubmissionView {
   ocr_confidence: number | null;
   /** False after any OCR text correction: faculty must confirm again before evaluation. */
   ocr_review_confirmed: boolean;
+  missing_answers: string[];
   result: { ai_total: number | null; final_total: number | null; max_total: number; status: string; overall_confidence: number; review_required: boolean; flags: string[]; published: boolean } | null;
   responses: ResponseView[];
 }
@@ -123,6 +140,10 @@ export interface MyAssessment {
   id: string; title: string; subject: string; instructions: string; questions_available: boolean;
   uploads: StudentAccess["uploads"]; uploads_close_at: string | null; can_upload: boolean; submissions: MySubmission[];
   questions?: { id: string; text: string; max_marks: number | null }[];
+  /** Names the questions shown, null if none are. Sent back with the answer sheet: 409 if they have changed since. */
+  questions_version?: string | null;
+  /** The same for the instructions, null if there are none. */
+  instructions_version?: string | null;
 }
 
 const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
@@ -135,11 +156,12 @@ export const wf = {
     const f = new FormData(); f.append("kind", kind); f.append("file", file);
     return call<{ duplicate: boolean; items: number }>(`/assessments/${id}/documents`, { method: "POST", body: f });
   },
-  editItem: (id: string, sq: string, b: { text?: string; max_marks?: number; model_answer?: string; criteria?: Criterion[] }) =>
+  editItem: (id: string, sq: string, b: { text?: string; max_marks?: number; marks_reason?: string; model_answer?: string; criteria?: Criterion[] }) =>
     call(`/assessments/${id}/subquestions/${sq}`, { ...json(b), method: "PATCH" }),
   approve: (id: string) => call<{ approved_items: number; issues: { full_id: string; issues: string[]; note?: string }[]; rag: { status: string; chunks: number; detail?: string } }>(`/assessments/${id}/approve`, { method: "POST" }),
-  submit: (id: string, roll: string, name: string, file: File) => {
+  submit: (id: string, roll: string, name: string, file: File, answersCurrentQuestions = false) => {
     const f = new FormData(); f.append("roll_no", roll); f.append("student_name", name); f.append("file", file);
+    if (answersCurrentQuestions) f.append("answers_current_questions", "true");
     return call<{ submission_id: string; duplicate: boolean }>(`/assessments/${id}/submissions`, { method: "POST", body: f });
   },
   process: (sid: string, force = false) => call(`/submissions/${sid}/process?force=${force}`, { method: "POST" }),
@@ -151,7 +173,7 @@ export const wf = {
     ),
   dashboard: (id: string) => call<Dashboard>(`/assessments/${id}/dashboard`),
   submission: (sid: string) => call<SubmissionView>(`/submissions/${sid}`),
-  review: (rid: string, b: { action: string; final_marks?: number; comment?: string }) => call<ResponseView>(`/responses/${rid}/review`, json(b)),
+  review: (rid: string, b: { action: string; final_marks?: number; comment?: string; max_marks?: number }) => call<ResponseView>(`/responses/${rid}/review`, json(b)),
   correctText: (rid: string, text: string) => call(`/responses/${rid}/text`, { ...json({ text }), method: "PATCH" }),
   publish: (sid: string) => call(`/submissions/${sid}/publish`, { method: "POST" }),
   /** Withdraw a published result for a correction; the reason is recorded in the audit log. */
@@ -165,8 +187,10 @@ export const wf = {
   // Students: assigned assessments and their own upload (services/student_portal.py)
   myAssessments: () => call<MyAssessment[]>("/students/me/assessments"),
   myAssessment: (id: string) => call<MyAssessment>(`/students/me/assessments/${id}`),
-  uploadMine: (id: string, file: File) => {
+  uploadMine: (id: string, file: File, seen: Pick<MyAssessment, "questions_version" | "instructions_version">) => {
     const f = new FormData(); f.append("file", file);
+    f.append("questions_version", seen.questions_version ?? "");
+    f.append("instructions_version", seen.instructions_version ?? "");
     return call<{ submission_id: string; status: string }>(`/students/me/assessments/${id}/submissions`, { method: "POST", body: f });
   },
   // Owners: roster and what students see

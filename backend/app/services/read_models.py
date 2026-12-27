@@ -28,12 +28,14 @@ def response_view(db, r: m.StudentResponse) -> Dict:
     return {
         "id": str(r.id), "subquestion": sq.full_id, "question_text": sq.text,
         "model_answer": sq.model_answer.text if sq.model_answer else None,
+        "model_answer_empty": not review_service.has_model_answer(sq),
         "student_text": r.text, "detected": r.detected, "extraction_edited": r.extraction_edited,
         "region_ref": r.region_ref, "needs_review": r.needs_review, "review_reasons": r.review_reasons,
         "ocr_confidence": r.ocr_confidence, "mapping_confidence": r.mapping_confidence,
         "evaluator_confidence": marks["evaluator_confidence"], "overall_confidence": marks["overall_confidence"],
         "confidence_band": band, "ai_marks": marks["ai_marks"], "max_marks": marks["max_marks"],
         "final_marks": marks["final_marks"], "reviewed": marks["reviewed"], "criteria": criteria,
+        "review_outdated": marks["review_outdated"], "ai_marks_before_limit": marks["ai_marks_before_limit"],
         "plan": ({"id": str(plan.id), "type": plan.response_type, "status": plan.status,
                   "tasks": [{"evaluator": t.evaluator, "status": t.status, "reason": t.reason, "attempts": t.attempts,
                              "error": t.error, "started_at": t.started_at, "finished_at": t.finished_at} for t in plan.tasks]}
@@ -46,7 +48,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "accepted_failed_evaluation": bool(reviews) and reviews[-1].action == "ACCEPT" and plan is not None
                                       and plan.status == "FAILED",
         "reviews": [{"reviewer": h.reviewer, "action": h.action, "ai_marks": h.ai_marks, "final_marks": h.final_marks,
-                     "comment": h.comment, "at": h.created_at} for h in reviews],
+                     "max_marks": h.max_marks, "comment": h.comment, "at": h.created_at} for h in reviews],
     }
 
 
@@ -84,7 +86,7 @@ def submission_view(db, sub: m.Submission, include_responses: bool = True) -> Di
     res = db.query(m.AssessmentResult).filter_by(submission_id=sub.id).first()
     out = {"id": str(sub.id), "assessment_id": str(sub.assessment_id), "student": {"roll_no": st.roll_no, "name": st.name},
            "filename": sub.filename, "status": sub.status, "error": sub.error, "ocr_confidence": sub.ocr_confidence,
-           "ocr_review_confirmed": bool(sub.ocr_review_confirmed),
+           "ocr_review_confirmed": bool(sub.ocr_review_confirmed), "missing_answers": _missing_answers(db, sub),
            "result": ({"ai_total": res.ai_total, "final_total": res.final_total, "max_total": res.max_total, "status": res.status,
                        "overall_confidence": res.overall_confidence, "review_required": res.review_required,
                        "flags": res.flags, "published": res.published} if res else None)}
@@ -92,6 +94,11 @@ def submission_view(db, sub: m.Submission, include_responses: bool = True) -> Di
         rs = db.query(m.StudentResponse).filter_by(submission_id=sub.id).all()
         out["responses"] = sorted((response_view(db, r) for r in rs), key=lambda x: x["subquestion"])
     return out
+
+
+def _missing_answers(db, sub: m.Submission) -> List[str]:
+    """Approved questions whose answer was never read from an already extracted sheet."""
+    return [] if sub.status in ("UPLOADED", "PROCESSING", "FAILED") else review_service.missing_answers(db, sub.id)
 
 
 def dashboard(db, assessment: m.Assessment) -> Dict:
@@ -117,7 +124,7 @@ def dashboard(db, assessment: m.Assessment) -> Dict:
             p["responses"] += 1
             plan = db.query(m.EvaluationPlan).filter_by(response_id=r.id, superseded=False).first()
             p["evaluated"] += int(bool(plan and plan.status == "DONE"))
-            reviewed = db.query(m.HumanReview).filter_by(response_id=r.id).count() > 0
+            reviewed = review_service.response_marks(db, r)["reviewed"]
             p["reviewed"] += int(reviewed)
             if r.needs_review or not reviewed:
                 p["needs_review"] += int(not reviewed)
@@ -127,7 +134,8 @@ def dashboard(db, assessment: m.Assessment) -> Dict:
     docs = [{"kind": d.kind, "filename": d.filename, "approved": d.approved, "index_status": d.index_status, "version": d.version}
             for d in db.query(m.Document).filter_by(assessment_id=assessment.id)]
     submissions = [{"id": str(s.id), "roll_no": db.get(m.Student, s.student_id).roll_no, "name": db.get(m.Student, s.student_id).name,
-                    "filename": s.filename, "status": s.status, "error": s.error} for s in subs]
+                    "filename": s.filename, "status": s.status, "error": s.error,
+                    "missing_answers": _missing_answers(db, s)} for s in subs]
     return {"submissions": submissions, "assessment": {"id": str(assessment.id), "title": assessment.title, "status": assessment.status,
                            "is_demo": assessment.is_demo, "subject": assessment.subject.name},
             "documents": docs, "submissions_by_status": by_status, "question_progress": progress,

@@ -71,6 +71,27 @@ test("the question editor shows answers and rubric uploaded after the question p
   await expect(q1a.getByLabel("Model answer")).toHaveValue(/server replies with SYN-ACK/);
 });
 
+test("a model answer cannot be saved empty, and the typed text stays", async ({ page, request }) => {
+  const { id } = await createAssessment(request);
+  await page.goto(`/faculty/workflow/${id}`);
+  await upload(page, "Question paper", "paper.txt", QUESTION_PAPER, 2);
+  await upload(page, "Model answers", "answers.txt", MODEL_ANSWERS, 2);
+  const q1a = page.locator("details", { hasText: "Q1a" });
+  await q1a.locator("summary").click();
+  const question = q1a.getByRole("textbox", { name: /^Question/ });
+  await question.fill("Explain the TCP handshake.");
+  await q1a.getByLabel("Model answer").fill("\u200b  ");
+  await q1a.getByRole("button", { name: /^Save/ }).click();
+  await expect(q1a.getByText("The model answer of Q1a cannot be empty")).toBeVisible();
+  await expect(question).toHaveValue("Explain the TCP handshake."); // nothing typed is lost
+
+  await q1a.getByLabel("Model answer").fill("SYN, SYN-ACK, ACK.");
+  await q1a.getByRole("button", { name: /^Save/ }).click();
+  await expect(q1a.getByText("cannot be empty")).toHaveCount(0);
+  await page.getByRole("button", { name: "Approve materials" }).click();
+  await expect(page.getByText(/Approved 2 item/)).toBeVisible();
+});
+
 test("rejected and duplicate material uploads are explained", async ({ page, request }) => {
   const { id } = await createAssessment(request);
   await page.goto(`/faculty/workflow/${id}`);

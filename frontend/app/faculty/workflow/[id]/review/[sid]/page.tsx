@@ -112,7 +112,7 @@ function ResponsePanel({
   const [busy, setBusy] = useState(false);
   const page = r.region_ref.regions?.[0]?.page ?? 1;
 
-  const canAccept = hasProposal(r);
+  const canAccept = hasProposal(r) && !r.model_answer_empty;
   const failed = failureReason(r);
 
   async function send(action: string) {
@@ -127,6 +127,7 @@ function ResponsePanel({
       await wf.review(r.id, {
         action,
         comment,
+        max_marks: r.max_marks, // what this page shows: the server refuses marks decided out of another maximum
         ...(action !== "ACCEPT" ? { final_marks: Number(marks) } : {}),
       });
       setComment("");
@@ -340,6 +341,25 @@ function ResponsePanel({
                   No AI marks{failed ? ": the AI evaluation failed" : " yet"} (out of {r.max_marks})
                 </p>
               )}
+              {r.ai_marks_before_limit !== null && (
+                <p data-testid="ai-marks-limited" className="mt-1 text-sm leading-6 text-amber-900">
+                  The criteria add up to {r.ai_marks_before_limit}, more than the question&apos;s {r.max_marks} marks, so the
+                  AI proposal is limited to {r.ai_marks}. Check that this is right.
+                </p>
+              )}
+              {r.review_outdated && (
+                <p role="alert" data-testid="review-outdated" className="mt-1 text-sm leading-6 text-rose-900">
+                  Review this answer again. It was given {r.review_outdated.final_marks}
+                  {r.review_outdated.max_marks === null ? " marks" : ` out of ${r.review_outdated.max_marks}`}, and the
+                  question is now out of {r.max_marks}. The earlier review is kept in the history but no longer counts.
+                </p>
+              )}
+              {r.model_answer_empty && (
+                <p role="alert" data-testid="model-answer-empty" className="mt-1 text-sm leading-6 text-rose-900">
+                  This question has no model answer, so AI marks were compared with nothing and cannot be accepted. The
+                  owner must write it and approve it before this result can be published.
+                </p>
+              )}
               {r.accepted_failed_evaluation && (
                 <p data-testid="accepted-failure" className="mt-1 text-sm leading-6 text-amber-900">
                   These final marks came from accepting a failed AI evaluation, which earlier versions recorded as 0.
@@ -493,7 +513,9 @@ function ResponsePanel({
 
             {!canAccept && (
               <p className="mt-2 text-xs leading-5 text-slate-700">
-                {failed
+                {r.model_answer_empty && hasProposal(r)
+                  ? "These AI marks cannot be accepted: the question has no model answer."
+                  : failed
                   ? "There are no AI marks to accept: the AI evaluation failed. A failure is never 0 marks."
                   : "There are no AI marks to accept until this answer\u2019s current text has been evaluated."}
               </p>

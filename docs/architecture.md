@@ -152,7 +152,8 @@ backend/app/
   db/                SQLAlchemy models and session management
   schemas/           Pydantic request/response models for the standalone endpoints
 backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirmation), 0003 (accounts), 0004 (invitations),
-                     0005 (account ids on audit rows and reviews), 0006 (no AI marks when an evaluation failed), 0007 (student access and roster)
+                     0005 (account ids on audit rows and reviews), 0006 (no AI marks when an evaluation failed), 0007 (student access and roster),
+                     0008 (the maximum marks a review was given out of)
 backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
                      preflight.py: startup checks (scripts/start.sh), changes nothing
 scripts/             start.sh / stop.sh (both servers, background), demo.sh, demo_env.sh
@@ -347,10 +348,16 @@ with 409. Text corrections and OCR confirmation are compare-and-sets that exclud
 land on answers about to be replaced. Processing runs in one transaction and ends the claim with `NEEDS_REVIEW` or
 `FAILED`. An unexpected exception is rolled back and the claim is set to `FAILED`. At startup, a submission left
 `PROCESSING` by a crashed process is set to `FAILED` ("interrupted"); because processing commits only at the end,
-its deletions were rolled back and the previous answers are intact. Both recoveries assume a single Uvicorn worker:
+the previous answers are intact. Both recoveries assume a single Uvicorn worker:
 claims carry no owner, so with several workers recovery would release another worker's live claim (see
-[assessment-workflow.md](assessment-workflow.md#known-limitations-and-technical-debt)). A forced reprocess whose OCR
-fails is not a crash: its deletions are committed with `FAILED`, so the previous answers are gone.
+[assessment-workflow.md](assessment-workflow.md#known-limitations-and-technical-debt)). A reading whose OCR
+fails ends as `FAILED` before anything is written, so it changes no stored answer either.
+
+Processing reads the whole sheet first, holding no lock beyond the committed claim. It then stores the answers in one
+step that takes the submission row and after it the assessment row (`review_service.hold_assessment`), always in that
+order. Editing and approving materials write the assessment row too, so the approvals cannot change while answers are
+stored or a result is published. What a further reading may replace is described in
+[assessment-workflow.md](assessment-workflow.md#ocr-extraction-and-confidence-handling).
 
 `EXTRACTED` and `EVALUATED` are declared in the model comment but never assigned. Publishing does
 not change the submission status; it sets `assessment_results.published = true`.
