@@ -28,6 +28,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
     return {
         "id": str(r.id), "subquestion": sq.full_id, "question_text": sq.text,
         "model_answer": sq.model_answer.text if sq.model_answer else None,
+        "model_answer_empty": not review_service.has_model_answer(sq),
         "student_text": r.text, "detected": r.detected, "extraction_edited": r.extraction_edited,
         "region_ref": r.region_ref, "needs_review": r.needs_review, "review_reasons": r.review_reasons,
         "ocr_confidence": r.ocr_confidence, "mapping_confidence": r.mapping_confidence,

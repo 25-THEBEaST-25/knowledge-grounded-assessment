@@ -86,6 +86,8 @@ export interface CriterionView {
 }
 export interface ResponseView {
   id: string; subquestion: string; question_text: string; model_answer: string | null; student_text: string;
+  /** No visible model answer: AI marks compare with nothing and cannot be accepted, and the result cannot be published. */
+  model_answer_empty: boolean;
   detected: boolean; extraction_edited: boolean; needs_review: boolean; review_reasons: string[];
   region_ref: { regions?: { page: number; bbox: number[] }[] };
   ocr_confidence: number; mapping_confidence: number; evaluator_confidence: number; overall_confidence: number;

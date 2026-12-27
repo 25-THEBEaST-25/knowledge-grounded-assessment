@@ -88,10 +88,15 @@ faculty account that is a member of the assessment; the student endpoint needs t
    by the same deterministic question-marker detector used for answer sheets. The rubric is parsed one
    criterion per line, for example `- Server replies SYN-ACK (2 marks) (partial credit)`. Lines without marks
    are ignored, never guessed. Faculty can edit question text, maximum marks, model answer and criteria.
-   Any upload or edit returns the assessment to `DRAFT`.
+   Any upload or edit returns the assessment to `DRAFT`. **A model answer needs a visible character**: spaces, zero-width
+   and other invisible characters are not an answer. Emptying one is refused (422), and an uploaded one without visible
+   text is skipped, which keeps the earlier one.
 3. **Reference material and approval.** Reference documents are stored whole. Approval checks every
    subquestion: one with missing question text or a missing model answer is **not** approved. One with no rubric is
-   approved but reported as "cannot be auto-graded". All reference documents are read **before** anything is
+   approved but reported as "cannot be auto-graded". If a model answer saved by an earlier version is empty
+   (`MODEL_ANSWER_EMPTY`), nothing is approved (422) and the question is named; until it is written, the AI proposes no
+   marks for the question, its earlier AI marks cannot be accepted, and results with it cannot be published (409). Existing
+   marks and published results are not changed. All reference documents are read **before** anything is
    approved. If one cannot be read, nothing is approved. Approved material is then indexed into Qdrant and
    the assessment becomes `MATERIALS_APPROVED`.
 4. **Answer-sheet upload.** Allowed only after approval. PDF, PNG and JPEG are accepted; the file's content

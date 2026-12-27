@@ -4,6 +4,7 @@ const LABELS: Record<string, string> = {
   ANSWER_NOT_FOUND: "No answer was found on the sheet for this question",
   RUBRIC_MISSING: "No approved rubric: mark it yourself",
   MODEL_ANSWER_NOT_APPROVED: "The model answer is not approved",
+  MODEL_ANSWER_EMPTY: "The model answer is empty: the AI had nothing to compare with",
   EVALUATOR_FAILED: "The AI evaluation failed: no AI marks",
   EVALUATOR_NOT_IMPLEMENTED: "This answer type has no AI evaluator: mark it yourself",
   QUOTE_NOT_IN_ANSWER: "The AI quoted words that are not in the answer",

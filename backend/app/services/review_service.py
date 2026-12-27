@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
 from backend.app.services import audit
+from backend.app.services.visible_text import has_visible_text
 
 
 class ReviewError(ValueError):
@@ -87,6 +88,10 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
             "overall_confidence": round(min(resp.ocr_confidence, resp.mapping_confidence, conf), 4)}
 
 
+def has_model_answer(sq: m.SubQuestion) -> bool:
+    return sq.model_answer is not None and has_visible_text(sq.model_answer.text)
+
+
 def _has_ai_proposal(db: Session, response_id) -> bool:
     """True only when the current text was evaluated successfully. A FAILED plan (provider error, timeout, quota,
     malformed output, or blocked by a missing answer or rubric) proposes nothing: it is never read as 0 marks."""
@@ -145,6 +150,11 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
     ai, cap = marks["ai_marks"], marks["max_marks"]
     has_proposal = ai is not None
     if action == "ACCEPT":
+        sq = db.get(m.SubQuestion, resp.subquestion_id)
+        if has_proposal and not has_model_answer(sq):
+            raise ReviewError(f"the AI marks cannot be accepted: the model answer of {sq.full_id} is empty, so they were "
+                              "compared with nothing. Write it, approve and evaluate again, or decide the marks "
+                              "yourself with MODIFY or REJECT and a comment")
         if not has_proposal:
             reason = failed_evaluation_reason(db, resp.id)
             if reason:
@@ -201,6 +211,7 @@ def publish_result(db: Session, submission_id, *, reviewer: str) -> m.Assessment
         raise ReviewConflictError("The answer sheet is being processed or evaluated right now; publish when it ends.")
     if res.status != "FINAL":
         raise ReviewError("every question must be reviewed by faculty before publishing")
+    _refuse_without_model_answer(db, submission_id)
     res.published = True
     previous = _last_unpublish(db, res)
     if previous is None:
@@ -209,6 +220,16 @@ def publish_result(db: Session, submission_id, *, reviewer: str) -> m.Assessment
         audit.log(db, reviewer, "result.republished", "assessment_result", res.id,
                   {"final_total": res.final_total, "final_total_when_unpublished": (previous.payload or {}).get("final_total")})
     return res
+
+
+def _refuse_without_model_answer(db: Session, submission_id) -> None:
+    """A question nobody wrote a model answer for adds no marks to a result a student sees."""
+    questions = db.query(m.SubQuestion).join(m.StudentResponse, m.StudentResponse.subquestion_id == m.SubQuestion.id).filter(
+        m.StudentResponse.submission_id == submission_id)
+    without = sorted(sq.full_id for sq in questions if not has_model_answer(sq))
+    if without:
+        raise ReviewConflictError(f"Not published: the model answer of {', '.join(without)} is empty. Write it, approve the "
+                                  "assessment, check the marks, then publish.")
 
 
 def unpublish_result(db: Session, submission_id, *, reviewer: str, reason: str) -> m.AssessmentResult:
