@@ -48,6 +48,42 @@ def _hold_submission(db: Session, submission_id) -> None:
         raise ReviewError("no result to publish")
 
 
+def hold_assessment(db: Session, assessment_id) -> str:
+    """Take the assessment row until commit, without changing it, and return its committed status. Withdrawing or giving
+    approval writes this row too, so the approvals read after this call cannot change before this transaction ends.
+    Always taken after the submission row, never before it."""
+    db.execute(update(m.Assessment).where(m.Assessment.id == assessment_id).values(status=m.Assessment.status)
+               .execution_options(synchronize_session=False))
+    return db.scalar(select(m.Assessment.status).where(m.Assessment.id == assessment_id))
+
+
+def missing_answers(db: Session, submission_id) -> List[str]:
+    """Approved questions that have no answer row on this sheet, not even an empty one: they were approved after the
+    sheet was read, or their answer was dropped by the defect that test_lost_answers.py describes."""
+    has_row = select(m.StudentResponse.id).where(m.StudentResponse.submission_id == submission_id,
+                                                 m.StudentResponse.subquestion_id == m.SubQuestion.id).exists()
+    return list(db.scalars(
+        select(m.SubQuestion.full_id).join(m.Question).join(m.Submission, m.Submission.assessment_id == m.Question.assessment_id)
+        .where(m.Submission.id == submission_id, m.SubQuestion.approved.is_(True), ~has_row)
+        .order_by(m.SubQuestion.full_id)))
+
+
+def _refuse_incomplete_paper(db: Session, submission_id) -> None:
+    """The questions a student is marked on are exactly the approved ones: none missing, none unapproved."""
+    hold_assessment(db, db.scalar(select(m.Submission.assessment_id).where(m.Submission.id == submission_id)))
+    unapproved = list(db.scalars(
+        select(m.SubQuestion.full_id).join(m.StudentResponse, m.StudentResponse.subquestion_id == m.SubQuestion.id)
+        .where(m.StudentResponse.submission_id == submission_id, m.SubQuestion.approved.is_(False))
+        .order_by(m.SubQuestion.full_id)))
+    if unapproved:
+        raise ReviewConflictError(f"Not published: {', '.join(unapproved)} was changed and is waiting for approval. "
+                                  "Approve the assessment, check the marks, then publish.")
+    missing = missing_answers(db, submission_id)
+    if missing:
+        raise ReviewConflictError(f"Not published: the answer to {', '.join(missing)} was never read from this sheet. "
+                                  "Read the missing answers on the assessment page, review them, then publish.")
+
+
 REVIEW_DURING_PROCESSING_ERROR = (
     "Review not saved: the answer sheet is being processed again right now, which replaces this answer. Wait "
     "until processing finishes, then confirm the OCR, evaluate and review the new answers.")
@@ -201,6 +237,7 @@ def publish_result(db: Session, submission_id, *, reviewer: str) -> m.Assessment
         raise ReviewConflictError("The answer sheet is being processed or evaluated right now; publish when it ends.")
     if res.status != "FINAL":
         raise ReviewError("every question must be reviewed by faculty before publishing")
+    _refuse_incomplete_paper(db, submission_id)
     res.published = True
     previous = _last_unpublish(db, res)
     if previous is None:

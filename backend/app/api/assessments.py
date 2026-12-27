@@ -198,12 +198,12 @@ def upload_submission(assessment_id: str, roll_no: str = Form(...), student_name
 
 
 
-def _bg_process_and_evaluate(submission_id, actor, do_eval: bool) -> None:
-    """Process a submission already claimed with claim_processing(); on an unexpected error, release the claim
-    as FAILED so faculty can retry."""
+def _bg_process_and_evaluate(submission_id, actor, do_eval: bool, mode: str = subs.ADD) -> None:
+    """Process a submission already claimed with claim_reading(), which gave `mode`; on an unexpected error, release
+    the claim as FAILED so faculty can retry."""
     try:
         with new_session() as db:
-            subs.run_claimed_processing(db, submission_id, actor=actor)
+            subs.run_claimed_processing(db, submission_id, actor=actor, mode=mode)
             db.commit()
             status = db.get(m.Submission, submission_id).status
 
@@ -233,24 +233,24 @@ def _bg_process_and_evaluate(submission_id, actor, do_eval: bool) -> None:
 def process(submission_id: str, bg: BackgroundTasks, evaluate: bool = Query(True), force: bool = Query(False),
             sync: bool = Query(False), db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     sub = _sub(db, who, submission_id, GRADE)
-    # Claim now (atomically) and commit before scheduling: a refusal (409 being evaluated / already being
-    # processed / already reviewed) reaches the client, and no background task exists for a refused request.
+    # Claim now (atomically) and commit before scheduling: a refusal (409 being evaluated / already being processed /
+    # already reviewed / waiting for approval) reaches the client, and no background task exists for a refused request.
     try:
-        claimed = _wrap(subs.claim_processing, db, sub.id, force=force)
+        mode = _wrap(subs.claim_reading, db, sub.id, force=force)
     except HTTPException:
         db.rollback()  # a claim refused after its update (a review was found) must not be committed
         raise
-    if claimed:
+    if mode:
         db.commit()
     if sync:
-        if claimed:
-            _bg_process_and_evaluate(sub.id, who.actor, evaluate)
+        if mode:
+            _bg_process_and_evaluate(sub.id, who.actor, evaluate, mode)
         db.expire_all()
         return read_models.submission_view(db, _sub(db, who, submission_id, VIEW), include_responses=False)
-    if not claimed:
+    if not mode:
         return {"status": sub.status, "skipped": True,
                 "note": "Already extracted; nothing was scheduled. Use force=true to extract the sheet again."}
-    bg.add_task(_bg_process_and_evaluate, sub.id, who.actor, evaluate)
+    bg.add_task(_bg_process_and_evaluate, sub.id, who.actor, evaluate, mode)
     return {"status": "ACCEPTED", "note": "poll GET /submissions/{id} for status"}
 
 @router.post("/submissions/{submission_id}/confirm-ocr")

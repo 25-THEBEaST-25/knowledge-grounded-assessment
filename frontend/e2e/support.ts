@@ -134,18 +134,27 @@ export async function createAssessment(request: APIRequestContext, title = uniqu
   return { id, title };
 }
 
-/** Setup through the real API, for tests whose subject starts after material approval. */
-export async function approvedAssessment(request: APIRequestContext, title?: string) {
-  const assessment = await createAssessment(request, title);
-  for (const [kind, text] of [["question_paper", QUESTION_PAPER], ["model_answer", MODEL_ANSWERS], ["rubric", RUBRIC]]) {
+/** Upload text documents by kind. Any new material withdraws the assessment's approval. */
+export async function addDocuments(request: APIRequestContext, assessmentId: string, documents: Record<string, string>) {
+  for (const [kind, text] of Object.entries(documents)) {
     await ok(
-      await request.post(`${API_URL}/assessments/${assessment.id}/documents`, {
+      await request.post(`${API_URL}/assessments/${assessmentId}/documents`, {
         headers: await csrf(request),
         multipart: { kind, file: textFile(`${kind}.txt`, text) },
       }),
     );
   }
-  await ok(await request.post(`${API_URL}/assessments/${assessment.id}/approve`, { headers: await csrf(request) }));
+}
+
+export async function approveMaterials(request: APIRequestContext, assessmentId: string) {
+  await ok(await request.post(`${API_URL}/assessments/${assessmentId}/approve`, { headers: await csrf(request) }));
+}
+
+/** Setup through the real API, for tests whose subject starts after material approval. */
+export async function approvedAssessment(request: APIRequestContext, title?: string) {
+  const assessment = await createAssessment(request, title);
+  await addDocuments(request, assessment.id, { question_paper: QUESTION_PAPER, model_answer: MODEL_ANSWERS, rubric: RUBRIC });
+  await approveMaterials(request, assessment.id);
   return assessment;
 }
 
