@@ -322,11 +322,11 @@ def needs_confirmation(w):
 def test_a_paper_exam_needs_no_confirmation(world):
     """Never shown: corrected before and after sheets arrive, as faculty's own transcription."""
     w = without_sheets(world)
-    for seed, text in ((81, "First transcription"), (82, "Second transcription")):
+    for seed, roll, text in ((81, "R001", "First transcription"), (82, "R002", "Second transcription")):
         assert edit(w, text=text).status_code == 200
         approve(w)
         assert needs_confirmation(w) is False
-        assert faculty_upload(w, seed).status_code == 201
+        assert faculty_upload(w, seed, roll).status_code == 201
 
 
 def test_unchanged_questions_need_no_confirmation(open_):
@@ -336,7 +336,7 @@ def test_unchanged_questions_need_no_confirmation(open_):
     assert edit(w, model_answer="Better.").status_code == 200  # students never saw it
     approve(w)
     assert needs_confirmation(w) is False
-    assert faculty_upload(w, 82).status_code == 201
+    assert faculty_upload(w, 82, "R002").status_code == 201
 
 
 @pytest.mark.parametrize("shown_again", [True, False])

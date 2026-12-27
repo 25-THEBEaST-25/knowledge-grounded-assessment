@@ -258,6 +258,23 @@ class Submission(_Row, Base):
     task: Mapped[dict | None] = mapped_column(NullableJson, nullable=True)
 
 
+class ReplacementPermission(_Row, Base):
+    """The owner's permission for one student to replace `submission_id` with one new sheet (0012). Never deleted; used once
+    `new_submission_id` is set: services/replacements.py."""
+    __tablename__ = "replacement_permissions"
+    assessment_id: Mapped[uuid.UUID] = fk("assessments.id", ondelete="RESTRICT", index=True)
+    student_id: Mapped[uuid.UUID] = fk("students.id", ondelete="RESTRICT", index=True)
+    submission_id: Mapped[uuid.UUID] = fk("submissions.id", ondelete="RESTRICT", index=True)
+    new_submission_id: Mapped[uuid.UUID | None] = fk("submissions.id", ondelete="RESTRICT", nullable=True, unique=True)
+    reason: Mapped[str] = mapped_column(Text)  # the student reads it
+    requested: Mapped[bool] = mapped_column(Boolean, default=False)  # faculty asked for the new sheet
+    closes_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    interrupted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # as on assessments
+    interrupted_by_hiding: Mapped[bool] = mapped_column(Boolean, default=False)
+    permitted_by: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)
+
+
 class StudentResponse(_Row, Base):
     __tablename__ = "student_responses"
     __table_args__ = (UniqueConstraint("submission_id", "subquestion_id"),)

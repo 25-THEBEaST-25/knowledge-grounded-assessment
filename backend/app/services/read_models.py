@@ -2,7 +2,7 @@
 from typing import Dict, List
 
 from backend.app.db import models as m
-from backend.app.services import instructions, policy, review_service, text_evaluator
+from backend.app.services import instructions, policy, replacements, review_service, text_evaluator
 
 
 def response_view(db, r: m.StudentResponse) -> Dict:
@@ -87,7 +87,7 @@ def submission_view(db, sub: m.Submission, include_responses: bool = True) -> Di
     out = {"id": str(sub.id), "assessment_id": str(sub.assessment_id), "student": {"roll_no": st.roll_no, "name": st.name},
            "filename": sub.filename, "status": sub.status, "error": sub.error, "ocr_confidence": sub.ocr_confidence,
            "ocr_review_confirmed": bool(sub.ocr_review_confirmed), "missing_answers": _missing_answers(db, sub),
-           "task": instructions.task_view(db, sub),
+           "task": instructions.task_view(db, sub), **_replacement(db, sub),
            "result": ({"ai_total": res.ai_total, "final_total": res.final_total, "max_total": res.max_total, "status": res.status,
                        "overall_confidence": res.overall_confidence, "review_required": res.review_required,
                        "flags": res.flags, "published": res.published} if res else None)}
@@ -97,9 +97,17 @@ def submission_view(db, sub: m.Submission, include_responses: bool = True) -> Di
     return out
 
 
+def _replacement(db, sub: m.Submission) -> Dict:
+    """How this sheet relates to the student's other ones, and whether a new one may still come."""
+    by, earlier = replacements.replaced_by(db, sub), replacements.replaces(db, sub)
+    permission = None if by else replacements.open_for(db, sub.assessment_id, sub.student_id)
+    return {"replaced_by": by and str(by), "replaces": earlier and str(earlier),
+            "replacement_open": replacements.view(db.get(m.Assessment, sub.assessment_id), permission)}
+
+
 def _missing_answers(db, sub: m.Submission) -> List[str]:
-    """Approved questions whose answer was never read from an already extracted sheet."""
-    return [] if sub.status in ("UPLOADED", "PROCESSING", "FAILED") else review_service.missing_answers(db, sub.id)
+    """Approved questions whose answer was never read from an already extracted sheet. A replaced sheet stays as it is."""
+    return [] if sub.status in ("UPLOADED", "PROCESSING", "FAILED") or replacements.replaced_by(db, sub) else review_service.missing_answers(db, sub.id)
 
 
 def dashboard(db, assessment: m.Assessment) -> Dict:
@@ -110,6 +118,7 @@ def dashboard(db, assessment: m.Assessment) -> Dict:
     by_status: Dict[str, int] = {}
     for s in subs:
         by_status[s.status] = by_status.get(s.status, 0) + 1
+    replaced = {s.id for s in subs if replacements.replaced_by(db, s)}
     progress: Dict[str, Dict] = {sq.full_id: {"responses": 0, "evaluated": 0, "reviewed": 0, "needs_review": 0} for sq in sq_rows}
     queue: List[Dict] = []
     totals = []
@@ -118,7 +127,10 @@ def dashboard(db, assessment: m.Assessment) -> Dict:
         res = db.query(m.AssessmentResult).filter_by(submission_id=s.id).first()
         if res:
             totals.append({"submission_id": str(s.id), "roll_no": st.roll_no, "name": st.name, "ai_total": res.ai_total,
-                           "final_total": res.final_total, "max_total": res.max_total, "status": res.status, "published": res.published})
+                           "final_total": res.final_total, "max_total": res.max_total, "status": res.status, "published": res.published,
+                           "replaced": s.id in replaced})
+        if s.id in replaced:  # nothing of it is left to mark
+            continue
         for r in db.query(m.StudentResponse).filter_by(submission_id=s.id):
             sq = db.get(m.SubQuestion, r.subquestion_id)
             p = progress.setdefault(sq.full_id, {"responses": 0, "evaluated": 0, "reviewed": 0, "needs_review": 0})
@@ -136,7 +148,7 @@ def dashboard(db, assessment: m.Assessment) -> Dict:
             for d in db.query(m.Document).filter_by(assessment_id=assessment.id)]
     submissions = [{"id": str(s.id), "roll_no": db.get(m.Student, s.student_id).roll_no, "name": db.get(m.Student, s.student_id).name,
                     "filename": s.filename, "status": s.status, "error": s.error,
-                    "missing_answers": _missing_answers(db, s)} for s in subs]
+                    "missing_answers": _missing_answers(db, s), **_replacement(db, s)} for s in subs]
     return {"submissions": submissions, "assessment": {"id": str(assessment.id), "title": assessment.title, "status": assessment.status,
                            "is_demo": assessment.is_demo, "subject": assessment.subject.name},
             "documents": docs, "submissions_by_status": by_status, "question_progress": progress,

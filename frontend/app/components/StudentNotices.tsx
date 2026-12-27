@@ -16,9 +16,20 @@ function describe(n: StudentNotice): string {
     case "uploads_resumed":
       return "Uploads are open again."
         + (n.details.deadline ? ` ${n.details.moved ? "Your new deadline" : "The deadline"} is ${new Date(n.details.deadline).toLocaleString()}.` : "");
+    case "replacement_permitted":
+      return (n.details.requested ? "Your faculty asks you to send a new answer sheet." : "You may send a new answer sheet.")
+        + ` You can upload it once, until ${new Date(n.details.deadline ?? "").toLocaleString()}. It then counts instead of your`
+        + " earlier one, which is kept. If you send none, the earlier one counts.";
+    case "replacement_withdrawn":
+      return "You can no longer send a new answer sheet. The one you submitted counts.";
+    case "replacement_paused":
+      return "You cannot send your new answer sheet at the moment, because your faculty is changing the assessment. Your deadline will be moved by the time lost.";
+    case "replacement_resumed":
+      return `You can send your new answer sheet again, until ${new Date(n.details.deadline ?? "").toLocaleString()}.`;
     case "removed":
       return n.details.submitted
         ? "Your faculty has removed you from the student list. Your answer sheet, its marks and your result are kept, and you can still see them."
+          + (n.details.replacement_withdrawn ? " You can no longer send a new answer sheet." : "")
         : "Your faculty has removed you from the student list. You can no longer open this assessment or upload an answer sheet.";
     default:
       return "Your faculty has changed this assessment.";

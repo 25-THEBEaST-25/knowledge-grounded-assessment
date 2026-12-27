@@ -130,8 +130,8 @@ def without_sheets(w) -> dict:
     return fresh
 
 
-def faculty_upload(w, seed=60):
-    return w["alice"].post(f"/assessments/{aid(w)}/submissions", data={"roll_no": "R001", "student_name": "Student"},
+def faculty_upload(w, seed=60, roll="R001"):
+    return w["alice"].post(f"/assessments/{aid(w)}/submissions", data={"roll_no": roll, "student_name": "Student"},
                            files={"file": ("sheet.png", png(seed))})
 
 

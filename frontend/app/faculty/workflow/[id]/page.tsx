@@ -648,8 +648,10 @@ export default function AssessmentHub({
                   >
                     {submission.status}
                   </Badge>
+                  {submission.replaced_by && <Badge variant="neutral">Replaced</Badge>}
+                  {submission.replacement_open && <Badge variant="review">A new sheet may come</Badge>}
 
-                  {(submission.status === "FAILED" ||
+                  {!submission.replaced_by && (submission.status === "FAILED" ||
                     submission.status === "UPLOADED") && (
                       <button
                         type="button"
@@ -788,7 +790,7 @@ export default function AssessmentHub({
                                 : "review"
                           }
                         >
-                          {result.published ? "PUBLISHED" : result.status}
+                          {result.published ? "PUBLISHED" : result.replaced ? "REPLACED" : result.status}
                         </Badge>
                       </td>
                     </tr>

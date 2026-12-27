@@ -400,7 +400,10 @@ corrects them with a reason: `POST /assessments/{id}/instructions/corrections`.
 
 - Every assigned student gets a notice with the reason and both texts. The audit row is
   `assessment.instructions_corrected`.
-- No answer sheet, mark, review or result changes. A student who has answered does not get a second upload for it.
+- No answer sheet, mark, review or result changes.
+- The owner must decide whether students who have answered may send a new sheet, and until when (`replacements_until`, or
+  null). Each of them on the roster then gets a [permission](#replacing-an-answer-sheet). Students whose result was ever
+  published are named to the owner instead, who decides for each.
 - While a result is published a correction is refused: unpublish it with a reason first.
 - Members read every version, from the original on, at `GET /assessments/{id}/instructions`. It is built from the audit
   log, so there is no second copy that could differ.
@@ -409,10 +412,32 @@ corrects them with a reason: `POST /assessments/{id}/instructions/corrections`.
 uploaded, whether students had been shown those questions, and who uploaded it. It is never changed. The review page shows
 it, and warns if the instructions were changed since. Older sheets say "not recorded": SNAPTIX does not guess.
 
+### Replacing an answer sheet
+
+A student has one answer sheet. A second one is refused for students and faculty alike (409), unless the owner permitted
+it (`services/replacements.py`, table `replacement_permissions`):
+
+1. **Unpublish** a published result, with a reason. A permission is refused before that.
+2. **Permit** one new sheet with a reason and a closing time: `POST /assessments/{id}/students/{roll_no}/replacement`. The
+   student gets a notice. General uploads may stay closed. Until it is used, over or withdrawn (`DELETE`, with a reason),
+   the present sheet cannot be published.
+3. **Replace.** The student uploads the sheet, or the owner does. The same checks apply as for a first one: questions and
+   instructions as shown on the page, approval, file type. The identical file replaces nothing.
+4. **Review and publish** the new sheet like any other.
+
+The first sheet stays with its answers, marks, reviews and task. It is labelled "Replaced", is locked, leaves the marking
+queue and can never be published. If the permission is not used, the first sheet counts as before. Its closing time moves by
+the time lost [when uploads stop](#when-uploads-stop-because-of-the-faculty). Audit: `submission.replacement_permitted`,
+`submission.replaced` (both sheets), `submission.replacement_withdrawn`, `_paused`, `_resumed`.
+
+Two sheets of one student from before this rule stay as they are, because nobody recorded whether one replaced the other.
+Only one of them can be published at a time.
+
 ### Notices to students
 
 `student_notices` has one row for each student and event: the questions were hidden, the student was removed from the
-roster, uploads were paused or opened again, or the instructions were corrected. It is written in the transaction of the
+roster, uploads were paused or opened again, the instructions were corrected, or something about a new sheet
+changed. It is written in the transaction of the
 change and its audit row, so none exists without the others. Everyone
 assigned the assessment at that moment is told; SNAPTIX does not record who opened the questions. Students read their own
 notices on their dashboard and on the assessment (`GET /students/me/notices`), with the faculty's reason as plain text and

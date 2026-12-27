@@ -717,7 +717,7 @@ export default function ReviewPage({
   const res = sub?.result;
   const cur = sub?.responses[active];
   const needsConfirmation =
-    !!sub && sub.responses.length > 0 && !sub.ocr_review_confirmed;
+    !!sub && !sub.replaced_by && sub.responses.length > 0 && !sub.ocr_review_confirmed;
 
   return (
     <AppShell
@@ -744,7 +744,7 @@ export default function ReviewPage({
           {canPublish ? (
             <button
               type="button"
-              disabled={publishing || res?.status !== "FINAL" || res?.published}
+              disabled={publishing || res?.status !== "FINAL" || res?.published || !!sub?.replaced_by || !!sub?.replacement_open}
               onClick={publish}
               className={`${primaryButton} bg-emerald-700 hover:bg-emerald-800`}
             >
@@ -876,6 +876,28 @@ export default function ReviewPage({
         </p>
       )}
 
+      {sub?.replaced_by && (
+        <p data-testid="replaced" className="mb-4 rounded-lg border border-slate-400 bg-slate-100 p-3 text-sm leading-6 text-slate-950">
+          <strong>Replaced.</strong> The student has sent a newer answer sheet. This one is kept as it is and cannot be changed or
+          published. <Link className="font-semibold text-indigo-800 underline" href={`/faculty/workflow/${id}/review/${sub.replaced_by}`}>Open
+          the current sheet</Link>
+        </p>
+      )}
+      {sub?.replaces && (
+        <p data-testid="replaces" className="mb-4 rounded-lg border border-slate-300 bg-slate-50 p-3 text-sm leading-6 text-slate-900">
+          <strong>{sub.replaced_by ? "This sheet replaced an earlier one." : "Current sheet."}</strong>{" "}
+          <Link className="font-semibold text-indigo-800 underline" href={`/faculty/workflow/${id}/review/${sub.replaces}`}>Open the
+          sheet it replaced</Link>, with its marks and reviews.
+        </p>
+      )}
+      {sub?.replacement_open && (
+        <p role="status" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+          This student may still send a new answer sheet ({sub.replacement_open.state === "paused" ? "paused" :
+            `until ${new Date(sub.replacement_open.closes_at).toLocaleString()}`}). Until then this one cannot be published. The owner
+          can withdraw the permission on the assessment page.
+        </p>
+      )}
+
       {sub && <SheetTaskCard sub={sub} />}
 
       <div className="mb-5 flex flex-wrap gap-2">
@@ -901,7 +923,7 @@ export default function ReviewPage({
           key={cur.id + cur.student_text + cur.reviews.length}
           sid={sid}
           r={cur}
-          locked={!!res?.published}
+          locked={!!res?.published || !!sub?.replaced_by}
           onDone={() => {
             setMsg("");
             void load();

@@ -48,8 +48,8 @@ def ordinary(w, text=SECOND):
     return access(w["alice"], aid(w), instructions=text)
 
 
-def correct(w, text=SECOND, reason=REASON, who="alice"):
-    return w[who].post(f"/assessments/{aid(w)}/instructions/corrections", json={"instructions": text, "reason": reason})
+def correct(w, text=SECOND, reason=REASON, who="alice", until=None):
+    return w[who].post(f"/assessments/{aid(w)}/instructions/corrections", json={"instructions": text, "reason": reason, "replacements_until": until})
 
 
 def versions(w, who="gina"):
@@ -251,7 +251,7 @@ def test_a_sheet_that_waited_for_a_correction_is_refused(answered):
     seen = nia.get(f"/students/me/assessments/{aid(w)}").json()["instructions_version"]
 
     def correction(db):
-        instructions.correct(db, db.get(m.Assessment, uuid.UUID(aid(w))), Actor("Alice"), SECOND, REASON)
+        instructions.correct(db, db.get(m.Assessment, uuid.UUID(aid(w))), Actor("Alice"), SECOND, REASON, None)
     r = _second_waits_for_first(correction, lambda: nia.post(
         f"/students/me/assessments/{aid(w)}/submissions", files={"file": ("a.png", png(43))}, data={"instructions_version": seen}))
     assert r.status_code == 409 and "instructions have changed" in r.json()["detail"]

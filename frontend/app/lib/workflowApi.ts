@@ -81,16 +81,18 @@ export interface AssessmentRow {
   id: string; title: string; status: string; subject: string; is_demo: boolean;
   my_role?: "owner" | "grader"; can_publish?: boolean;
 }
+/** The owner's permission for one new answer sheet of a student who already has one. */
+export interface OpenReplacement { closes_at: string; state: "open" | "paused"; reason: string; requested: boolean; hidden: boolean }
 export interface Dashboard {
   assessment: { id: string; title: string; status: string; subject: string; is_demo: boolean };
   documents: DocRow[];
   submissions: { id: string; roll_no: string; name: string; filename: string; status: string; error: string | null;
     /** Approved questions whose answer was never read from the sheet, e.g. approved after it was read. */
-    missing_answers: string[] }[];
+    missing_answers: string[]; replaced_by: string | null; replacement_open: OpenReplacement | null }[];
   submissions_by_status: Record<string, number>;
   question_progress: Record<string, { responses: number; evaluated: number; reviewed: number; needs_review: number }>;
   review_queue: { response_id: string; submission_id: string; roll_no: string; subquestion: string; reasons: string[] }[];
-  results: { submission_id: string; roll_no: string; name: string; ai_total: number | null; final_total: number | null; max_total: number; status: string; published: boolean }[];
+  results: { submission_id: string; roll_no: string; name: string; ai_total: number | null; final_total: number | null; max_total: number; status: string; published: boolean; replaced: boolean }[];
 }
 export interface CriterionView {
   code: string; description: string; max_marks: number; awarded: number | null; flags: string[];
@@ -132,6 +134,8 @@ export interface InstructionVersion {
 export interface SubmissionView {
   /** null: uploaded before this was recorded. */
   task: SheetTask | null;
+  /** The newer sheet that counts instead of this one; the earlier one this sheet replaced. */
+  replaced_by: string | null; replaces: string | null; replacement_open: OpenReplacement | null;
   id: string; assessment_id: string; student: { roll_no: string; name: string }; filename: string; status: string; error: string | null;
   ocr_confidence: number | null;
   /** False after any OCR text correction: faculty must confirm again before evaluation. */
@@ -145,7 +149,7 @@ export interface StudentResult {
   questions: { subquestion: string; question_text: string; final_marks: number; max_marks: number; comment: string; criteria: { description: string; max_marks: number }[] }[];
 }
 
-export interface RosterRow { roll_no: string; name: string; on_roster: boolean; has_account: boolean; submitted: boolean }
+export interface RosterRow { roll_no: string; name: string; on_roster: boolean; has_account: boolean; submitted: boolean; replacement?: OpenReplacement }
 export interface StudentAccess {
   instructions: string; questions_visible: boolean; student_uploads_open: boolean; uploads_close_at: string | null;
   /** `paused`: open uploads stopped by a change of the faculty; the deadline moves by the time lost. */
@@ -155,6 +159,7 @@ export interface MySubmission { id: string; filename: string; submitted_at: stri
 export interface MyAssessment {
   id: string; title: string; subject: string; instructions: string; questions_available: boolean;
   uploads: StudentAccess["uploads"]; uploads_close_at: string | null; can_upload: boolean; submissions: MySubmission[];
+  replacement: OpenReplacement | null;
   /** A pause lasts until hidden questions are shown again, not only until an approval. */
   uploads_wait_for_questions: boolean;
   questions?: { id: string; text: string; max_marks: number | null }[];
@@ -167,7 +172,7 @@ export interface MyAssessment {
 /** What a student was told about a change by faculty. `reason` is plain text written by faculty. */
 export interface StudentNotice {
   id: string; assessment_id: string; assessment: string; kind: string; reason: string | null; at: string;
-  details: { from?: string; to?: string; submitted?: boolean; deadline?: string | null; moved?: boolean; deadline_moves?: boolean };
+  details: { from?: string; to?: string; requested?: boolean; replacement_withdrawn?: boolean; submitted?: boolean; deadline?: string | null; moved?: boolean; deadline_moves?: boolean };
 }
 
 const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
@@ -226,9 +231,14 @@ export const wf = {
   removeFromRoster: (id: string, roll: string, reason: string) =>
     call(`/assessments/${id}/students/${encodeURIComponent(roll)}`, { ...json({ reason }), method: "DELETE" }),
   instructions: (id: string) => call<InstructionVersion[]>(`/assessments/${id}/instructions`),
-  /** Students read the reason and both texts. */
-  correctInstructions: (id: string, instructions: string, reason: string) =>
-    call<InstructionVersion[]>(`/assessments/${id}/instructions/corrections`, json({ instructions, reason })),
+  /** Students read the reason and both texts. `until`: those who answered may send a new sheet until then; null: they may not. */
+  correctInstructions: (id: string, instructions: string, reason: string, until: string | null) =>
+    call<{ versions: InstructionVersion[]; replacements: { permitted?: string[]; already_permitted?: string[]; published_before?: string[] } }>(
+      `/assessments/${id}/instructions/corrections`, json({ instructions, reason, replacements_until: until })),
+  permitReplacement: (id: string, roll: string, body: { reason: string; closes_at: string; requested: boolean }) =>
+    call<RosterRow[]>(`/assessments/${id}/students/${encodeURIComponent(roll)}/replacement`, json(body)),
+  withdrawReplacement: (id: string, roll: string, reason: string) =>
+    call<RosterRow[]>(`/assessments/${id}/students/${encodeURIComponent(roll)}/replacement`, { ...json({ reason }), method: "DELETE" }),
   studentAccess: (id: string) => call<StudentAccess>(`/assessments/${id}/student-access`),
   /** `hide_reason`: needed to hide questions students see; they read it. */
   setStudentAccess: (id: string, b: Partial<Omit<StudentAccess, "uploads">> & { hide_reason?: string }) =>

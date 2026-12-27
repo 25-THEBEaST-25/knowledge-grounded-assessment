@@ -8,13 +8,14 @@ held both texts of every change since instructions exist; nothing is stored twic
 
 Every answer sheet records the task it was uploaded for (`task_now`, Submission.task), and nothing changes that record."""
 import hashlib
+from datetime import datetime
 from typing import Dict, List
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock
+from backend.app.services import audit, content_lock, replacements
 from backend.app.services import student_notices as notices
 from backend.app.services.visible_text import has_visible_text
 
@@ -53,8 +54,9 @@ def refuse_ordinary_change(db: Session, assessment_id, lock: content_lock.Conten
             f"changed. {CORRECT_INSTEAD}")
 
 
-def correct(db: Session, a: m.Assessment, actor, text: str, reason: str) -> None:
-    """The caller checked the permission, and commits."""
+def correct(db: Session, a: m.Assessment, actor, text: str, reason: str, replacements_until: datetime | None) -> Dict:
+    """The caller checked the permission, and commits. `replacements_until`: students who answered may send a new sheet until
+    then; None: they may not. Returns who may, and who was left out (replacements.permit_affected)."""
     text = clean(text)
     if not has_visible_text(text):
         raise InstructionsError("Write the corrected instructions. Nothing was changed.")
@@ -74,6 +76,10 @@ def correct(db: Session, a: m.Assessment, actor, text: str, reason: str) -> None
     a.instructions = text
     told = notices.tell(db, a.id, notices.INSTRUCTIONS_CORRECTED, reason=reason, details={"from": before, "to": text})
     audit.log(db, actor, CORRECTED, "assessment", a.id, {"from": before, "to": text, "reason": reason, "students_told": told})
+    db.flush()
+    if replacements_until is None:
+        return {}
+    return replacements.permit_affected(db, a, actor, reason=reason, closes_at=replacements_until)
 
 
 def history(db: Session, a: m.Assessment) -> List[Dict]:
