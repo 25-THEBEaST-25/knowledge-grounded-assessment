@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, rag_service, review_service, storage, upload_pause
+from backend.app.services import audit, content_lock, rag_service, replacements, review_service, storage, upload_pause
 from backend.app.services.document_sandbox import DocumentTooComplexError
 from backend.app.services.ingestion_service import (
     UnsupportedDocumentError, _extract_marks, _extension, extract_text_from_document,
@@ -223,6 +223,7 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
     elif kind in ("reference", "notes", "lecture_notes"):
         items += 1
     upload_pause.before_material_change(db, assessment, actor)
+    replacements.interrupt(db, assessment, actor)
     assessment.status = "DRAFT"  # any new material needs (re-)approval
     changes = {sq.full_id: _changes(before, _content(sq)) for sq, before in reversed(touched)}  # a repeated one: its first
     audit.log(db, actor, "document.uploaded", "document", doc.id,
@@ -353,6 +354,7 @@ def edit_subquestion(db, sq: m.SubQuestion, *, text: Optional[str], max_marks: O
         _replace_rubric(db, sq, criteria)
     sq.approved = False
     upload_pause.before_material_change(db, assessment, actor)
+    replacements.interrupt(db, assessment, actor)
     assessment.status = "DRAFT"  # a changed question needs (re-)approval
     audit.log(db, actor, "subquestion.edited", "subquestion", sq.id,
               {"full_id": sq.full_id, "changes": _changes(before, _content(sq))})
@@ -427,6 +429,7 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
     assessment.status = "MATERIALS_APPROVED"
     content_lock.show_questions(db, assessment)  # if the owner shows them and students do not see them yet
     upload_pause.resume_if_over(db, assessment, actor)
+    replacements.resume_if_over(db, assessment, actor)
 
     # Sync with Knowledge Repository for scoped retrieval in evaluation
     from backend.app.services.retrieval_service import (

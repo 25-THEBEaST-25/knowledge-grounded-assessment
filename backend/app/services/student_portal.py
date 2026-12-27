@@ -12,13 +12,14 @@ An answer sheet is accepted only for the questions its student was shown. Shown 
 nobody has submitted, so the assignment names the version it shows (questions_version) and the upload sends it back.
 The same holds for the instructions ("answer any two"), separately: they are shown without the questions too, and
 faculty may change them, for example to say when to upload, while the questions stay as they were."""
+import hashlib
 import unicodedata
 from typing import Dict, List
 
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, instructions, upload_pause
+from backend.app.services import audit, content_lock, instructions, replacements, upload_pause
 from backend.app.services import student_notices as notices
 from backend.app.services import submission_service as subs
 from backend.app.services.audit import Actor
@@ -75,7 +76,8 @@ def _submission_view(db: Session, sub: m.Submission, user: m.User) -> Dict:
     return {
         "id": str(sub.id), "filename": sub.filename, "submitted_at": sub.created_at.isoformat(),
         "by_you": sub.submitted_by_user_id == user.id,
-        "status": "Result published" if published else _STATUS.get(sub.status, "Received"),
+        "status": ("Replaced by your newer sheet" if replacements.replaced_by(db, sub) else
+                   "Result published" if published else _STATUS.get(sub.status, "Received")),
         "published": published,
     }
 
@@ -105,13 +107,15 @@ def assessment_view(db: Session, a: m.Assessment, student: m.Student, user: m.Us
     state = upload_pause.state(a)
     mine = (db.query(m.Submission).filter_by(assessment_id=a.id, student_id=student.id)
             .order_by(m.Submission.created_at).all())
+    permission = replacements.open_for(db, a.id, student.id)
     view = {
         "id": str(a.id), "title": a.title, "subject": a.subject.name if a.subject else "",
         "instructions": a.instructions or "",
         "questions_available": a.shown_questions is not None,  # not the approval: content_lock.show_questions
         "uploads": state, "uploads_close_at": upload_pause.aware(a.uploads_close_at).isoformat() if a.uploads_close_at else None,
         "uploads_wait_for_questions": bool(a.interrupted_by_hiding),  # else a pause waits for the approval
-        "can_upload": state == "open" and not mine,
+        "can_upload": replacements.state(a, permission) == "open" if permission else state == "open" and not mine,
+        "replacement": replacements.view(a, permission),
         "submissions": [_submission_view(db, s, user) for s in mine],
     }
     if detail:
@@ -147,18 +151,23 @@ def student_upload(db: Session, a: m.Assessment, student: m.Student, user: m.Use
     db.refresh(a)
     if not is_assigned(db, student, a.id):  # removed from the roster since the request began
         raise LookupError("Assessment not found")
-    state = upload_pause.state(a)
+    permission = replacements.open_for(db, a.id, student.id)
+    state = replacements.state(a, permission) if permission else upload_pause.state(a)
     if state != "open":
         raise StudentPortalError({
             "closed": "Uploads are not open for this assessment.",
-            "paused": (_PAUSED_BY_HIDING if a.interrupted_by_hiding else _PAUSED)
-            + (" Your deadline will be moved by the time lost." if a.uploads_close_at else ""),
+            "paused": (_PAUSED_BY_HIDING if (permission or a).interrupted_by_hiding else _PAUSED)
+            + (" Your deadline will be moved by the time lost." if a.uploads_close_at or permission else ""),
             "not_ready": "This assessment is not ready for answers yet.",
             "deadline_passed": "The deadline for uploads has passed.",
         }[state])
-    if db.query(m.Submission.id).filter_by(assessment_id=a.id, student_id=student.id).first():
+    earlier = replacements.sheets(db, a.id, student.id)
+    if earlier and permission is None:
         raise AlreadySubmitted("You have already submitted an answer sheet for this assessment. "
                                "Ask your faculty if it needs to be replaced.")
+    if hashlib.sha256(content).hexdigest() in {s.file_sha256 for s in earlier}:
+        raise AlreadySubmitted("This is the same file as an answer sheet you already submitted, so nothing was replaced. "
+                               "Your first sheet still counts. You can still send a corrected one.")
     _refuse_stale_questions(db, a, questions_version)
     _refuse_stale_instructions(a, instructions_version)
     out = subs.upload_submission(db, a, roll_no=student.roll_no, student_name=student.name, filename=filename,
@@ -218,8 +227,10 @@ def remove_from_roster(db: Session, a: m.Assessment, actor: Actor, roll_no: str,
     if not row:
         raise LookupError("This roll number is not on the roster.")
     db.delete(row)
+    withdrawn = replacements.removed_from_roster(db, a, student, actor, reason)
     submitted = db.query(m.Submission.id).filter_by(assessment_id=a.id, student_id=student.id).first() is not None
-    notices.tell(db, a.id, notices.REMOVED, reason=reason, details={"submitted": submitted}, students=[student.id])
+    notices.tell(db, a.id, notices.REMOVED, reason=reason, students=[student.id],
+                 details={"submitted": submitted, **({"replacement_withdrawn": True} if withdrawn else {})})
     audit.log(db, actor, "roster.removed", "assessment", a.id,
               {"roll_no": student.roll_no, "reason": reason, "submitted": submitted})
 
@@ -231,6 +242,8 @@ def roster_view(db: Session, a: m.Assessment) -> List[Dict]:
     for st in db.query(m.Student).filter(m.Student.id.in_(on_roster | submitted)):
         out.append({"roll_no": st.roll_no, "name": st.name, "on_roster": st.id in on_roster,
                     "has_account": st.user_id is not None, "submitted": st.id in submitted})
+        if permission := replacements.open_for(db, a.id, st.id):
+            out[-1]["replacement"] = replacements.view(a, permission)
     return sorted(out, key=lambda r: r["roll_no"].casefold())
 
 
@@ -266,7 +279,10 @@ def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> 
         a.shown_questions = None
     content_lock.show_questions(db, a)
     time_back = hiding and upload_pause.questions_hidden(a, uploads_worked=before["uploads"] == "open")
+    if hiding:
+        replacements.interrupt(db, a, actor, hiding=True)
     upload_pause.resume_if_over(db, a, actor, deadline_just_set=new_deadline)
+    replacements.resume_if_over(db, a, actor)
     db.flush()
     after = access_view(a)
     if after != before:

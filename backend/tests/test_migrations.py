@@ -550,3 +550,16 @@ def test_0011_downgrade_restores_the_0010_data_and_schema_exactly(db_url):
     alembic("downgrade", "0010")
     assert version(db_url) == "0010"
     assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0012: replacement permissions ----------
+def test_0012_adds_an_empty_table_and_the_downgrade_removes_only_it(db_url):
+    alembic("upgrade", "0011")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0012")
+    assert version(db_url) == "0012"
+    after = snapshot(db_url)
+    assert after.pop("replacement_permissions") == [] and after == before
+    alembic("downgrade", "0011")
+    assert snapshot(db_url) == before and schema(db_url) == shape

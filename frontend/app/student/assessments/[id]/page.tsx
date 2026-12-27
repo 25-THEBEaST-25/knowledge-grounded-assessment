@@ -23,6 +23,7 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const lastSheet = a?.submissions[a.submissions.length - 1]?.id;
 
   const load = useCallback(async () => {
     try {
@@ -92,6 +93,8 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
               <CardBody>
                 {a.can_upload ? (
                   <form onSubmit={submit} className="space-y-3">
+                    {a.replacement && <p className="text-sm text-slate-700" data-testid="replacement">
+                      This sheet will count <b>instead of</b> your earlier one, which is kept. If you send none, the earlier one counts.</p>}
                     <label className="block text-sm text-slate-700">PDF, PNG or JPEG. You can upload once.
                       <input aria-label="Answer sheet file" className="mt-2 block w-full text-sm" type="file" accept={ACCEPT} required
                         onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={busy} />
@@ -101,8 +104,8 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
                       {busy ? <Loader2 size={15} className="animate-spin" /> : <FileUp size={15} />} {busy ? "Uploading…" : "Submit answer sheet"}
                     </button>
                   </form>
-                ) : a.submissions.length === 0 ? (
-                  <p className="text-sm text-slate-500" data-testid="no-upload">{a.uploads === "paused" ? pauseText(a) : "You cannot upload here at the moment."}</p>
+                ) : a.submissions.length === 0 || a.replacement ? (
+                  <p className="text-sm text-slate-500" data-testid="no-upload">{a.uploads === "paused" || a.replacement ? pauseText(a) : "You cannot upload here at the moment."}</p>
                 ) : null}
                 {a.submissions.length > 0 && (
                   <ul className="mt-2 divide-y divide-slate-100 text-sm" data-testid="my-submissions">
@@ -113,6 +116,7 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
                           {new Date(s.submitted_at).toLocaleString()} · {s.by_you ? "uploaded by you" : "uploaded by your faculty"}
                         </p>
                         <Badge variant={s.published ? "live" : "neutral"} className="mt-1">{s.status}</Badge>
+                        {a.submissions.length > 1 && s.id === lastSheet && <Badge variant="live" className="ml-2 mt-1">Current sheet</Badge>}
                         {s.published && <Link href="/student/workflow" className="ml-2 text-xs font-medium text-indigo-600 hover:underline">See your marks →</Link>}
                       </li>
                     ))}

@@ -16,7 +16,7 @@ from backend.app.api.access import GRADE, MANAGE, PUBLISH, VIEW, Caller
 from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
 from backend.app.services import materials_service as mat
-from backend.app.services import audit, content_lock, document_sandbox, instructions, read_models, review_service, storage, submission_service as subs, upload_pause
+from backend.app.services import audit, content_lock, document_sandbox, instructions, read_models, replacements, review_service, storage, submission_service as subs, upload_pause
 from backend.app.services import student_notices as notices
 from backend.app.services import student_portal as portal
 from backend.app.services.pdf_utils import render_pdf_pages
@@ -67,7 +67,8 @@ def _wrap(fn, *a, **kw):
     try:
         return fn(*a, **kw)
     except (mat.RubricInUseError, mat.MaxMarksInUseError, subs.ReviewedSubmissionError, subs.SubmissionBusyError,
-            subs.QuestionsChangedError, review_service.ReviewConflictError, content_lock.PublishedContentLockedError) as exc:
+            subs.QuestionsChangedError, review_service.ReviewConflictError, content_lock.PublishedContentLockedError,
+            replacements.ReplacementConflict) as exc:
         raise HTTPException(409, str(exc))
     except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError) as exc:
         raise HTTPException(422, str(exc))
@@ -442,9 +443,9 @@ class RemovalIn(BaseModel):
 def _portal(fn, *a, **kw):
     try:
         return fn(*a, **kw)
-    except content_lock.PublishedContentLockedError as exc:
+    except (content_lock.PublishedContentLockedError, replacements.ReplacementConflict) as exc:
         raise HTTPException(409, str(exc))
-    except (portal.StudentPortalError, notices.ReasonError, instructions.InstructionsError) as exc:
+    except (portal.StudentPortalError, notices.ReasonError, instructions.InstructionsError, replacements.ReplacementError) as exc:
         raise HTTPException(422, str(exc))
     except LookupError as exc:
         raise HTTPException(404, str(exc))
@@ -493,6 +494,8 @@ def set_student_access(assessment_id: str, body: StudentAccessIn, db: Session = 
 class InstructionCorrectionIn(BaseModel):
     instructions: str = Field(max_length=portal.INSTRUCTIONS_LIMIT)
     reason: str = ""  # students read it
+    # Required, so that the owner decides: may students who have answered send a new sheet, and until when? null: no.
+    replacements_until: Optional[datetime]
 
 
 @router.get("/assessments/{assessment_id}/instructions")
@@ -506,9 +509,39 @@ def correct_instructions(assessment_id: str, body: InstructionCorrectionIn, db: 
                          who: Caller = Depends(access.faculty)):
     """Owners only: change instructions that are locked, for a reason. Every assigned student is told, with both texts."""
     a = _a(db, who, assessment_id, MANAGE)
-    _portal(instructions.correct, db, a, who.actor, body.instructions, body.reason)
+    out = _portal(instructions.correct, db, a, who.actor, body.instructions, body.reason, body.replacements_until)
     db.commit()
-    return instructions.history(db, a)
+    return {"versions": instructions.history(db, a), "replacements": out}
+
+
+class ReplacementIn(BaseModel):
+    reason: str = ""  # the student reads it
+    closes_at: datetime
+    requested: bool = False  # faculty ask for a new sheet, rather than allow one
+
+
+class ReplacementWithdrawalIn(BaseModel):
+    reason: str = ""
+
+
+@router.post("/assessments/{assessment_id}/students/{roll_no}/replacement", status_code=201)
+def permit_replacement(assessment_id: str, roll_no: str, body: ReplacementIn, db: Session = Depends(get_db),
+                       who: Caller = Depends(access.faculty)):
+    """Owners only: one new answer sheet for a student who already has one, until `closes_at`. The first sheet is kept."""
+    a = _a(db, who, assessment_id, MANAGE)
+    _portal(replacements.permit, db, a, who.actor, roll_no, reason=body.reason, closes_at=body.closes_at, requested=body.requested)
+    db.commit()
+    return portal.roster_view(db, a)
+
+
+@router.delete("/assessments/{assessment_id}/students/{roll_no}/replacement")
+def withdraw_replacement(assessment_id: str, roll_no: str, body: Optional[ReplacementWithdrawalIn] = None,
+                         db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """Owners only: end a permission that was not used."""
+    a = _a(db, who, assessment_id, MANAGE)
+    _portal(replacements.withdraw, db, a, who.actor, roll_no, body.reason if body else "")
+    db.commit()
+    return portal.roster_view(db, a)
 
 
 @router.get("/assessments/{assessment_id}/members")

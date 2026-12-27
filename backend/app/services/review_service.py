@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock
+from backend.app.services import audit, content_lock, replacements
 from backend.app.services.visible_text import has_visible_text
 
 
@@ -35,6 +35,7 @@ def refuse_if_published(db: Session, submission_id) -> None:
     published = db.scalar(select(m.AssessmentResult.published).where(m.AssessmentResult.submission_id == submission_id))
     if published:
         raise PublishedResultLockedError(PUBLISHED_LOCKED_ERROR)
+    replacements.refuse_if_replaced(db, submission_id)
 
 
 def _hold_submission(db: Session, submission_id) -> None:
@@ -277,6 +278,8 @@ def publish_result(db: Session, submission_id, *, reviewer: str) -> m.Assessment
     status = db.scalar(select(m.Submission.status).where(m.Submission.id == submission_id))
     if status in ("PROCESSING", "EVALUATING"):
         raise ReviewConflictError("The answer sheet is being processed or evaluated right now; publish when it ends.")
+    hold_assessment(db, db.scalar(select(m.Submission.assessment_id).where(m.Submission.id == submission_id)))
+    replacements.refuse_publishing(db, submission_id)
     if res.status != "FINAL":
         raise ReviewError("every question must be reviewed by faculty before publishing")
     _refuse_incomplete_paper(db, submission_id)

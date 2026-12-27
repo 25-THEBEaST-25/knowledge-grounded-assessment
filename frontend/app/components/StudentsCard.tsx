@@ -53,7 +53,8 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
   const [settings, setSettings] = useState<StudentAccess | null>(null);
   const [draft, setDraft] = useState({ instructions: "", questions_visible: false, student_uploads_open: false, close: "" });
   const [hideReason, setHideReason] = useState("");
-  const [correction, setCorrection] = useState<{ text: string; reason: string } | null>(null);
+  const [correction, setCorrection] = useState<{ text: string; reason: string; newSheets: "" | "no" | "yes"; until: string } | null>(null);
+  const [replacement, setReplacement] = useState<{ roll: string; reason: string; until: string; requested: boolean; withdraw: boolean } | null>(null);
   const [removal, setRemoval] = useState<{ roll: string; reason: string } | null>(null);
   const [entries, setEntries] = useState("");
   const [error, setError] = useState("");
@@ -104,6 +105,19 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
     ...(hiding && { hide_reason: hideReason }),
   }).then(() => { setHideReason(""); onSaved(); }), "Saved.");
 
+  const saveCorrection = async () => {
+    if (!correction) return;
+    let left: string[] = [];
+    await run(async () => {
+      const out = await wf.correctInstructions(assessmentId, correction.text, correction.reason,
+        correction.newSheets === "yes" ? new Date(correction.until).toISOString() : null);
+      left = out.replacements.published_before ?? [];
+      setCorrection(null);
+      onSaved();
+    }, "The instructions were corrected and the students told.");
+    if (left.length) setNote(`The instructions were corrected and the students told. Their result was published before, so decide yourself whether they may send a new sheet: ${left.join(", ")}.`);
+  };
+
   const addEntries = () => {
     const list = entries.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
       const [roll, ...name] = l.split(",");
@@ -149,7 +163,7 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
                   <p className="text-xs text-slate-600">
                     {answered || lock.answered ? "Locked: students have answered under them. " : "Locked while students see the questions. "}
                     <button type="button" className="font-medium text-indigo-700 underline"
-                      onClick={() => setCorrection({ text: settings.instructions, reason: "" })}>Correct the instructions</button>
+                      onClick={() => setCorrection({ text: settings.instructions, reason: "", newSheets: "", until: "" })}>Correct the instructions</button>
                   </p>
                 )}
                 {correction && (
@@ -162,11 +176,21 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
                     </label>
                     <ReasonField label="Reason for the correction" value={correction.reason}
                       onChange={(reason) => setCorrection({ ...correction, reason })} />
+                    <fieldset className="space-y-1 text-xs text-slate-700">
+                      <legend className="font-medium text-slate-600">May students who have answered send a new sheet?</legend>
+                      {([["no", "No, their sheet counts"], ["yes", "Yes, once, until:"]] as const).map(([value, label]) => (
+                        <label key={value} className="flex items-center gap-2">
+                          <input type="radio" name="new-sheets" checked={correction.newSheets === value}
+                            onChange={() => setCorrection({ ...correction, newSheets: value })} /> {label}
+                        </label>
+                      ))}
+                      {correction.newSheets === "yes" && <input aria-label="New sheets until" className={input} type="datetime-local"
+                        value={correction.until} onChange={(e) => setCorrection({ ...correction, until: e.target.value })} />}
+                    </fieldset>
                     <span className="flex gap-2">
                       <button type="button" className={small}
-                        disabled={!correction.reason.trim() || !correction.text.trim() || correction.text.trim() === settings.instructions}
-                        onClick={() => void run(() => wf.correctInstructions(assessmentId, correction.text, correction.reason)
-                          .then(() => { setCorrection(null); onSaved(); }), "The instructions were corrected and the students told.")}>
+                        disabled={!correction.newSheets || (correction.newSheets === "yes" && !correction.until) || !correction.reason.trim() || !correction.text.trim() || correction.text.trim() === settings.instructions}
+                        onClick={() => void saveCorrection()}>
                         Save the correction</button>
                       <button type="button" className={small} onClick={() => setCorrection(null)}>Cancel</button>
                     </span>
@@ -217,9 +241,49 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
                         <span>{r.has_account ? "Has an account" : "No account yet"}</span>
                         <span>· {r.submitted ? "Sheet received" : "No sheet yet"}</span>
                         {owner && !r.has_account && <button type="button" className={small} disabled={busy} onClick={() => void invite(r.roll_no)}>Invite</button>}
+                        {r.replacement && <span>· New sheet {r.replacement.state === "paused" ? "paused"
+                          : `allowed until ${new Date(r.replacement.closes_at).toLocaleString()}`}</span>}
+                        {owner && r.submitted && <button type="button" className={small} disabled={busy}
+                          onClick={() => setReplacement({ roll: r.roll_no, reason: "", until: "", requested: false, withdraw: !!r.replacement })}>
+                          {r.replacement ? "Withdraw new sheet" : "Allow a new sheet"}</button>}
                         {owner && r.on_roster && <button type="button" className={small} disabled={busy}
                           onClick={() => setRemoval({ roll: r.roll_no, reason: "" })}>Remove</button>}
                       </span>
+                      {replacement?.roll === r.roll_no && (
+                        <form className="w-full space-y-2 rounded-lg bg-slate-50 p-3" aria-label={`New sheet for ${r.roll_no}`}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void run(() => (replacement.withdraw
+                              ? wf.withdrawReplacement(assessmentId, r.roll_no, replacement.reason)
+                              : wf.permitReplacement(assessmentId, r.roll_no, { reason: replacement.reason, requested: replacement.requested,
+                                closes_at: new Date(replacement.until).toISOString() })).then(() => { setReplacement(null); onSaved(); }),
+                              replacement.withdraw ? `${r.roll_no} can no longer send a new sheet.` : `${r.roll_no} may send one new sheet.`);
+                          }}>
+                          <p className="text-xs text-slate-700">{replacement.withdraw
+                            ? "The sheet the student submitted counts, and can be published."
+                            : "One new sheet, from the student or uploaded by you. The present one is kept with its marks, but cannot be published while a new one may come. Unpublish a published result first."}</p>
+                          {!replacement.withdraw && (
+                            <>
+                              <label className="block text-xs font-medium text-slate-600">New sheet until (your time zone)
+                                <input className={input} type="datetime-local" required value={replacement.until}
+                                  onChange={(e) => setReplacement({ ...replacement, until: e.target.value })} />
+                              </label>
+                              <label className="flex items-center gap-2 text-xs text-slate-700">
+                                <input type="checkbox" checked={replacement.requested}
+                                  onChange={(e) => setReplacement({ ...replacement, requested: e.target.checked })} />
+                                Ask the student for it (otherwise it is only allowed)
+                              </label>
+                            </>
+                          )}
+                          <ReasonField label={`Reason for ${r.roll_no}`} value={replacement.reason}
+                            onChange={(reason) => setReplacement({ ...replacement, reason })} />
+                          <span className="flex gap-2">
+                            <button type="submit" className={small} disabled={busy || !replacement.reason.trim() || (!replacement.withdraw && !replacement.until)}>
+                              {replacement.withdraw ? "Withdraw it" : "Allow it"}</button>
+                            <button type="button" className={small} disabled={busy} onClick={() => setReplacement(null)}>Cancel</button>
+                          </span>
+                        </form>
+                      )}
                       {removal?.roll === r.roll_no && (
                         <form className="w-full space-y-2 rounded-lg bg-slate-50 p-3" aria-label={`Remove ${r.roll_no}`}
                           onSubmit={(e) => {

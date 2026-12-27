@@ -19,6 +19,10 @@ REMOVED = "removed"
 UPLOADS_PAUSED = "uploads_paused"
 UPLOADS_RESUMED = "uploads_resumed"
 INSTRUCTIONS_CORRECTED = "instructions_corrected"
+REPLACEMENT_PERMITTED = "replacement_permitted"
+REPLACEMENT_WITHDRAWN = "replacement_withdrawn"
+REPLACEMENT_PAUSED = "replacement_paused"
+REPLACEMENT_RESUMED = "replacement_resumed"
 
 REASON_MAX = 500
 

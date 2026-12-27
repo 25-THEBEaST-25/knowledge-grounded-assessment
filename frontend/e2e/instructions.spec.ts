@@ -30,6 +30,8 @@ test("answered instructions are corrected with a reason, students are told, and 
   await form.getByLabel("Corrected instructions").fill("Answer all questions.");
   await expect(form.getByRole("button", { name: "Save the correction" })).toBeDisabled();
   await form.getByLabel("Reason for the correction").fill("All parts count.");
+  await expect(form.getByRole("button", { name: "Save the correction" })).toBeDisabled(); // new sheets: undecided
+  await form.getByLabel("No, their sheet counts").check();
   await form.getByRole("button", { name: "Save the correction" }).click();
   await expect(card).toContainText("The instructions were corrected and the students told.");
   await card.getByText("All 2 versions of the instructions").click();

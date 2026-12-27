@@ -11,7 +11,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, instructions, orchestrator, policy, review_service, storage
+from backend.app.services import audit, content_lock, instructions, orchestrator, policy, replacements, review_service, storage
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.materials_service import max_upload_bytes
 from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text
@@ -149,6 +149,7 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
                 "sheet was written for the questions as they are now, and confirm it with the upload. A sheet written "
                 "for the earlier questions belongs in a separate assessment.")
         confirmed = {"answers_current_questions": True}
+    permission = replacements.allowed(db, assessment.id, student)  # a second sheet needs one
     sub = m.Submission(assessment_id=assessment.id, student_id=student.id, filename=filename, file_sha256=sha,
                        submitted_by_user_id=submitted_by, storage_path=storage.path_for(f"submissions/{assessment.id}", sha, filename),
                        task=instructions.task_now(db, assessment, by_student=submitted_by is not None
@@ -157,6 +158,8 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
     db.flush()
     audit.log(db, actor, "submission.uploaded", "submission", sub.id,
               {"roll_no": roll_no, "filename": filename, **confirmed})
+    if permission is not None:
+        replacements.use(db, permission, sub, actor, student.roll_no)
     db.flush()
     storage.save(f"submissions/{assessment.id}", sha, filename, content)  # last: a failure above leaves no file
     return {"submission_id": str(sub.id), "duplicate": False, "status": sub.status}

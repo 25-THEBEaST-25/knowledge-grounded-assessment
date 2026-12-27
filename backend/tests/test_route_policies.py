@@ -67,6 +67,8 @@ POLICIES = {
         # Roster and student settings: faculty members of the assessment (admins are members of nothing).
         ("GET", "/assessments/{assessment_id}/students"), ("POST", "/assessments/{assessment_id}/students"),
         ("DELETE", "/assessments/{assessment_id}/students/{roll_no}"),
+        ("POST", "/assessments/{assessment_id}/students/{roll_no}/replacement"),
+        ("DELETE", "/assessments/{assessment_id}/students/{roll_no}/replacement"),
         ("GET", "/assessments/{assessment_id}/instructions"),
         ("POST", "/assessments/{assessment_id}/instructions/corrections"),
         ("GET", "/assessments/{assessment_id}/student-access"), ("PATCH", "/assessments/{assessment_id}/student-access"),

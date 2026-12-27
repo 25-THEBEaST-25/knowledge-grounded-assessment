@@ -16,6 +16,8 @@ def test_the_key_ignores_case_width_and_spaces(raw, key):
 def test_an_answer_sheet_for_r001_goes_to_the_student_on_record_as_R001(env):
     aid = setup_assessment(env)
     submit(env, aid, roll="R001")
+    assert env.post(f"/assessments/{aid}/students/R001/replacement", headers=F,  # a second sheet needs a permission
+                    json={"reason": "Page missing", "closes_at": "2099-01-01T10:00:00+00:00"}).status_code == 201
     submit(env, aid, roll=" r001 ", seed=2)
     with new_session() as db:
         (student,) = db.query(m.Student).all()
