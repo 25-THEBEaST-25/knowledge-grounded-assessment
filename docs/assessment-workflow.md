@@ -376,6 +376,15 @@ themselves are locked too: see [Published content is locked](#published-content-
 
 AI-proposed marks, raw evidence and unpublished results are never returned to students.
 
+### Notices to students
+
+`student_notices` has one row for each student and event: the questions were hidden, or the student was removed from the
+roster. It is written in the transaction of the change and its audit row, so none exists without the others. Everyone
+assigned the assessment at that moment is told; SNAPTIX does not record who opened the questions. Students read their own
+notices on their dashboard and on the assessment (`GET /students/me/notices`), with the faculty's reason as plain text and
+without faculty names, accounts or audit data. No route changes or deletes a notice. It proves that a notice was issued,
+not that it was read, and SNAPTIX sends no email about it.
+
 ### Published content is locked
 
 What students were shown must not change under them. An assessment counts as **published** while any of these is true:
@@ -405,6 +414,15 @@ that mixes locked and permitted fields is refused whole. Sending a locked field 
 and uploading the identical file again is still ignored as a duplicate. The title and subject have no edit route.
 
 **To correct a question before anyone has answered it**, stop showing the questions, edit, approve and show them again.
+
+**Shown questions stay visible.** What students see is a list of its own (`assessments.shown_questions`), filled when
+the owner shows approved questions. New marking material returns the assessment to `DRAFT`, but students keep reading the
+same questions. Only the owner hiding them empties the list. Corrected questions are never shown before their approval.
+
+**Hiding questions that students see needs a reason** (`hide_reason`, 1 to 500 characters, else 422 and nothing changes),
+with or without answers. Every assigned student gets a [notice](#notices-to-students) with it. The audit row
+`assessment.student_access_changed` records it, the question ids and the number of students told. Answer sheets, marks,
+reviews and published results are not touched.
 
 A student may have the page open meanwhile. An answer sheet is accepted only for the questions its student was shown:
 the assignment names their version (`questions_version`), the upload sends it back, and a sheet for an older version is
@@ -466,8 +484,8 @@ was introduced have no `changes`.
 
 Two things to know:
 
-- New model answers or notes still need approving again. Until then the assessment is in `DRAFT`, so students
-  temporarily see no question list and cannot upload; after approval they see the same questions as before.
+- New model answers or notes still need approving again. Until then the assessment is in `DRAFT`: students see the same
+  questions as before, but cannot upload.
 - The older `/materials/approve` and `/handwritten/evaluate` routes write only to the in-memory knowledge repository
   used for retrieval. They cannot change the questions students see, so they are not locked.
 
@@ -496,7 +514,14 @@ A student's upload goes through the same checks as a faculty upload (type, conte
 then the sheet waits for faculty OCR confirmation like any other: nothing is evaluated or shown to the student until
 faculty publish. Students see their sheet's status in plain words ("Received", "Being marked by your faculty",
 "Result published"), never internal errors, confidences or AI marks. A second upload is refused (409): faculty can
-upload a replacement. Roster changes and setting changes are audited (`roster.added`, `roster.removed`,
+upload a replacement.
+
+**Removing a student from the roster needs a reason** (else 422), and the student gets a notice. Without an answer sheet
+they can no longer open the assessment. With one, the sheet, its answers, reviews, marks and published result stay, and
+the student still sees them. A sheet that arrives at the same moment either comes first and stays, or is refused. Adding
+the roll number again restores the access.
+
+Roster changes and setting changes are audited (`roster.added`, `roster.removed`,
 `assessment.student_access_changed`); `submissions.submitted_by_user_id` records who uploaded each new sheet.
 
 ---

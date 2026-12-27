@@ -7,7 +7,7 @@ from typing import List, Optional
 from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,6 +17,7 @@ from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
 from backend.app.services import materials_service as mat
 from backend.app.services import audit, content_lock, document_sandbox, read_models, review_service, storage, submission_service as subs
+from backend.app.services import student_notices as notices
 from backend.app.services import student_portal as portal
 from backend.app.services.pdf_utils import render_pdf_pages
 
@@ -419,7 +420,19 @@ class StudentAccessIn(BaseModel):
     instructions: Optional[str] = Field(default=None, max_length=portal.INSTRUCTIONS_LIMIT)
     questions_visible: Optional[bool] = None
     student_uploads_open: Optional[bool] = None
-    uploads_close_at: Optional[datetime] = None
+    uploads_close_at: Optional[datetime] = None  # null clears the deadline
+    hide_reason: Optional[str] = None  # needed to hide questions that students see; they read it
+
+    @field_validator("questions_visible", "student_uploads_open")
+    @classmethod
+    def _on_or_off(cls, value):  # called only for a field that was sent: null used to turn the setting off
+        if value is None:
+            raise ValueError("must be true or false")
+        return value
+
+
+class RemovalIn(BaseModel):
+    reason: str = ""  # the student reads it
 
 
 def _portal(fn, *a, **kw):
@@ -427,7 +440,7 @@ def _portal(fn, *a, **kw):
         return fn(*a, **kw)
     except content_lock.PublishedContentLockedError as exc:
         raise HTTPException(409, str(exc))
-    except portal.StudentPortalError as exc:
+    except (portal.StudentPortalError, notices.ReasonError) as exc:
         raise HTTPException(422, str(exc))
     except LookupError as exc:
         raise HTTPException(404, str(exc))
@@ -449,10 +462,11 @@ def add_roster(assessment_id: str, body: RosterIn, db: Session = Depends(get_db)
 
 
 @router.delete("/assessments/{assessment_id}/students/{roll_no}")
-def remove_roster(assessment_id: str, roll_no: str, db: Session = Depends(get_db),
+def remove_roster(assessment_id: str, roll_no: str, body: Optional[RemovalIn] = None, db: Session = Depends(get_db),
                   who: Caller = Depends(access.faculty)):
+    """Owners only, with a reason the student reads. An answer sheet, its marks and its result stay."""
     a = _a(db, who, assessment_id, MANAGE)
-    _portal(portal.remove_from_roster, db, a, who.actor, roll_no)
+    _portal(portal.remove_from_roster, db, a, who.actor, roll_no, body.reason if body else None)
     db.commit()
     return {"removed": True}
 

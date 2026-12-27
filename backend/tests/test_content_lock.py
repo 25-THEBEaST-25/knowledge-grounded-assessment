@@ -315,7 +315,7 @@ def test_a_correction_needs_the_questions_hidden_first(world):
     w = without_sheets(world)
     show_questions(w)
     locked(edit(w, text="While shown?"))
-    r = access(w["alice"], aid(w), questions_visible=False, instructions="A new exam.")  # one audited request
+    r = access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.", instructions="A new exam.")  # one audited request
     assert r.status_code == 200
     assert student_view(w)["questions"] == []
     assert edit(w, text="Corrected question?", max_marks=5).status_code == 200
@@ -335,7 +335,7 @@ def test_the_page_is_told_why_content_is_locked(world):
     publish_result(w)
     assert lock() == {"questions_shown": True, "results_published": True, "answered": True}
     unpublish_result(w)
-    assert access(w["alice"], aid(w), questions_visible=False).status_code == 200
+    assert access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.").status_code == 200
     assert lock() == {"questions_shown": False, "results_published": False, "answered": True}
 
 
@@ -365,7 +365,7 @@ def test_an_edit_waits_for_an_answer_sheet_being_uploaded(world, db_engine):
         pytest.skip("needs row locks")
     w = without_sheets(world)
     show_questions(w)
-    assert access(w["alice"], aid(w), questions_visible=False).status_code == 200  # an edit is allowed right now
+    assert access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.").status_code == 200  # an edit is allowed right now
     sq = items(w)[0]["id"]
     with ThreadPoolExecutor(1) as pool, new_session() as db:
         submission_service.upload_submission(db, db.get(m.Assessment, uuid.UUID(aid(w))), roll_no="R001",
@@ -412,7 +412,7 @@ def _answered_on_paper(w):
 def _submitted_while_hidden(w):
     """Shown, hidden again, and only then answered."""
     show_questions(w)
-    assert access(w["alice"], aid(w), questions_visible=False).status_code == 200
+    assert access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.").status_code == 200
     assert faculty_upload(w).status_code == 201
 
 
@@ -421,7 +421,7 @@ def answered(world, request):
     """Shown, answered, and then hidden again."""
     w = without_sheets(world)
     request.param(w)
-    assert access(w["alice"], aid(w), questions_visible=False).status_code == 200
+    assert access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.").status_code == 200
     return w
 
 
@@ -443,7 +443,7 @@ def test_hiding_answered_questions_does_not_unlock_them(answered):
         upload(w, "model_answer", b"Q9 An answer to a new question.\n"),
         upload(w, "rubric", b"Q9\n- A criterion for a new question (2 marks)\n"),
         access(w["alice"], aid(w), instructions="Answer any one question."),
-        access(w["alice"], aid(w), questions_visible=False, instructions="Answer any one question."),
+        access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.", instructions="Answer any one question."),
         access(w["alice"], aid(w), questions_visible=True, instructions="Answer any one question."),
     ):
         locked(r)
@@ -462,7 +462,7 @@ def test_unpublishing_and_hiding_together_do_not_unlock_answered_questions(world
     publish_result(w)
     marks = graded()
     unpublish_result(w)
-    assert access(w["alice"], aid(w), questions_visible=False).status_code == 200
+    assert access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.").status_code == 200
     locked(edit(w, text="Different?"))
     locked(upload(w, "question_paper", NEW_PAPER))
     assert w["alice"].post(f"/submissions/{w['X']['submission']}/publish").status_code == 200
@@ -514,7 +514,7 @@ def test_questions_never_shown_stay_correctable_after_a_paper_exam(world):
     a = w["alice"].post("/assessments", json={"subject_code": "CN", "subject_name": "CN", "title": "Paper"}).json()["id"]
     w = {**w, "X": {**w["X"], "id": a}}
     show_questions(w)
-    assert access(w["alice"], a, questions_visible=False).status_code == 200
+    assert access(w["alice"], a, questions_visible=False, hide_reason="A question was wrong.").status_code == 200
     for kind, content in (("question_paper", QUESTION_PAPER), ("model_answer", MODEL_ANSWERS), ("rubric", RUBRIC)):
         assert upload(w, kind, content).status_code == 201
     assert w["alice"].post(f"/assessments/{a}/approve").status_code == 200
@@ -531,6 +531,6 @@ def test_questions_shown_by_their_first_approval_count_as_shown(world):
     for kind, content in (("question_paper", QUESTION_PAPER), ("model_answer", MODEL_ANSWERS)):
         assert upload(w, kind, content).status_code == 201
     assert w["alice"].post(f"/assessments/{a}/approve").status_code == 200
-    assert access(w["alice"], a, questions_visible=False).status_code == 200
+    assert access(w["alice"], a, questions_visible=False, hide_reason="A question was wrong.").status_code == 200
     assert faculty_upload(w).status_code == 201
     locked(edit(w, text="Different?"))

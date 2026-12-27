@@ -4,6 +4,7 @@ ids on audit rows and reviews) keep every existing row and value, assign nothing
 Every table that exists at 0002 is filled with made-up rows (two per table, foreign keys linked), then compared column
 by column after the upgrade, and compared with its schema after the downgrade. Runs on SQLite, and on PostgreSQL when
 SNAPTIX_TEST_POSTGRES_URL is set (each run uses its own schema and drops it)."""
+import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -417,3 +418,79 @@ def test_0008_downgrade_restores_the_0007_data_and_schema_exactly(db_url):
     alembic("downgrade", "0007")
     assert version(db_url) == "0007"
     assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0009: notices, and the questions students are shown ----------
+def _show(url: str, *, status: str) -> None:
+    """The seeded assessments, visible and in `status`; the first gets two more approved questions and an unapproved one."""
+    engine = sa.create_engine(url)
+    with engine.begin() as c:
+        c.execute(sa.text("UPDATE assessments SET questions_visible = :on, status = :s"), {"on": True, "s": status})
+        c.execute(sa.text("UPDATE subquestions SET approved = :on"), {"on": True})
+        qid = c.execute(sa.text("SELECT q.id FROM questions q JOIN assessments a ON a.id = q.assessment_id "
+                                "ORDER BY a.created_at")).scalars().first()
+        table = sa.table("subquestions", *(sa.column(n) for n in ("question_id", "key", "full_id", "text", "max_marks", "approved")),
+                         sa.column("id", sa.Uuid()), sa.column("created_at", sa.DateTime(timezone=True)))
+        for key, approved in (("a10", True), ("a9", True), ("z", False)):
+            c.execute(table.insert().values(id=uuid.uuid4(), created_at=datetime.now(timezone.utc), question_id=qid, key=key,
+                                            full_id=f"Q1{key}", text=f"Text {key} ✓", max_marks=2.5, approved=approved))
+    engine.dispose()
+
+
+def _shown(url: str) -> list:
+    """Of every assessment, in the order they were created."""
+    engine = sa.create_engine(url)
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT shown_questions FROM assessments ORDER BY created_at")).scalars().all()
+    engine.dispose()
+    return [json.loads(r) if isinstance(r, str) else r for r in rows]
+
+
+@pytest.mark.parametrize("status, filled", [("MATERIALS_APPROVED", True), ("DRAFT", False)])
+def test_0009_keeps_every_existing_value_and_what_students_see(db_url, status, filled):
+    alembic("upgrade", "0008")
+    seed(db_url)
+    _show(db_url, status=status)
+    before = snapshot(db_url)
+    alembic("upgrade", "0009")
+    assert version(db_url) == "0009"
+    engine = sa.create_engine(db_url)
+    keep = {t: [c["name"] for c in sa.inspect(engine).get_columns(t) if (t, c["name"]) != ("assessments", "shown_questions")]
+            for t in before}
+    assert snapshot(db_url, keep) == before
+    with engine.connect() as c:
+        assert c.execute(sa.text("SELECT COUNT(*) FROM student_notices")).scalar() == 0
+    engine.dispose()
+    if not filled:
+        assert _shown(db_url) == [None, None]  # their text may not be approved
+        return
+    shown, other = _shown(db_url)
+    assert len(shown) == 3 and len(other) == 1  # each only its own
+    ids = [q["id"] for q in shown]
+    assert ids.index("Q1a9") < ids.index("Q1a10") and "Q1z" not in ids
+    assert {"id": "Q1a10", "text": "Text a10 ✓", "max_marks": 2.5} in shown
+
+
+def test_0009_fills_nothing_for_hidden_questions(db_url):
+    alembic("upgrade", "0008")
+    seed(db_url)
+    _show(db_url, status="MATERIALS_APPROVED")
+    engine = sa.create_engine(db_url)
+    with engine.begin() as c:
+        c.execute(sa.text("UPDATE assessments SET questions_visible = :off"), {"off": False})
+    engine.dispose()
+    alembic("upgrade", "0009")
+    assert _shown(db_url) == [None, None]
+
+
+def test_0009_downgrade_restores_the_0008_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0008")
+    seed(db_url)
+    _show(db_url, status="MATERIALS_APPROVED")
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0009")
+    alembic("downgrade", "0008")
+    assert version(db_url) == "0008"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+    alembic("upgrade", "0009")  # and up again
+    assert _shown(db_url)[0]

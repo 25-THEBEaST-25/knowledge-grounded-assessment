@@ -47,7 +47,7 @@ def _answered(w):
 
 def _answered_then_hidden(w):
     show_questions(w)
-    assert access(w["alice"], aid(w), questions_visible=False).status_code == 200
+    assert access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.").status_code == 200
     return w
 
 
@@ -108,7 +108,7 @@ def test_approving_neither_lifts_nor_sets_the_lock_by_itself(state):
 # ---------- what a student sees after a correction ----------
 def test_a_correction_reaches_students_only_once_approved(world):
     w = _shown(world)
-    assert access(w["alice"], aid(w), questions_visible=False).status_code == 200
+    assert access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.").status_code == 200
     assert edit(w, text="Corrected?").status_code == 200
     show_questions(w)
     assert student_view(w)["questions"] == []  # shown, but not approved
@@ -228,6 +228,6 @@ def test_a_question_paper_is_refused_if_the_questions_were_shown_while_it_was_re
 def test_faculty_sheets_make_shown_questions_permanent(world):
     w = _shown(world)
     assert faculty_upload(w).status_code == 201
-    assert access(w["alice"], aid(w), questions_visible=False).status_code == 200
+    assert access(w["alice"], aid(w), questions_visible=False, hide_reason="A question was wrong.").status_code == 200
     assert approve(w).status_code == 200
     locked(edit(w, text="Different?"))

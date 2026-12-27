@@ -82,7 +82,7 @@ test("an answer to a question corrected meanwhile is refused until the student h
 
   // Nobody has submitted yet, so the owner may still correct the question: hide, edit, approve, show.
   const { items } = await (await request.get(`${API_URL}/assessments/${id}`)).json();
-  await owner("PATCH", "/student-access", { questions_visible: false });
+  await owner("PATCH", "/student-access", { questions_visible: false, hide_reason: "A question was wrong." });
   await owner("PATCH", `/subquestions/${items[0].id}`, { text: "Explain how TCP closes a connection." });
   await owner("POST", "/approve");
   await owner("PATCH", "/student-access", { questions_visible: true });
@@ -146,7 +146,7 @@ test("faculty confirm each sheet uploaded after students had seen other question
 
   const { items } = await (await request.get(`${API_URL}/assessments/${id}`)).json();
   await owner("PATCH", "/student-access", { questions_visible: true });
-  await owner("PATCH", "/student-access", { questions_visible: false });
+  await owner("PATCH", "/student-access", { questions_visible: false, hide_reason: "A question was wrong." });
   await owner("PATCH", `/subquestions/${items[0].id}`, { text: "Explain how TCP closes a connection." });
   await owner("POST", "/approve");
 

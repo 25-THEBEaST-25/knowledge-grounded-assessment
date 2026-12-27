@@ -92,7 +92,7 @@ def test_questions_appear_only_when_visible_and_never_with_answers_or_rubrics(wo
                    "ai_marks", "ai_total", "evidence", "confidence", "storage_path"):
         assert secret not in r.text, secret
     assert MODEL_ANSWERS.decode()[:40] not in r.text
-    assert access(w["alice"], w["X"]["id"], questions_visible=False).status_code == 200
+    assert access(w["alice"], w["X"]["id"], questions_visible=False, hide_reason="A question was wrong.").status_code == 200
     assert w["sam"].get(f"/students/me/assessments/{w['X']['id']}").json()["questions"] == []
 
 
@@ -201,8 +201,8 @@ def test_roster_changes_are_audited_and_removal_keeps_submissions(world):
                             "submitted": True}
     assert rows["R030"]["submitted"] is False and rows["R030"]["has_account"] is False
 
-    assert w["alice"].request("DELETE", f"/assessments/{x}/students/R001").status_code == 200
-    assert w["alice"].request("DELETE", f"/assessments/{x}/students/R001").status_code == 404
+    assert w["alice"].request("DELETE", f"/assessments/{x}/students/R001", json={"reason": "Wrong course."}).status_code == 200
+    assert w["alice"].request("DELETE", f"/assessments/{x}/students/R001", json={"reason": "Wrong course."}).status_code == 404
     assert [r["title"] for r in w["sam"].get("/students/me/assessments").json()] == ["Quiz X"]  # the sheet remains
     open_x(w)
     with new_session() as db:

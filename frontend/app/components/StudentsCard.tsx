@@ -26,6 +26,16 @@ const UPLOADS: Record<StudentAccess["uploads"], string> = {
   not_ready: "Waiting: uploads open once the materials are approved.",
 };
 
+/** A reason that students will read. The server checks it again. */
+function ReasonField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="block text-xs font-medium text-slate-600">{label}
+      <textarea className={input} rows={2} maxLength={500} required value={value} onChange={(e) => onChange(e.target.value)} />
+      <span className="font-normal text-slate-500">Students will see this. Do not name other students.</span>
+    </label>
+  );
+}
+
 /** The students of one assessment: who is on the roster, what they see, and whether they may upload. Owners change
  * these; graders see them. The server checks every change again. */
 export function StudentsCard({ assessmentId, owner, lock, onSaved }: {
@@ -34,6 +44,8 @@ export function StudentsCard({ assessmentId, owner, lock, onSaved }: {
   const [rows, setRows] = useState<RosterRow[] | null>(null);
   const [settings, setSettings] = useState<StudentAccess | null>(null);
   const [draft, setDraft] = useState({ instructions: "", questions_visible: false, student_uploads_open: false, close: "" });
+  const [hideReason, setHideReason] = useState("");
+  const [removal, setRemoval] = useState<{ roll: string; reason: string } | null>(null);
   const [entries, setEntries] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -63,12 +75,16 @@ export function StudentsCard({ assessmentId, owner, lock, onSaved }: {
   // The instructions are part of what students were shown; hiding the questions in the same save withdraws them,
   // unless students have answered.
   const instructionsLocked = lock.results_published || lock.answered || (lock.questions_shown && draft.questions_visible);
-  const saveSettings = () => run(() => wf.setStudentAccess(assessmentId, {
-    instructions: draft.instructions,
-    questions_visible: draft.questions_visible,
-    student_uploads_open: draft.student_uploads_open,
-    uploads_close_at: draft.close ? new Date(draft.close).toISOString() : null,
-  }).then(onSaved), "Saved.");
+  const hiding = lock.questions_shown && !!settings?.questions_visible && !draft.questions_visible;
+  // Only what was changed here: a page opened earlier must not write back a setting that has changed since.
+  const saveSettings = () => settings && run(() => wf.setStudentAccess(assessmentId, {
+    ...(draft.instructions !== settings.instructions && { instructions: draft.instructions }),
+    ...(draft.questions_visible !== settings.questions_visible && { questions_visible: draft.questions_visible }),
+    ...(draft.student_uploads_open !== settings.student_uploads_open && { student_uploads_open: draft.student_uploads_open }),
+    ...(draft.close !== toLocalInput(settings.uploads_close_at) && {
+      uploads_close_at: draft.close ? new Date(draft.close).toISOString() : null }),
+    ...(hiding && { hide_reason: hideReason }),
+  }).then(() => { setHideReason(""); onSaved(); }), "Saved.");
 
   const addEntries = () => {
     const list = entries.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
@@ -117,6 +133,7 @@ export function StudentsCard({ assessmentId, owner, lock, onSaved }: {
                   Show students the approved questions and their marks
                 </label>
                 <p className="-mt-2 pl-6 text-xs text-slate-500">Students never see the answers you uploaded, the rubric or reference material.</p>
+                {hiding && <ReasonField label="Reason for hiding the questions" value={hideReason} onChange={setHideReason} />}
                 <label className="flex items-center gap-2 text-sm text-slate-700">
                   <input type="checkbox" checked={draft.student_uploads_open}
                     onChange={(e) => setDraft({ ...draft, student_uploads_open: e.target.checked })} />
@@ -127,7 +144,7 @@ export function StudentsCard({ assessmentId, owner, lock, onSaved }: {
                     onChange={(e) => setDraft({ ...draft, close: e.target.value })} />
                 </label>
                 {owner && <button type="button" className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-                  onClick={() => void saveSettings()}>Save student settings</button>}
+                  disabled={hiding && !hideReason.trim()} onClick={() => void saveSettings()}>Save student settings</button>}
               </fieldset>
             </section>
 
@@ -155,8 +172,26 @@ export function StudentsCard({ assessmentId, owner, lock, onSaved }: {
                         <span>· {r.submitted ? "Sheet received" : "No sheet yet"}</span>
                         {owner && !r.has_account && <button type="button" className={small} disabled={busy} onClick={() => void invite(r.roll_no)}>Invite</button>}
                         {owner && r.on_roster && <button type="button" className={small} disabled={busy}
-                          onClick={() => void run(() => wf.removeFromRoster(assessmentId, r.roll_no), `Removed ${r.roll_no} from the roster. Any sheet they submitted stays.`)}>Remove</button>}
+                          onClick={() => setRemoval({ roll: r.roll_no, reason: "" })}>Remove</button>}
                       </span>
+                      {removal?.roll === r.roll_no && (
+                        <form className="w-full space-y-2 rounded-lg bg-slate-50 p-3" aria-label={`Remove ${r.roll_no}`}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void run(() => wf.removeFromRoster(assessmentId, r.roll_no, removal.reason).then(() => setRemoval(null)),
+                              `Removed ${r.roll_no} from the roster.${r.submitted ? " Their sheet, marks and result stay." : ""}`);
+                          }}>
+                          <p className="text-xs text-slate-700">{r.submitted
+                            ? "The answer sheet, its marks and the result stay, and the student can still see them."
+                            : "The student can no longer open this assessment or upload an answer sheet."}</p>
+                          <ReasonField label={`Reason for removing ${r.roll_no}`} value={removal.reason}
+                            onChange={(reason) => setRemoval({ roll: r.roll_no, reason })} />
+                          <span className="flex gap-2">
+                            <button type="submit" className={small} disabled={busy || !removal.reason.trim()}>Remove {r.roll_no}</button>
+                            <button type="button" className={small} disabled={busy} onClick={() => setRemoval(null)}>Cancel</button>
+                          </span>
+                        </form>
+                      )}
                     </li>
                   ))}
                 </ul>

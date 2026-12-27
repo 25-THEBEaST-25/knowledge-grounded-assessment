@@ -146,6 +146,12 @@ export interface MyAssessment {
   instructions_version?: string | null;
 }
 
+/** What a student was told about a change by faculty. `reason` is plain text written by faculty. */
+export interface StudentNotice {
+  id: string; assessment_id: string; assessment: string; kind: string; reason: string | null; at: string;
+  details: { submitted?: boolean };
+}
+
 const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
 
 export const wf = {
@@ -186,6 +192,7 @@ export const wf = {
   myResults: () => call<StudentResult[]>("/students/me/results"),
   // Students: assigned assessments and their own upload (services/student_portal.py)
   myAssessments: () => call<MyAssessment[]>("/students/me/assessments"),
+  myNotices: () => call<StudentNotice[]>("/students/me/notices"),
   myAssessment: (id: string) => call<MyAssessment>(`/students/me/assessments/${id}`),
   uploadMine: (id: string, file: File, seen: Pick<MyAssessment, "questions_version" | "instructions_version">) => {
     const f = new FormData(); f.append("file", file);
@@ -197,9 +204,11 @@ export const wf = {
   roster: (id: string) => call<RosterRow[]>(`/assessments/${id}/students`),
   addToRoster: (id: string, students: { roll_no: string; name?: string }[]) =>
     call<{ added: string[]; already_on_roster: string[] }>(`/assessments/${id}/students`, json({ students })),
-  removeFromRoster: (id: string, roll: string) =>
-    call(`/assessments/${id}/students/${encodeURIComponent(roll)}`, { method: "DELETE" }),
+  /** The student reads the reason. */
+  removeFromRoster: (id: string, roll: string, reason: string) =>
+    call(`/assessments/${id}/students/${encodeURIComponent(roll)}`, { ...json({ reason }), method: "DELETE" }),
   studentAccess: (id: string) => call<StudentAccess>(`/assessments/${id}/student-access`),
-  setStudentAccess: (id: string, b: Partial<Omit<StudentAccess, "uploads">>) =>
+  /** `hide_reason`: needed to hide questions students see; they read it. */
+  setStudentAccess: (id: string, b: Partial<Omit<StudentAccess, "uploads">> & { hide_reason?: string }) =>
     call<StudentAccess>(`/assessments/${id}/student-access`, patch(b)),
 };

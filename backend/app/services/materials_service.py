@@ -423,6 +423,7 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
     if approved == 0:
         raise MaterialError("Nothing can be approved yet: upload a question paper and model answers first.")
     assessment.status = "MATERIALS_APPROVED"
+    content_lock.show_questions(db, assessment)  # if the owner shows them and students do not see them yet
 
     # Sync with Knowledge Repository for scoped retrieval in evaluation
     from backend.app.services.retrieval_service import (
