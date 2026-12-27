@@ -3,9 +3,10 @@
     backend/.venv312/bin/python -m backend.app.cli create-admin --email you@college.edu --name "Your Name"
     backend/.venv312/bin/python -m backend.app.cli invite --by you@college.edu --role faculty [--email them@college.edu]
     backend/.venv312/bin/python -m backend.app.cli check-answers
+    backend/.venv312/bin/python -m backend.app.cli check-marks
 
-They use the database DATABASE_URL names (the local SQLite file when it is unset). check-answers only reads it; the
-others write to it, and it must already be migrated (`alembic -c backend/alembic.ini upgrade head`). The password is
+They use the database DATABASE_URL names (the local SQLite file when it is unset). check-answers and check-marks only
+read it; the others write to it, and it must already be migrated (`alembic -c backend/alembic.ini upgrade head`). The password is
 asked for twice without echo, or read from standard input with --password-stdin; it is never accepted as an argument,
 where it would land in the shell history."""
 import argparse
@@ -160,6 +161,29 @@ def check_answers(args) -> int:
     return 0
 
 
+def check_marks(args) -> int:
+    """List results whose marks do not fit their questions' maximum marks. Reads only, and prints ids, question numbers
+    and marks, never a student's name, roll number or answer."""
+    from backend.app.db import models as m
+    from backend.app.db.session import get_engine, new_session
+    from backend.app.services import review_service
+
+    engine = get_engine()
+    shown = engine.url.render_as_string(hide_password=True)
+    tables = inspect(engine)
+    if "human_reviews" not in tables.get_table_names():
+        return _fail(f"{shown} is not a SNAPTIX database")
+    if "max_marks" not in {c["name"] for c in tables.get_columns("human_reviews")}:
+        return _fail(f"{shown} is older than this program: migrate a copy of it and check the copy. Nothing was changed.")
+    print(f"Database: {shown}")
+    with new_session() as db:
+        found = review_service.impossible_results(db)
+        for result in found:
+            print(f"  sheet {result['submission_id']}{' (published)' if result['published'] else ''}: " + "; ".join(result["problems"]))
+        print(f"{len(found)} of {db.query(m.AssessmentResult).count()} results have marks that do not fit their questions.")
+    return 0
+
+
 def main(argv=None) -> int:
     load_project_env()
     parser = argparse.ArgumentParser(prog="python -m backend.app.cli")
@@ -176,8 +200,10 @@ def main(argv=None) -> int:
     p.add_argument("--email", help="only this address may register with it")
     p.add_argument("--hours", type=int, default=72, help="how long it stays valid (default 72)")
     commands.add_parser("check-answers", help="list sheets with approved questions that were never read (read-only)")
+    commands.add_parser("check-marks", help="list results whose marks do not fit their questions (read-only)")
     args = parser.parse_args(argv)
-    return {"create-admin": create_admin, "invite": invite, "check-answers": check_answers}[args.command](args)
+    return {"create-admin": create_admin, "invite": invite, "check-answers": check_answers,
+            "check-marks": check_marks}[args.command](args)
 
 
 if __name__ == "__main__":

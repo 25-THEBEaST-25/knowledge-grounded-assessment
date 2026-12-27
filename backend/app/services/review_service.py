@@ -106,7 +106,23 @@ def _hold_submission_unless_processing(db: Session, submission_id) -> None:
         raise ReviewConflictError(REVIEW_DURING_PROCESSING_ERROR)
 
 
+def latest_review(db: Session, response_id) -> Optional[m.HumanReview]:
+    return (db.query(m.HumanReview).filter_by(response_id=response_id)
+            .order_by(m.HumanReview.created_at.desc(), m.HumanReview.id.desc()).first())
+
+
+def review_counts(review: m.HumanReview, question_max: Optional[float], max_marks: float) -> bool:
+    """Whether a review still decides the marks. It does not once the question's maximum differs from the one it was
+    given out of: 4 of 4 is impossible out of 3, and 2 of 4 is another judgement than 2 of 3. A review from before the
+    maximum was recorded counts while its marks fit."""
+    if review.max_marks is not None and question_max is not None and abs(review.max_marks - question_max) > 1e-9:
+        return False
+    return -1e-9 <= review.final_marks <= max_marks + 1e-9
+
+
 def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
+    """`final_marks` and `reviewed` come from the latest review, if it counts for the current maximum. One that no
+    longer does is given as `review_outdated`; it is never converted or removed."""
     scores = db.query(m.CriterionScore).filter_by(response_id=resp.id).all()
     sq = db.get(m.SubQuestion, resp.subquestion_id)
     max_marks = sum(s.max_marks for s in scores) if scores else (sq.max_marks or 0.0)
@@ -114,12 +130,16 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
         max_marks = min(max_marks, sq.max_marks) if scores else sq.max_marks
     # AI marks exist only after a successful evaluation of the current text. A failed, blocked or missing evaluation
     # has none (None), never 0: a person must decide those marks.
-    ai = min(round(sum(s.awarded for s in scores), 4), max_marks) if scores and _has_ai_proposal(db, resp.id) else None
-    review = (db.query(m.HumanReview).filter_by(response_id=resp.id)
-              .order_by(m.HumanReview.created_at.desc(), m.HumanReview.id.desc()).first())
+    awarded = round(sum(s.awarded for s in scores), 4) if scores and _has_ai_proposal(db, resp.id) else None
+    ai = None if awarded is None else min(awarded, max_marks)
+    review = latest_review(db, resp.id)
+    counts = review is not None and review_counts(review, sq.max_marks, max_marks)
     conf = round(sum(s.confidence for s in scores) / len(scores), 4) if scores else 0.0
-    return {"ai_marks": ai, "max_marks": max_marks, "final_marks": review.final_marks if review else None,
-            "reviewed": review is not None, "evaluator_confidence": conf,
+    return {"ai_marks": ai, "max_marks": max_marks, "final_marks": review.final_marks if counts else None,
+            "ai_marks_before_limit": awarded if awarded is not None and awarded > max_marks + 1e-9 else None,
+            "review_outdated": ({"final_marks": review.final_marks, "max_marks": review.max_marks}
+                                if review is not None and not counts else None),
+            "reviewed": counts, "evaluator_confidence": conf,
             "overall_confidence": round(min(resp.ocr_confidence, resp.mapping_confidence, conf), 4)}
 
 
@@ -169,8 +189,9 @@ def recompute_submission_result(db: Session, submission_id) -> m.AssessmentResul
 
 
 def record_review(db: Session, response_id, *, reviewer: str, action: str, final_marks: Optional[float],
-                  comment: str = "") -> m.HumanReview:
-    """One transaction (caller commits): append review + audit row + recompute totals."""
+                  comment: str = "", max_marks: Optional[float] = None) -> m.HumanReview:
+    """One transaction (caller commits): append review + audit row + recompute totals. `max_marks`: the maximum the
+    reviewer was shown; marks decided out of another maximum are refused."""
     action = action.upper()
     if action not in {"ACCEPT", "MODIFY", "REJECT"}:
         raise ReviewError("action must be ACCEPT, MODIFY or REJECT")
@@ -197,18 +218,29 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
             raise ReviewError("modified marks equal the AI proposal; use ACCEPT")
         if action in {"MODIFY", "REJECT"} and not comment.strip():
             raise ReviewError("a comment/reason is required to modify or reject")
+    _refuse_other_maximum(max_marks, cap)
     if not 0 <= final <= cap + 1e-9:
         raise ReviewError(f"final_marks must be between 0 and {cap:g}")
     _hold_submission_unless_processing(db, resp.submission_id)
     refuse_if_published(db, resp.submission_id)
+    # A change of the maximum takes this row too, so the maximum read now cannot change before this commits.
+    sq = db.get(m.SubQuestion, resp.subquestion_id)
+    db.refresh(sq, attribute_names=["max_marks"])
+    _refuse_other_maximum(cap, response_marks(db, resp)["max_marks"])
     review = m.HumanReview(response_id=resp.id, reviewer=str(reviewer), reviewer_user_id=audit.user_id_of(reviewer),
-                           action=action, ai_marks=ai, final_marks=final, comment=comment.strip())
+                           action=action, ai_marks=ai, final_marks=final, max_marks=sq.max_marks, comment=comment.strip())
     db.add(review)
     audit.log(db, reviewer, f"review.{action.lower()}", "student_response", resp.id,
               {"ai_marks": ai, "final_marks": final, "comment": comment.strip()})
     db.flush()
     recompute_submission_result(db, resp.submission_id)
     return review
+
+
+def _refuse_other_maximum(decided_out_of: Optional[float], now: float) -> None:
+    if decided_out_of is not None and abs(decided_out_of - now) > 1e-9:
+        raise ReviewConflictError(f"Review not saved: this question is now out of {now:g} marks, not {decided_out_of:g}. "
+                                  "Reload the page and decide the marks again.")
 
 
 def _current_result(db: Session, submission_id) -> Optional[m.AssessmentResult]:
@@ -238,6 +270,7 @@ def publish_result(db: Session, submission_id, *, reviewer: str) -> m.Assessment
     if res.status != "FINAL":
         raise ReviewError("every question must be reviewed by faculty before publishing")
     _refuse_incomplete_paper(db, submission_id)
+    _refuse_outdated_marks(db, submission_id)
     content_lock.hold(db, db.scalar(select(m.Submission.assessment_id).where(m.Submission.id == submission_id)))
     res.published = True  # from here on the questions are locked too (content_lock)
     previous = _last_unpublish(db, res)
@@ -247,6 +280,112 @@ def publish_result(db: Session, submission_id, *, reviewer: str) -> m.Assessment
         audit.log(db, reviewer, "result.republished", "assessment_result", res.id,
                   {"final_total": res.final_total, "final_total_when_unpublished": (previous.payload or {}).get("final_total")})
     return res
+
+
+def _refuse_outdated_marks(db: Session, submission_id) -> None:
+    """The backstop for every way a maximum or a stored total could have changed: the marks of each question fit its
+    present maximum, and the totals shown to the student are the sums of those questions."""
+    outdated = []
+    for resp in db.query(m.StudentResponse).filter_by(submission_id=submission_id):
+        marks = response_marks(db, resp)
+        if marks["review_outdated"]:
+            outdated.append(describe_outdated(db.get(m.SubQuestion, resp.subquestion_id).full_id, marks))
+    if outdated:
+        raise ReviewConflictError(f"Not published: the maximum marks changed after the review of {', '.join(sorted(outdated))}. "
+                                  "Review those answers again, then publish.")
+    if recompute_submission_result(db, submission_id).status != "FINAL":
+        raise ReviewError("every question must be reviewed by faculty before publishing")
+
+
+def describe_outdated(full_id: str, marks: Dict) -> str:
+    old = marks["review_outdated"]
+    before = "" if old["max_marks"] is None else f", given out of {old['max_marks']:g}"
+    return f"{full_id} ({old['final_marks']:g} out of {marks['max_marks']:g}{before})"
+
+
+def impossible_results(db: Session) -> List[Dict]:
+    """Read-only report: results whose marks no longer fit their questions, or whose stored totals are not the sums of
+    their questions. Includes published ones, which are never changed automatically."""
+    out = []
+    for res in db.query(m.AssessmentResult).order_by(m.AssessmentResult.created_at):
+        problems, final, maximum, complete = [], 0.0, 0.0, True
+        for resp in db.query(m.StudentResponse).filter_by(submission_id=res.submission_id):
+            marks, review = response_marks(db, resp), latest_review(db, resp.id)
+            if marks["review_outdated"]:
+                problems.append(describe_outdated(db.get(m.SubQuestion, resp.subquestion_id).full_id, marks))
+            final, maximum = final + (review.final_marks if review else 0.0), maximum + marks["max_marks"]
+            complete = complete and review is not None
+        if res.final_total is not None and complete and (abs(res.final_total - final) > 1e-3 or abs(res.max_total - maximum) > 1e-3):
+            problems.append(f"stored total {res.final_total:g} out of {res.max_total:g}, questions add up to {final:g} out of {maximum:g}")
+        if problems:
+            out.append({"submission_id": str(res.submission_id), "published": bool(res.published), "problems": sorted(problems)})
+    return out
+
+
+# ---------- changing the maximum marks of a question ----------
+MARKS_REASON_MAX = 500
+
+
+def is_marked(db: Session, subquestion_id) -> bool:
+    """Whether a person or the AI has marked any answer to this question."""
+    of_question = select(m.StudentResponse.id).where(m.StudentResponse.subquestion_id == subquestion_id)
+    return any(db.scalar(select(t.id).where(t.response_id.in_(of_question)).limit(1)) is not None
+               for t in (m.HumanReview, m.CriterionScore))
+
+
+def hold_submissions(db: Session, assessment_id) -> None:
+    """Take every submission row of the assessment until commit, in id order, without changing it: reviewing, publishing,
+    processing and evaluating take the same rows. Always before the assessment row, never after it, as publishing does."""
+    of_assessment = m.Submission.assessment_id == assessment_id
+    db.execute(select(m.Submission.id).where(of_assessment).order_by(m.Submission.id).with_for_update())
+    db.execute(update(m.Submission).where(of_assessment).values(status=m.Submission.status)  # SQLite has no row locks
+               .execution_options(synchronize_session=False))
+
+
+def change_max_marks(db: Session, sq: m.SubQuestion, new_max: float, *, reason: Optional[str], actor: str) -> None:
+    """Change the maximum of a question (the caller checked the permission, and commits). Once it is marked: a reason is
+    needed, no published result may contain it, and its reviews stop counting until a person decides them again. No review
+    or mark is changed; one without a recorded maximum gets the one that was valid until now."""
+    reason = (reason or "").strip()
+    if len(reason) > MARKS_REASON_MAX:
+        raise ReviewError(f"the reason must be at most {MARKS_REASON_MAX} characters")
+    hold_submissions(db, sq.question.assessment_id)
+    db.refresh(sq, attribute_names=["max_marks"])
+    old_max = sq.max_marks
+    if old_max is not None and abs(old_max - new_max) < 1e-9:
+        return
+    if not is_marked(db, sq.id):
+        sq.max_marks = new_max
+        return
+    responses = db.query(m.StudentResponse).filter_by(subquestion_id=sq.id).all()
+    sheets = sorted({r.submission_id for r in responses}, key=str)
+    if db.scalar(select(m.AssessmentResult.id).where(m.AssessmentResult.submission_id.in_(sheets),
+                                                    m.AssessmentResult.published.is_(True)).limit(1)):
+        raise PublishedResultLockedError(f"The maximum marks of {sq.full_id} are part of a published result. Unpublish "
+                                         "the results of this assessment with a reason first, then change them.")
+    if not reason:
+        raise ReviewError(f"Answers to {sq.full_id} are already marked. Give a reason for changing its maximum marks; "
+                          "those answers must then be reviewed again.")
+    to_review = 0
+    for resp in responses:
+        before = response_marks(db, resp)
+        to_review += int(before["reviewed"])
+        db.execute(update(m.HumanReview).where(m.HumanReview.response_id == resp.id, m.HumanReview.max_marks.is_(None))
+                   .values(max_marks=before["max_marks"] if old_max is None else old_max)
+                   .execution_options(synchronize_session="fetch"))
+    sq.max_marks = new_max
+    db.flush()
+    for submission_id in sheets:
+        status = db.scalar(select(m.Submission.status).where(m.Submission.id == submission_id))
+        has_result = db.scalar(select(m.AssessmentResult.id).where(m.AssessmentResult.submission_id == submission_id))
+        if has_result and status in _SETTLED:  # a running or failed reading or evaluation keeps its own status
+            recompute_submission_result(db, submission_id)
+    audit.log(db, actor, "subquestion.max_marks_changed", "subquestion", sq.id,
+              {"subquestion": sq.full_id, "from": old_max, "to": new_max, "reason": reason,
+               "answers_to_review_again": to_review, "submissions": [str(s) for s in sheets]})
+
+
+_SETTLED = ("EXTRACTED", "EVALUATED", "NEEDS_REVIEW", "FINAL")
 
 
 def unpublish_result(db: Session, submission_id, *, reviewer: str, reason: str) -> m.AssessmentResult:

@@ -88,7 +88,8 @@ faculty account that is a member of the assessment; the student endpoint needs t
    by the same deterministic question-marker detector used for answer sheets. The rubric is parsed one
    criterion per line, for example `- Server replies SYN-ACK (2 marks) (partial credit)`. Lines without marks
    are ignored, never guessed. Faculty can edit question text, maximum marks, model answer and criteria.
-   Any upload or edit returns the assessment to `DRAFT`.
+   Any upload or edit returns the assessment to `DRAFT`. Changing the maximum of a question that is already marked has
+   its own rules: see [Changing the maximum marks of a marked question](#changing-the-maximum-marks-of-a-marked-question).
 3. **Reference material and approval.** Reference documents are stored whole. Approval checks every
    subquestion: one with missing question text or a missing model answer is **not** approved. One with no rubric is
    approved but reported as "cannot be auto-graded". All reference documents are read **before** anything is
@@ -289,6 +290,7 @@ Re-evaluating keeps the earlier plans (superseded); the review page lists every 
 output is not deterministic, so the same inputs can give a different proposal: the fingerprints show whether the
 inputs were the same, and faculty decide every mark.
 - `audit_logs` records every state change, including `assessment.created`, `document.uploaded`, `subquestion.edited`,
+  `subquestion.max_marks_changed`,
   `assessment.approved`, `submission.uploaded`, `submission.extracted`, `submission.failed`, `response.text_corrected`
   (with the previous text), `submission.ocr_review_confirmed`, `plan.created`, `response.scored`, `review.accept`,
   `review.modify`, `review.reject`, `result.published`, `result.unpublished` and `result.republished`. View them with `GET /assessments/{id}/audit`.
@@ -312,6 +314,30 @@ Implemented in `review_service.record_review`:
 Final marks must be between 0 and the answer's maximum. Reviews are **append-only**: the AI result is never
 overwritten, and the latest review defines the final marks. Each review writes an audit row and recomputes the
 submission totals. When every answer has been reviewed, the result becomes `FINAL` and the submission `FINAL`.
+
+### Changing the maximum marks of a marked question
+
+A review records the question's maximum it was given out of (`human_reviews.max_marks`) and counts only while the
+question still has it. "4 out of 4" is impossible out of 3, and "2 out of 4" is another judgement than "2 out of 3", so
+a person decides again. SNAPTIX never converts, lowers or removes a mark.
+
+- Once faculty or the AI marked an answer to the question, only the owner can change its maximum, with a reason
+  (`marks_reason`, at most 500 characters; 422 without). The audit row `subquestion.max_marks_changed` holds both
+  values, the reason and the submissions concerned.
+- It is refused with 409 while a published result contains the question. Unpublish those results first, with a reason.
+- A question paper that states another maximum for a marked question is refused as a whole (409): an upload has no
+  reason. Change the maximum on the question.
+- The answers go back to review: the result is no longer `FINAL` and cannot be published. The review page shows the
+  earlier marks and what they were out of. Putting the old maximum back makes the earlier review count again.
+- If the AI's criteria add up to more than the new maximum, its proposal is limited to it and the page says so.
+- Marks sent from a page that still shows the old maximum are refused (409): the page sends the `max_marks` it shows.
+- Publishing checks every question and both totals again, whatever changed them.
+
+Reviews from before migration `0008` have no recorded maximum. They count while their marks fit; when the maximum is
+next changed, the one valid until then is recorded on them.
+
+`python -m backend.app.cli check-marks` lists results whose marks do not fit their questions, published ones included.
+It only reads. A published one stays as the student saw it until someone unpublishes it with a reason.
 
 ---
 

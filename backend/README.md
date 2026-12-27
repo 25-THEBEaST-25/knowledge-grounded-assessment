@@ -102,8 +102,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0007 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0008 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -125,6 +125,9 @@ migration's transaction. Its downgrade refuses, changing nothing, while any of t
 `0007` adds what students see and do: `assessments.instructions`, `questions_visible`, `student_uploads_open` (both
 false for every existing assessment) and `uploads_close_at`; the roster table `assessment_students`; and
 `submissions.submitted_by_user_id` (NULL for existing rows). No existing value changes.
+`0008` adds `human_reviews.max_marks` (NULL for existing reviews): the maximum a review was given out of. No existing
+value changes. After upgrading, run `python -m backend.app.cli check-marks` (read-only) to list results whose marks do
+not fit their questions.
 
 ## 6. Start the backend
 
@@ -245,7 +248,7 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/assessments` | List assessments |
 | GET | `/assessments/{id}` | Items (questions, model answers, rubrics, issues) and documents |
 | POST | `/assessments/{id}/documents` | Upload material: form fields `kind`, `file`. 409 for a question paper (or `pyq`) once the assessment is published, and for a rubric once a result is |
-| PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria. 409 for a change to [locked content](../docs/assessment-workflow.md#published-content-is-locked) of a published assessment. Returns `changed`: an unchanged save is not an edit and keeps the approval |
+| PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria. 409 for a change to [locked content](../docs/assessment-workflow.md#published-content-is-locked) of a published assessment. A marked question needs `marks_reason` to change its maximum. Returns `changed`: an unchanged save is not an edit and keeps the approval |
 | POST | `/assessments/{id}/approve` | Approve materials and index them for RAG |
 | POST | `/assessments/{id}/submissions` | Upload an answer sheet: `roll_no`, `student_name`, `file`. If the questions were changed after students had seen them (`questions_changed_since_shown` on the assessment), also `answers_current_questions=true`, else 409 |
 | POST | `/submissions/{id}/process` | OCR and question mapping (`?force=`, `?sync=`); 409 if being evaluated, already processing, or (with `force`) already reviewed |

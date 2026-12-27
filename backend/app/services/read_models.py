@@ -34,6 +34,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "evaluator_confidence": marks["evaluator_confidence"], "overall_confidence": marks["overall_confidence"],
         "confidence_band": band, "ai_marks": marks["ai_marks"], "max_marks": marks["max_marks"],
         "final_marks": marks["final_marks"], "reviewed": marks["reviewed"], "criteria": criteria,
+        "review_outdated": marks["review_outdated"], "ai_marks_before_limit": marks["ai_marks_before_limit"],
         "plan": ({"id": str(plan.id), "type": plan.response_type, "status": plan.status,
                   "tasks": [{"evaluator": t.evaluator, "status": t.status, "reason": t.reason, "attempts": t.attempts,
                              "error": t.error, "started_at": t.started_at, "finished_at": t.finished_at} for t in plan.tasks]}
@@ -46,7 +47,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "accepted_failed_evaluation": bool(reviews) and reviews[-1].action == "ACCEPT" and plan is not None
                                       and plan.status == "FAILED",
         "reviews": [{"reviewer": h.reviewer, "action": h.action, "ai_marks": h.ai_marks, "final_marks": h.final_marks,
-                     "comment": h.comment, "at": h.created_at} for h in reviews],
+                     "max_marks": h.max_marks, "comment": h.comment, "at": h.created_at} for h in reviews],
     }
 
 
@@ -122,7 +123,7 @@ def dashboard(db, assessment: m.Assessment) -> Dict:
             p["responses"] += 1
             plan = db.query(m.EvaluationPlan).filter_by(response_id=r.id, superseded=False).first()
             p["evaluated"] += int(bool(plan and plan.status == "DONE"))
-            reviewed = db.query(m.HumanReview).filter_by(response_id=r.id).count() > 0
+            reviewed = review_service.response_marks(db, r)["reviewed"]
             p["reviewed"] += int(reviewed)
             if r.needs_review or not reviewed:
                 p["needs_review"] += int(not reviewed)
