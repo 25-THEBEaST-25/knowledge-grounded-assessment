@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import {
-  API_URL, approvedAssessment, csrf, evaluatedSubmission, publish, reviewAll, signInFaculty, test, textFile, unique,
+  API_URL, approvedAssessment, auditActions, csrf, evaluatedSubmission, extractedSubmission, publish, reviewAll, signInFaculty, test, textFile, unique,
 } from "./support";
 
 test("published questions are locked on the page and by the server; hiding them allows a correction", async ({ page, request }) => {
@@ -57,4 +57,34 @@ test("a published result locks the questions and the rubric", async ({ page, req
   await expect(page.locator("#file-rubric")).toBeDisabled();
   await page.locator("details summary").first().click();
   await expect(page.getByLabel("Criterion 1 description").first()).toBeDisabled();
+});
+
+test("hiding answered questions does not unlock them, and an unchanged save keeps the approval", async ({ page, request }) => {
+  await signInFaculty(page, "Dr. Answered");
+  const { id } = await approvedAssessment(request);
+  await page.goto(`/faculty/workflow/${id}`);
+  const item = page.locator("details").filter({ hasText: "Q1a" });
+  const students = page.getByTestId("students-card");
+  const showQuestions = students.getByLabel("Show students the approved questions and their marks");
+  const saveSettings = students.getByRole("button", { name: "Save student settings" });
+  const banner = page.getByTestId("content-lock");
+
+  await item.locator("summary").click();
+  const saved = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes("/subquestions/"));
+  await item.getByRole("button", { name: /^Save/ }).click();
+  expect(await (await saved).json()).toEqual({ ok: true, changed: false });
+  await expect(item.getByText("approved", { exact: true })).toBeVisible();
+  expect(await auditActions(request, id)).not.toContain("subquestion.edited");
+
+  await showQuestions.check();
+  await saveSettings.click();
+  await expect(banner).toContainText("stop showing the questions to students");
+  await extractedSubmission(request, id, unique("R"));
+
+  await showQuestions.uncheck();
+  await saveSettings.click();
+  await expect(banner).toContainText("Students have answered them");
+  await expect(item.getByLabel(/^Question/)).toBeDisabled();
+  await expect(page.locator("#file-question_paper")).toBeDisabled();
+  await expect(students.getByLabel("Instructions for students")).toBeDisabled();
 });

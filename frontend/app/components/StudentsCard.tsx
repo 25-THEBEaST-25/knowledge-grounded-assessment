@@ -60,8 +60,9 @@ export function StudentsCard({ assessmentId, owner, lock, onSaved }: {
     finally { setBusy(false); }
   }
 
-  // The instructions are part of what students were shown; hiding the questions in the same save withdraws them.
-  const instructionsLocked = lock.results_published || (lock.questions_shown && draft.questions_visible);
+  // The instructions are part of what students were shown; hiding the questions in the same save withdraws them,
+  // unless students have answered.
+  const instructionsLocked = lock.results_published || lock.answered || (lock.questions_shown && draft.questions_visible);
   const saveSettings = () => run(() => wf.setStudentAccess(assessmentId, {
     instructions: draft.instructions,
     questions_visible: draft.questions_visible,
