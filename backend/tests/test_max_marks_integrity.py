@@ -222,7 +222,8 @@ def test_the_maximum_of_a_published_question_cannot_change(marked):
     assert publish(marked).status_code == 200
     before, shown = everything(), student_result(marked)
     r = edit(marked, max_marks=3, marks_reason=REASON)
-    assert r.status_code == 409 and "The maximum marks of Q1a are part of a published result" in r.json()["detail"]
+    assert r.status_code == 409 and "results are published" in r.json()["detail"]  # content_lock refuses it first
+    assert "the maximum marks of Q1a cannot be changed" in r.json()["detail"]
     assert everything() == before and student_result(marked) == shown
 
 

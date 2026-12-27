@@ -19,7 +19,7 @@ from backend.app.services import submission_service as subs
 from backend.tests.account_helpers import client, csrf, db_engine, fast_hashing, login, make_user  # noqa: F401
 from backend.tests.assessment_helpers import MODEL_ANSWERS, HashEmbedder, png
 from backend.tests.test_assessment_access import build_assessment, world  # noqa: F401
-from backend.tests.test_content_lock import NEW_PAPER, aid, locked, show_questions, stored, upload
+from backend.tests.test_content_lock import NEW_PAPER, aid, locked, show_questions, stored, upload, without_sheets
 from backend.tests.test_student_portal import access
 
 WAITS = 1  # seconds after which a request counts as waiting
@@ -201,7 +201,7 @@ def test_the_same_document_sent_many_times_at_once_is_stored_once(world, pool):
 
 
 def test_different_papers_sent_at_once_get_their_own_versions_and_the_last_one_counts(world, pool):
-    w = world
+    w = without_sheets(world)  # these papers change the maximum marks, which a marked question refuses (max-marks PR)
     texts = [f"Q1(a) Wording {i}? [{i + 1} marks]\n".encode() for i in range(5)]
     for f in [pool.submit(upload, w, "question_paper", t, "alice", f"p{i}.txt") for i, t in enumerate(texts)]:
         assert f.result(SOON).status_code == 201

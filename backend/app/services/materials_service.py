@@ -17,6 +17,7 @@ from backend.app.services.ingestion_service import (
     UnsupportedDocumentError, _extract_marks, _extension, extract_text_from_document,
 )
 from backend.app.services.segmentation_service import segment_answers
+from backend.app.services.visible_text import has_visible_text
 
 logger = logging.getLogger(__name__)
 
@@ -195,7 +196,7 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
         new_max = _paper_marks(db, assessment.id, text)
     if kind in ("question_paper", "model_answer", "pyq"):
         for seg in segment_answers(text).segments:
-            if not seg.text.strip():
+            if not has_visible_text(seg.text):
                 continue
             sq = _get_subq(db, assessment.id, seg.question_id, lock)
             touched.append((sq, _content(sq)))
@@ -312,12 +313,17 @@ def edit_subquestion(db, sq: m.SubQuestion, *, text: Optional[str], max_marks: O
     db.refresh(assessment)
     db.refresh(sq)  # compare with what is stored now, not with what was read before waiting for the row
     before = _content(sq)
+    if model_answer is not None and not has_visible_text(model_answer):
+        if sq.model_answer is not None:
+            raise MaterialError(f"The model answer of {sq.full_id} cannot be empty: answers are marked against it. "
+                                "Nothing was saved.")
+        model_answer = None  # there is none yet, and an empty field does not make one
     if text == before["text"]:
         text = None
     if max_marks == before["max_marks"]:
         max_marks = None
-    if model_answer == before["model_answer"] or (before["model_answer"] is None and not (model_answer or "").strip()):
-        model_answer = None  # unchanged, or the page's empty field of a question without a model answer
+    if model_answer == before["model_answer"]:
+        model_answer = None
     if criteria is not None and _normalized(criteria) == before["criteria"]:
         criteria = None
     if text is None and max_marks is None and model_answer is None and criteria is None:
@@ -360,6 +366,8 @@ def review_status(db, assessment_id) -> List[Dict]:
                 issues.append("QUESTION_TEXT_MISSING")
             if sq.model_answer is None:
                 issues.append("MODEL_ANSWER_MISSING")
+            elif not has_visible_text(sq.model_answer.text):  # saved before empty ones were refused
+                issues.append("MODEL_ANSWER_EMPTY")
             if sq.rubric is None or not sq.rubric.criteria:
                 issues.append("RUBRIC_MISSING")
             elif sq.max_marks is not None and abs(sum(c.max_marks for c in sq.rubric.criteria) - sq.max_marks) > 1e-9:
@@ -391,6 +399,10 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
     content_lock.hold(db, assessment.id)  # no question changes between reading it here and showing it to students
     db.refresh(assessment)  # an edit it waited for returned it to DRAFT; a stale status would leave it there
     rows = review_status(db, assessment.id)
+    empty = [row["full_id"] for row in rows if "MODEL_ANSWER_EMPTY" in row["issues"]]
+    if empty:
+        raise MaterialError(f"The model answer of {', '.join(empty)} is empty. Nothing was approved: write it on the "
+                            "question, then approve again.")
     approved, blocked = 0, []
     for row in rows:
         sq = db.get(m.SubQuestion, uuid.UUID(row["id"]))

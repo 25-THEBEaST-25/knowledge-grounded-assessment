@@ -292,7 +292,8 @@ def test_a_draft_assessment_is_fully_editable(world):
 
 def test_an_approved_but_unpublished_assessment_is_editable(world):
     assert edit(world, text="Clarified wording?").status_code == 200
-    assert upload(world, "question_paper", NEW_PAPER).status_code == 201
+    fresh = without_sheets(world)  # a paper cannot change the maximum marks of a marked question (max-marks PR)
+    assert upload(fresh, "question_paper", NEW_PAPER).status_code == 201
 
 
 # ---------- withdrawing, correcting and publishing again ----------
@@ -302,6 +303,7 @@ def test_a_correction_needs_the_result_unpublished_first(with_result):
     unpublish_result(w)
     assert student_view(w)["results"] == []
     assert edit(w, text="Corrected question?").status_code == 200
+    assert w["alice"].post(f"/assessments/{aid(w)}/approve").status_code == 200  # required since the lost-answer PR
     assert w["alice"].post(f"/submissions/{w['X']['submission']}/publish").status_code == 200
     assert student_view(w)["results"][0]["questions"][0]["question_text"] == "Corrected question?"
     assert graded()["reviews"] == before
