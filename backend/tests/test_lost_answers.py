@@ -99,11 +99,13 @@ def approve(w):
     return r.json()
 
 
-def add_question(w, full_id="Q1c"):
-    """A question that has no model answer yet, so it cannot be approved."""
+def add_question(w, full_id="Q1c", approved=False):
+    """A question that has no model answer yet, so it cannot be approved. `approved` stores it as already approved, for
+    tests that start from a published result, where editing questions may be refused."""
     with new_session() as db:
         q = db.query(m.Question).filter_by(assessment_id=uuid.UUID(aid(w))).first()
-        db.add(m.SubQuestion(question_id=q.id, key=full_id[-1], full_id=full_id, text="Name the HTTPS port.", max_marks=3))
+        db.add(m.SubQuestion(question_id=q.id, key=full_id[-1], full_id=full_id, text="Name the HTTPS port.", max_marks=3,
+                             approved=approved))
         db.commit()
 
 
@@ -583,8 +585,7 @@ def test_a_published_result_is_never_changed_by_a_newly_approved_question(world)
     accept(world, sid)
     assert publish(world, sid).status_code == 200
     seen, before = world["sam"].get("/students/me/results").json(), (stored(sid), result(sid))
-    add_question(world)
-    approve_question_c(world)
+    add_question(world, approved=True)
     ocr = use_ocr(HookedOCR(SHEET_WITH_C))
 
     for params in ({}, {"force": "true"}):
@@ -602,8 +603,7 @@ def test_the_dashboard_and_the_command_name_sheets_with_missing_answers(world, c
     publish(world, sid)
     assert cli.main(["check-answers"]) == 0
     assert "0 of 2 sheets" in capsys.readouterr().out
-    add_question(world)
-    approve_question_c(world)
+    add_question(world, approved=True)
     before = stored(sid), result(sid)
 
     assert cli.main(["check-answers"]) == 0
