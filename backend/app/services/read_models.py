@@ -84,7 +84,7 @@ def submission_view(db, sub: m.Submission, include_responses: bool = True) -> Di
     res = db.query(m.AssessmentResult).filter_by(submission_id=sub.id).first()
     out = {"id": str(sub.id), "assessment_id": str(sub.assessment_id), "student": {"roll_no": st.roll_no, "name": st.name},
            "filename": sub.filename, "status": sub.status, "error": sub.error, "ocr_confidence": sub.ocr_confidence,
-           "ocr_review_confirmed": bool(sub.ocr_review_confirmed),
+           "ocr_review_confirmed": bool(sub.ocr_review_confirmed), "missing_answers": _missing_answers(db, sub),
            "result": ({"ai_total": res.ai_total, "final_total": res.final_total, "max_total": res.max_total, "status": res.status,
                        "overall_confidence": res.overall_confidence, "review_required": res.review_required,
                        "flags": res.flags, "published": res.published} if res else None)}
@@ -92,6 +92,11 @@ def submission_view(db, sub: m.Submission, include_responses: bool = True) -> Di
         rs = db.query(m.StudentResponse).filter_by(submission_id=sub.id).all()
         out["responses"] = sorted((response_view(db, r) for r in rs), key=lambda x: x["subquestion"])
     return out
+
+
+def _missing_answers(db, sub: m.Submission) -> List[str]:
+    """Approved questions whose answer was never read from an already extracted sheet."""
+    return [] if sub.status in ("UPLOADED", "PROCESSING", "FAILED") else review_service.missing_answers(db, sub.id)
 
 
 def dashboard(db, assessment: m.Assessment) -> Dict:
@@ -127,7 +132,8 @@ def dashboard(db, assessment: m.Assessment) -> Dict:
     docs = [{"kind": d.kind, "filename": d.filename, "approved": d.approved, "index_status": d.index_status, "version": d.version}
             for d in db.query(m.Document).filter_by(assessment_id=assessment.id)]
     submissions = [{"id": str(s.id), "roll_no": db.get(m.Student, s.student_id).roll_no, "name": db.get(m.Student, s.student_id).name,
-                    "filename": s.filename, "status": s.status, "error": s.error} for s in subs]
+                    "filename": s.filename, "status": s.status, "error": s.error,
+                    "missing_answers": _missing_answers(db, s)} for s in subs]
     return {"submissions": submissions, "assessment": {"id": str(assessment.id), "title": assessment.title, "status": assessment.status,
                            "is_demo": assessment.is_demo, "subject": assessment.subject.name},
             "documents": docs, "submissions_by_status": by_status, "question_progress": progress,

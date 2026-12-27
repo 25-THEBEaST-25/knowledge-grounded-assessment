@@ -72,7 +72,9 @@ export interface AssessmentRow {
 export interface Dashboard {
   assessment: { id: string; title: string; status: string; subject: string; is_demo: boolean };
   documents: DocRow[];
-  submissions: { id: string; roll_no: string; name: string; filename: string; status: string; error: string | null }[];
+  submissions: { id: string; roll_no: string; name: string; filename: string; status: string; error: string | null;
+    /** Approved questions whose answer was never read from the sheet, e.g. approved after it was read. */
+    missing_answers: string[] }[];
   submissions_by_status: Record<string, number>;
   question_progress: Record<string, { responses: number; evaluated: number; reviewed: number; needs_review: number }>;
   review_queue: { response_id: string; submission_id: string; roll_no: string; subquestion: string; reasons: string[] }[];
@@ -105,6 +107,7 @@ export interface SubmissionView {
   ocr_confidence: number | null;
   /** False after any OCR text correction: faculty must confirm again before evaluation. */
   ocr_review_confirmed: boolean;
+  missing_answers: string[];
   result: { ai_total: number | null; final_total: number | null; max_total: number; status: string; overall_confidence: number; review_required: boolean; flags: string[]; published: boolean } | null;
   responses: ResponseView[];
 }

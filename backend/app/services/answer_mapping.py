@@ -37,7 +37,7 @@ class MappedAnswer:
 
 
 class AnswerSheetMapper:
-    """Accumulates answers page by page, so a long PDF never holds every page's OCR at once."""
+    """Accumulates answers page by page, in page order."""
 
     def __init__(self, expected_question_ids: Optional[Sequence[str]]):
         self._expected = list(expected_question_ids or [])

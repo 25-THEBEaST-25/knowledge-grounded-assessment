@@ -52,8 +52,13 @@ def upload_my_sheet(assessment_id: str, bg: BackgroundTasks, file: UploadFile = 
             raise HTTPException(422, str(exc))
         except portal.AlreadySubmitted as exc:
             raise HTTPException(409, str(exc))
-        claimed = subs.claim_processing(db, uuid.UUID(out["submission_id"]))
-        db.commit()
+        db.commit()  # the student's sheet is safe before anything else can be refused
+        try:
+            claimed = subs.claim_processing(db, uuid.UUID(out["submission_id"]))
+            db.commit()
+        except subs.SubmissionBusyError:  # e.g. a question was edited just now: faculty process the sheet later
+            db.rollback()
+            claimed = False
     if claimed:
         bg.add_task(_bg_process_and_evaluate, uuid.UUID(out["submission_id"]), who.actor, False)
     return {"submission_id": out["submission_id"], "status": "Received"}

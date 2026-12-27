@@ -546,6 +546,12 @@ export default function AssessmentHub({
                       {submission.error}
                     </p>
                   )}
+                  {submission.missing_answers.length > 0 && (
+                    <p className="mt-1 text-xs text-amber-800">
+                      Never read from this sheet: {submission.missing_answers.join(", ")}. Reading adds only the
+                      missing answers; the others, their marks and reviews stay as they are.
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -584,6 +590,18 @@ export default function AssessmentHub({
                         Retry
                       </button>
                     )}
+
+                  {submission.missing_answers.length > 0 && !ACTIVE.includes(submission.status) && (
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                      onClick={() => act("read-missing", () => wf.process(submission.id))}
+                    >
+                      <RefreshCw size={12} />
+                      Read missing answers
+                    </button>
+                  )}
 
                   {submission.status === "NEEDS_REVIEW" && (
                     <button

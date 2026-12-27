@@ -123,13 +123,17 @@ Implemented in `submission_service.process_submission`, using `ocr_service` (Pad
 `segmentation_service` and `pipeline_service.build_answer_evidence`.
 
 1. The stored file is read first. If it is missing or its path is invalid, the submission becomes `FAILED`
-   with a recovery message **before** any existing extraction is deleted.
+   with a recovery message. The whole sheet is read before any stored answer is touched.
 2. PDF pages are rendered to images (pypdfium2); an image file is one page.
 3. Each page is OCR'd. Preprocessing (upscale, autocontrast, optional denoise) applies only to the copy given
    to the OCR engine. Lines are sorted into reading order, and results are cached by image hash.
-4. The page text is segmented against the **approved** subquestion IDs, giving a mapping confidence per segment.
+4. The page text is segmented at the markers of **every** subquestion of the assessment, giving a mapping confidence
+   per segment. Text under the marker of an unapproved question is therefore never added to its neighbour; it gets no
+   answer row and no marks, and the audit entry `submission.extracted` names it in `not_approved`.
 5. Per-answer OCR confidence and the answer's bounding box are computed.
-6. One `student_responses` row is written per approved subquestion:
+6. The answers are stored in one short transaction that holds the submission and the assessment, for the questions
+   approved at that moment. If the approval was withdrawn meanwhile, nothing is stored and the sheet becomes `FAILED`
+   ("waiting for approval"). One `student_responses` row is written per approved subquestion:
 
 | Field | Value |
 | --- | --- |
@@ -144,12 +148,14 @@ Implemented in `submission_service.process_submission`, using `ocr_service` (Pad
 | `ANSWER_NOT_FOUND` | No text mapped to the subquestion | — |
 | `LOW_OCR_CONFIDENCE` | `ocr_confidence < CONF_OCR_FLAG` | 0.80 |
 | `UNCERTAIN_QUESTION_MAPPING` | `mapping_confidence < CONF_REVIEW_RECOMMENDED` | 0.75 |
+| `EARLIER_ANSWER_KEPT` | Another reading found no text for an answer that was already stored | — |
+| `SHEET_READS_DIFFERENTLY` | Another reading differs from the stored answer that was kept | — |
 
 **Missing question markers.** Answers are split at markers such as `Q1(b)`. If a marker is not read (faint
 ink, an OCR error, or a student who left it out), that answer's text stays inside the answer before it and the
 subquestion is reported `ANSWER_NOT_FOUND`. The extracted text cannot show whether the student skipped the
 question or the marker was lost, or where the absorbed answer starts, so nothing is moved or guessed. Instead,
-when any approved subquestion is not found anywhere on the sheet, every detected answer on that sheet has its
+when any subquestion of the assessment is not found anywhere on the sheet, every detected answer on that sheet has its
 `mapping_confidence` capped at 0.5 and is flagged `UNCERTAIN_QUESTION_MAPPING`. Marks are not affected. A
 genuinely skipped question therefore also flags the other answers for review: the cost of never presenting a
 possibly merged answer as a confident match (`answer_mapping.AnswerSheetMapper`).
@@ -158,10 +164,22 @@ Low confidence is **flagged, never penalised**: it routes the answer to review. 
 mandatory for the whole submission, every extracted answer is seen by faculty before evaluation regardless
 of its confidence. Reprocessing is refused once any faculty review exists for the submission: the API answers
 `409` with an explanation before any background work starts, and the existing answers, reviews and marks are kept.
-A forced reprocess of an unreviewed submission replaces its extracted answers and resets OCR confirmation, so the
-new text must be confirmed again before evaluation. The old answers are deleted before OCR runs. If that OCR then
-fails (OCR unavailable, invalid image), the submission becomes `FAILED` **without** its previous answers, plans or
-proposed marks; **Retry** extracts the sheet again (see Known limitations). Processing is refused with `409` while
+
+**What another reading may change.** A stored answer is never lost because a sheet is read again:
+
+- *Processing without `force`* skips a sheet that has a row for every approved question. If a question was approved
+  after the sheet was read, only its answer is added (**Read missing answers** on the assessment page); this also works
+  after reviews. Existing answers, evaluations, marks and reviews stay as they are, and the total covers the new
+  question once it is reviewed. A published result must be unpublished first.
+- *Retry of a `FAILED` sheet*, forced or not, does the same: it keeps what is stored and adds what is missing.
+- *A forced reprocess* of an unreviewed sheet also replaces answers, but never a faculty correction, and never an
+  answer for which the new reading finds no text (`EARLIER_ANSWER_KEPT`). The replaced text and proposed marks are
+  kept in the audit entry `submission.answers_replaced`.
+- An empty answer that nobody corrected or reviewed is filled in when a reading finds its text.
+
+Every new reading resets OCR confirmation. A reading that fails or is interrupted changes no stored answer. Sheets that
+lost an answer before this rule existed can be listed, without changing anything, with
+`python -m backend.app.cli check-answers`. Processing is refused with `409` while
 the submission is being evaluated or is already being processed. While it is `PROCESSING`, reviews, text corrections and OCR confirmation
 are refused with `409` because the answers they would change are about to be replaced.
 
@@ -355,13 +373,15 @@ upload a replacement. Roster changes and setting changes are audited (`roster.ad
 | Upload rejected (wrong type, content mismatch, empty, too large, not approved yet) | HTTP 422 with a reason; nothing stored | Fix the file or approve materials first |
 | Reference document unreadable at approval | HTTP 422; nothing approved, nothing indexed | Re-upload the document, or ensure OCR is available for scanned PDFs |
 | Rubric replacement after grading | HTTP 409; grades and reviews preserved | Adjust marks through faculty review |
-| OCR engine not installed, invalid image | Submission `FAILED` with the error. On a forced reprocess the previously extracted answers (and their plans and proposed marks) are already deleted and stay unavailable | Fix the cause, then **Retry** (`POST /submissions/{id}/process`; a `FAILED` sheet is re-extracted without `force`) |
+| OCR engine not installed, invalid image | Submission `FAILED` with the error. Every stored answer, evaluation, mark and review is kept | Fix the cause, then **Retry** (`POST /submissions/{id}/process`), which keeps the stored answers and adds missing ones |
+| Processing requested while the materials wait for (re-)approval | HTTP 409 "waiting for approval"; the sheet and its answers are untouched. A student's upload is still received and stays `UPLOADED` | Approve the assessment, then process the sheet |
+| Publishing while an approved question was never read from the sheet, or an answered question is no longer approved | HTTP 409 naming the question; nothing is published | **Read missing answers** and review them, or approve the assessment; then publish |
 | Stored answer sheet missing from disk | Submission `FAILED`: "Answer sheet file is missing from storage..." | Re-upload the identical file for the same roll (restores it), then **Retry** |
 | Unexpected error during background processing | Logged; the transaction is rolled back and the submission set from `PROCESSING` to `FAILED` | **Retry** |
 | Processing (forced or not) requested while the submission is `EVALUATING` | HTTP 409: "Not processed: this submission is being evaluated right now... Nothing was changed..."; nothing is scheduled | Wait until the status leaves `EVALUATING`, check the results, then reprocess with `force` if the sheet really must be extracted again |
 | Processing requested while the sheet is already `PROCESSING` | HTTP 409: "This answer sheet is already being processed..."; nothing new is started | Wait for processing to finish, then review and confirm the extracted answers |
 | Review, text correction, OCR confirmation or evaluation while the sheet is `PROCESSING` | HTTP 409; nothing is saved or scheduled | Wait for processing to finish; then confirm, evaluate and review the new answers |
-| Server restarted during processing | At the next start, submissions left `PROCESSING` are set to `FAILED` ("interrupted", audit `submission.processing_interrupted`). Processing commits only when it finishes, so a crash rolls back its deletions and the previous answers are kept. This holds only with a single worker (see Known limitations) | **Retry** |
+| Server restarted during processing | At the next start, submissions left `PROCESSING` are set to `FAILED` ("interrupted", audit `submission.processing_interrupted`). Processing commits only when it finishes, so the previous answers are kept. This holds only with a single worker (see Known limitations) | **Retry** |
 | Wrong OCR text | Correction saved; OCR confirmation reset; review page shows the confirmation banner | Click **Confirm OCR & evaluate**; only the corrected answers are re-evaluated |
 | Evaluation requested on unconfirmed or unextracted OCR | HTTP 422 with the reason; nothing is evaluated | Confirm the OCR (or process the sheet) first |
 | Text correction (or OCR confirmation) while the submission is `EVALUATING` | HTTP 409: "This answer was not changed: the submission is being evaluated right now..."; nothing is saved | Wait until the status leaves `EVALUATING`, then save the correction again, re-confirm and evaluate |
@@ -470,8 +490,9 @@ student/document text is delimited as untrusted data.
 - Accounts are invite-only and codes are handed over by hand; there is no SSO or email delivery.
 - Page images are shown unannotated; bbox regions are stored but not overlaid.
 - Technical debt: `GET /assessments/{id}/audit` scopes rows by resolving the assessment's current entities, because
-  `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission deletes its old
-  `student_responses` (and their evaluation plans); their audit rows stay in the database but no longer appear in
+  `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission replaces its uncorrected
+  `student_responses` (and their evaluation plans; the replaced text and proposed marks go to the audit log); their
+  own audit rows stay in the database but no longer appear in
   that assessment's audit view. Fix later with an `assessment_id` column plus a backfill migration.
 - Tests use fakes for Gemini/OCR/embeddings and SQLite; the CI `migrations` job exercises real PostgreSQL DDL,
   and the CI `backend` job runs the evaluation/processing/correction/review concurrency tests against a real PostgreSQL service
@@ -495,9 +516,6 @@ student/document text is delimited as untrusted data.
   corrections and reprocessing are no longer refused for the rest of that run. For processing, the sheet shows
   `FAILED` with an "interrupted ... answers were kept" message while its answers are in fact being replaced, and a
   **Retry** starts a second extraction that conflicts with the first (one of them fails on the unique constraint).
-- Forced reprocessing is not atomic with respect to the old answers: they are deleted before OCR runs, so a failed
-  forced OCR leaves the submission `FAILED` with its previously extracted answers, plans and proposed marks gone
-  (faculty reviews are never at risk: reprocessing is refused once any answer is reviewed). Retry re-extracts it.
 - Correcting text after every answer has been reviewed resets OCR confirmation, but a `FINAL` submission cannot be
   re-confirmed or re-evaluated; the review page says so, and marks are adjusted with **Modify**.
 - While a submission is `EVALUATING`, text corrections, OCR confirmation, further evaluation requests and processing
