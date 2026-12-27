@@ -13,6 +13,7 @@ from backend.app.db import models as m
 from backend.app.services import audit, evaluation_service, policy, rag_service, text_evaluator
 from backend.app.services.assessment_engine import CriterionSpec, EvidenceItem, score_response
 from backend.app.services.evaluation_service import GeminiUnavailableError
+from backend.app.services.visible_text import has_visible_text
 
 logger = logging.getLogger(__name__)
 
@@ -93,13 +94,15 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
         hard_flags.append("RUBRIC_MISSING")
     if not (ma and ma.approved):
         hard_flags.append("MODEL_ANSWER_NOT_APPROVED")
+    elif not has_visible_text(ma.text):
+        hard_flags.append("MODEL_ANSWER_EMPTY")
     if not resp.detected or not resp.text.strip():
         hard_flags.append("ANSWER_NOT_FOUND")
 
     plan = create_plan(db, resp, sq)
     audit.log(db, actor, "plan.created", "evaluation_plan", plan.id, {"type": plan.response_type})
 
-    if "RUBRIC_MISSING" in hard_flags or "MODEL_ANSWER_NOT_APPROVED" in hard_flags or "ANSWER_NOT_FOUND" in hard_flags:
+    if hard_flags:  # nothing to mark, or nothing to mark it against: no evaluator runs and no marks are proposed
         plan.status = "FAILED"
         for t in plan.tasks:
             if t.status == "PENDING":
