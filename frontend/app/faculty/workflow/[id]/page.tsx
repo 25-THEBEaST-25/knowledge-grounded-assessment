@@ -49,6 +49,8 @@ interface ItemProps {
 function ItemFields({ id, item, onSaved }: ItemProps) {
   const [text, setText] = useState(item.text);
   const [marks, setMarks] = useState(item.max_marks?.toString() ?? "");
+  const [marksReason, setMarksReason] = useState("");
+  const needsReason = item.marked && marks.trim() !== "" && Number(marks) !== item.max_marks;
   const [answer, setAnswer] = useState(item.model_answer ?? "");
   const [crit, setCrit] = useState<Criterion[]>(item.rubric ?? []);
   const [err, setErr] = useState("");
@@ -61,7 +63,9 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
         text,
         model_answer: answer,
         ...(marks.trim() ? { max_marks: Number(marks) } : {}),
-        ...(crit.length ? { criteria: crit } : {}),
+        ...(needsReason ? { marks_reason: marksReason } : {}),
+        // Only a changed rubric: the server refuses to replace one that graded answers use, even by the same one.
+        ...(crit.length && JSON.stringify(crit) !== JSON.stringify(item.rubric) ? { criteria: crit } : {}),
       });
       setErr("");
       onSaved();
@@ -97,6 +101,23 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
           onChange={(e) => setMarks(e.target.value)}
         />
       </label>
+
+      {needsReason && (
+        <label className="block rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-950">
+          Reason for changing the maximum marks
+          <span className="mt-1 block font-normal">
+            Answers to this question are already marked. After this change they must be reviewed again before a result
+            can be published. Earlier marks stay in the history.
+          </span>
+          <input
+            type="text"
+            maxLength={500}
+            className={`${inputClass} mt-2`}
+            value={marksReason}
+            onChange={(e) => setMarksReason(e.target.value)}
+          />
+        </label>
+      )}
 
       <label className="block text-sm font-medium text-slate-700">
         Model answer
@@ -179,7 +200,7 @@ function ItemFields({ id, item, onSaved }: ItemProps) {
 
       <button
         type="button"
-        disabled={saving}
+        disabled={saving || (needsReason && !marksReason.trim())}
         onClick={save}
         className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
       >

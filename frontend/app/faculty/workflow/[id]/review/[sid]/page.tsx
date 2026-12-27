@@ -127,6 +127,7 @@ function ResponsePanel({
       await wf.review(r.id, {
         action,
         comment,
+        max_marks: r.max_marks, // what this page shows: the server refuses marks decided out of another maximum
         ...(action !== "ACCEPT" ? { final_marks: Number(marks) } : {}),
       });
       setComment("");
@@ -338,6 +339,19 @@ function ResponsePanel({
               ) : (
                 <p className="text-base font-semibold text-slate-950" data-testid="no-ai-marks">
                   No AI marks{failed ? ": the AI evaluation failed" : " yet"} (out of {r.max_marks})
+                </p>
+              )}
+              {r.ai_marks_before_limit !== null && (
+                <p data-testid="ai-marks-limited" className="mt-1 text-sm leading-6 text-amber-900">
+                  The criteria add up to {r.ai_marks_before_limit}, more than the question&apos;s {r.max_marks} marks, so the
+                  AI proposal is limited to {r.ai_marks}. Check that this is right.
+                </p>
+              )}
+              {r.review_outdated && (
+                <p role="alert" data-testid="review-outdated" className="mt-1 text-sm leading-6 text-rose-900">
+                  Review this answer again. It was given {r.review_outdated.final_marks}
+                  {r.review_outdated.max_marks === null ? " marks" : ` out of ${r.review_outdated.max_marks}`}, and the
+                  question is now out of {r.max_marks}. The earlier review is kept in the history but no longer counts.
                 </p>
               )}
               {r.accepted_failed_evaluation && (

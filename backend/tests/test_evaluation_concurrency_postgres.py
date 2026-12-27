@@ -291,3 +291,96 @@ def test_correction_racing_an_uncommitted_process_claim_waits_then_is_refused(pg
                 lambda db: subs.correct_response_text(db, rid, CORRECTED, actor="Dr. Rao"))
     assert isinstance(out.get("error"), subs.ProcessingInProgressError), out
     assert _text(rid) != CORRECTED
+
+
+# ---------- changing the maximum marks of a question that is being reviewed or published ----------
+def _marked(c, accept=("Q1a", "Q1b")):
+    sid, rid = _confirmed(c)
+    assert c.post(f"/submissions/{sid}/evaluate", params={"sync": "true"}, headers=F).status_code == 202
+    ids = {r["subquestion"]: uuid.UUID(r["id"]) for r in c.get(f"/submissions/{sid}", headers=F).json()["responses"]}
+    with new_session() as db:
+        for full_id in accept:
+            review_service.record_review(db, ids[full_id], reviewer="Dr. Rao", action="ACCEPT", final_marks=None)
+        db.commit()
+        return sid, rid, db.get(m.StudentResponse, rid).subquestion_id
+
+
+def _lower(db, sqid):
+    review_service.change_max_marks(db, db.get(m.SubQuestion, sqid), 3, reason="Typing error", actor="Dr. Rao")
+
+
+def _run(fn):
+    def body():
+        with new_session() as db:
+            fn(db)
+            db.commit()
+    return _in_thread(body)
+
+
+def test_a_new_maximum_waits_for_a_review_in_progress_and_then_outdates_it(pg):
+    """Without the submission row, the change would not see the uncommitted review and leave 4 out of 3 in force."""
+    sid, rid, sqid = _marked(pg, accept=("Q1b",))
+    reviewer = new_session()
+    review_service.record_review(reviewer, rid, reviewer="Dr. Rao", action="ACCEPT", final_marks=None)
+    t, out = _run(lambda db: _lower(db, sqid))
+    t.join(BLOCKED)
+    assert t.is_alive(), "the change must wait for the review"
+    reviewer.commit()
+    reviewer.close()
+    t.join(10)
+    assert "error" not in out, out
+    with new_session() as db:
+        marks = review_service.response_marks(db, db.get(m.StudentResponse, rid))
+        assert marks["review_outdated"] == {"final_marks": 4, "max_marks": 4} and marks["max_marks"] == 3
+        res = db.query(m.AssessmentResult).filter_by(submission_id=sid).one()
+        assert (res.status, res.final_total, res.max_total) == ("UNDER_REVIEW", None, 5)
+
+
+def test_a_review_waits_for_a_new_maximum_in_progress_and_is_then_refused(pg):
+    sid, rid, sqid = _marked(pg, accept=("Q1b",))
+    editor = new_session()
+    _lower(editor, sqid)
+    t, out = _run(lambda db: review_service.record_review(db, rid, reviewer="Dr. Rao", action="ACCEPT", final_marks=None))
+    t.join(BLOCKED)
+    assert t.is_alive(), "the review must wait for the change"
+    editor.commit()
+    editor.close()
+    t.join(10)
+    assert isinstance(out.get("error"), review_service.ReviewConflictError) and "out of 3" in str(out["error"])
+    with new_session() as db:
+        assert db.query(m.HumanReview).filter_by(response_id=rid).count() == 0
+
+
+@pytest.mark.parametrize("first", ["publish", "change"])
+def test_a_new_maximum_and_a_publication_never_both_succeed(pg, first):
+    sid, rid, sqid = _marked(pg)
+    steps = {"publish": lambda db: review_service.publish_result(db, sid, reviewer="Dr. Rao"),
+             "change": lambda db: _lower(db, sqid)}
+    winner = new_session()
+    steps[first](winner)
+    t, out = _run(steps["change" if first == "publish" else "publish"])
+    t.join(BLOCKED)
+    assert t.is_alive(), "the second must wait for the first"
+    winner.commit()
+    winner.close()
+    t.join(10)
+    assert isinstance(out.get("error"), (review_service.ReviewConflictError, review_service.ReviewError)), out
+    with new_session() as db:
+        res = db.query(m.AssessmentResult).filter_by(submission_id=sid).one()
+        assert (res.published, db.get(m.SubQuestion, sqid).max_marks) == ((True, 4) if first == "publish" else (False, 3))
+        assert res.max_total == (6 if first == "publish" else 5)
+
+
+def test_two_changes_of_a_maximum_at_once_run_one_after_the_other(pg):
+    sid, rid, sqid = _marked(pg)
+    runs = [_run(lambda db, v=v: review_service.change_max_marks(db, db.get(m.SubQuestion, sqid), v, reason="r", actor="Dr. Rao"))
+            for v in (3, 5, 2)]
+    for t, _ in runs:
+        t.join(15)
+    assert all("error" not in out for _, out in runs), [o for _, o in runs]
+    with new_session() as db:
+        rows = [a.payload for a in db.query(m.AuditLog).filter_by(action="subquestion.max_marks_changed").order_by(m.AuditLog.created_at)]
+        chain = [rows[0]["from"]] + [r["to"] for r in rows]
+        assert [r["from"] for r in rows] == chain[:-1] and chain[0] == 4  # each started from what the previous one left
+        assert db.get(m.SubQuestion, sqid).max_marks == chain[-1]
+        assert db.query(m.HumanReview).filter_by(response_id=rid).one().max_marks == 4

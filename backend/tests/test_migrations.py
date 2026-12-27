@@ -390,3 +390,30 @@ def test_0007_downgrade_restores_the_0006_data_and_schema_exactly(db_url):
     alembic("downgrade", "0006")
     assert version(db_url) == "0006"
     assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0008: the maximum a review was given out of ----------
+def test_0008_keeps_every_existing_value_and_guesses_no_maximum(db_url):
+    alembic("upgrade", "0007")
+    seed(db_url)
+    before = snapshot(db_url)
+    alembic("upgrade", "0008")
+    assert version(db_url) == "0008"
+    engine = sa.create_engine(db_url)
+    keep = {t: [c["name"] for c in sa.inspect(engine).get_columns(t) if (t, c["name"]) != ("human_reviews", "max_marks")]
+            for t in before}
+    assert snapshot(db_url, keep) == before
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT max_marks FROM human_reviews")).all()
+        assert rows and all(tuple(r) == (None,) for r in rows)
+    engine.dispose()
+
+
+def test_0008_downgrade_restores_the_0007_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0007")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0008")
+    alembic("downgrade", "0007")
+    assert version(db_url) == "0007"
+    assert snapshot(db_url) == before and schema(db_url) == shape
