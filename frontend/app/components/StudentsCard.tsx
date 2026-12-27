@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, UserPlus } from "lucide-react";
 import { Card, CardBody, CardHeader } from "./ui/Card";
+import { InstructionHistory } from "./InstructionHistory";
 import { OneTimeCode } from "./OneTimeCode";
 import { accounts, type Delivery } from "../lib/session";
 import { wf, type ContentLock, type RosterRow, type StudentAccess } from "../lib/workflowApi";
@@ -42,13 +43,17 @@ function ReasonField({ label, value, onChange }: { label: string; value: string;
 
 /** The students of one assessment: who is on the roster, what they see, and whether they may upload. Owners change
  * these; graders see them. The server checks every change again. */
-export function StudentsCard({ assessmentId, owner, lock, uploads, onSaved }: {
-  assessmentId: string; owner: boolean; lock: ContentLock; uploads: StudentAccess["uploads"]; onSaved: () => void;
+export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onSaved }: {
+  assessmentId: string; owner: boolean; lock: ContentLock;
+  /** Students have submitted under the instructions. */
+  answered: boolean;
+  uploads: StudentAccess["uploads"]; onSaved: () => void;
 }) {
   const [rows, setRows] = useState<RosterRow[] | null>(null);
   const [settings, setSettings] = useState<StudentAccess | null>(null);
   const [draft, setDraft] = useState({ instructions: "", questions_visible: false, student_uploads_open: false, close: "" });
   const [hideReason, setHideReason] = useState("");
+  const [correction, setCorrection] = useState<{ text: string; reason: string } | null>(null);
   const [removal, setRemoval] = useState<{ roll: string; reason: string } | null>(null);
   const [entries, setEntries] = useState("");
   const [error, setError] = useState("");
@@ -87,7 +92,7 @@ export function StudentsCard({ assessmentId, owner, lock, uploads, onSaved }: {
 
   // The instructions are part of what students were shown; hiding the questions in the same save withdraws them,
   // unless students have answered.
-  const instructionsLocked = lock.results_published || lock.answered || (lock.questions_shown && draft.questions_visible);
+  const instructionsLocked = lock.results_published || lock.answered || answered || (lock.questions_shown && draft.questions_visible);
   const hiding = lock.questions_shown && !!settings?.questions_visible && !draft.questions_visible;
   // Only what was changed here: a page opened earlier must not write back a setting that has changed since.
   const saveSettings = () => settings && run(() => wf.setStudentAccess(assessmentId, {
@@ -140,6 +145,33 @@ export function StudentsCard({ assessmentId, owner, lock, uploads, onSaved }: {
                   <textarea className={input} rows={3} maxLength={5000} value={draft.instructions} disabled={instructionsLocked}
                     onChange={(e) => setDraft({ ...draft, instructions: e.target.value })} />
                 </label>
+                {owner && instructionsLocked && !lock.results_published && !correction && (
+                  <p className="text-xs text-slate-600">
+                    {answered || lock.answered ? "Locked: students have answered under them. " : "Locked while students see the questions. "}
+                    <button type="button" className="font-medium text-indigo-700 underline"
+                      onClick={() => setCorrection({ text: settings.instructions, reason: "" })}>Correct the instructions</button>
+                  </p>
+                )}
+                {correction && (
+                  <div role="group" aria-label="Correct the instructions" className="space-y-2 rounded-lg bg-slate-50 p-3">
+                    <p className="text-xs text-slate-700">Every student is told and reads both texts. Answer sheets and marks stay as
+                      they are; each sheet keeps the instructions it was written for.</p>
+                    <label className="block text-xs font-medium text-slate-600">Corrected instructions
+                      <textarea className={input} rows={3} maxLength={5000} value={correction.text}
+                        onChange={(e) => setCorrection({ ...correction, text: e.target.value })} />
+                    </label>
+                    <ReasonField label="Reason for the correction" value={correction.reason}
+                      onChange={(reason) => setCorrection({ ...correction, reason })} />
+                    <span className="flex gap-2">
+                      <button type="button" className={small}
+                        disabled={!correction.reason.trim() || !correction.text.trim() || correction.text.trim() === settings.instructions}
+                        onClick={() => void run(() => wf.correctInstructions(assessmentId, correction.text, correction.reason)
+                          .then(() => { setCorrection(null); onSaved(); }), "The instructions were corrected and the students told.")}>
+                        Save the correction</button>
+                      <button type="button" className={small} onClick={() => setCorrection(null)}>Cancel</button>
+                    </span>
+                  </div>
+                )}
                 <label className="flex items-center gap-2 text-sm text-slate-700">
                   <input type="checkbox" checked={draft.questions_visible}
                     onChange={(e) => setDraft({ ...draft, questions_visible: e.target.checked })} />
@@ -159,6 +191,7 @@ export function StudentsCard({ assessmentId, owner, lock, uploads, onSaved }: {
                 {owner && <button type="button" className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                   disabled={hiding && !hideReason.trim()} onClick={() => void saveSettings()}>Save student settings</button>}
               </fieldset>
+              <div className="mt-3"><InstructionHistory assessmentId={assessmentId} refresh={settings} /></div>
             </section>
 
             <section aria-label="Roster">

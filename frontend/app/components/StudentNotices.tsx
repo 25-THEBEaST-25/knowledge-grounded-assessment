@@ -8,6 +8,8 @@ function describe(n: StudentNotice): string {
     case "questions_hidden":
       return "Your faculty has hidden the questions you could see. Answer sheets, marks and results you already have are not affected."
         + (n.details.deadline_moves ? " Your deadline will be moved by the time they are hidden." : "");
+    case "instructions_corrected":
+      return "Your faculty has corrected the instructions. An answer sheet you have already submitted is kept as it is.";
     case "uploads_paused":
       return "Uploads are paused while your faculty updates the marking material. An answer sheet you have already submitted is safe."
         + (n.details.deadline ? " Your deadline will be moved by the time lost." : "");
@@ -34,6 +36,12 @@ export function StudentNotices({ notices, withTitle = true }: { notices: Student
             <li key={n.id} className="py-3">
               {withTitle && <p className="font-medium text-slate-800">{n.assessment}</p>}
               <p className="text-slate-700">{describe(n)}</p>
+              {n.kind === "instructions_corrected" && (
+                <dl className="mt-1 space-y-1 break-words text-slate-700">
+                  <div><dt className="inline font-semibold">Before: </dt><dd className="inline whitespace-pre-line">{n.details.from || "No instructions"}</dd></div>
+                  <div><dt className="inline font-semibold">Now: </dt><dd className="inline whitespace-pre-line">{n.details.to}</dd></div>
+                </dl>
+              )}
               {n.reason && <p className="mt-1 whitespace-pre-line break-words text-slate-700"><b>Reason:</b> {n.reason}</p>}
               <p className="mt-1 text-xs text-slate-500">{new Date(n.at).toLocaleString()}</p>
             </li>

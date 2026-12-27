@@ -523,3 +523,30 @@ def test_0010_downgrade_restores_the_0009_data_and_schema_exactly(db_url):
     alembic("downgrade", "0009")
     assert version(db_url) == "0009"
     assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0011: what each sheet was uploaded for ----------
+def test_0011_keeps_every_existing_value_and_guesses_no_task(db_url):
+    alembic("upgrade", "0010")
+    seed(db_url)
+    before = snapshot(db_url)
+    alembic("upgrade", "0011")
+    assert version(db_url) == "0011"
+    engine = sa.create_engine(db_url)
+    keep = {t: [c["name"] for c in sa.inspect(engine).get_columns(t) if (t, c["name"]) != ("submissions", "task")]
+            for t in before}
+    assert snapshot(db_url, keep) == before
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT task FROM submissions")).all()
+    engine.dispose()
+    assert rows and all(tuple(r) == (None,) for r in rows)
+
+
+def test_0011_downgrade_restores_the_0010_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0010")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0011")
+    alembic("downgrade", "0010")
+    assert version(db_url) == "0010"
+    assert snapshot(db_url) == before and schema(db_url) == shape

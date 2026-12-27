@@ -254,6 +254,8 @@ class Submission(_Row, Base):
     ocr_review_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # The account that uploaded the sheet (0007); NULL for older rows. NO ACTION, as in 0005: see its docstring.
     submitted_by_user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)
+    # The questions and instructions it was uploaded for (0011), never changed; NULL for older rows: instructions.task_now.
+    task: Mapped[dict | None] = mapped_column(NullableJson, nullable=True)
 
 
 class StudentResponse(_Row, Base):

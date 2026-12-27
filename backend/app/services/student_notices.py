@@ -18,6 +18,7 @@ QUESTIONS_HIDDEN = "questions_hidden"
 REMOVED = "removed"
 UPLOADS_PAUSED = "uploads_paused"
 UPLOADS_RESUMED = "uploads_resumed"
+INSTRUCTIONS_CORRECTED = "instructions_corrected"
 
 REASON_MAX = 500
 

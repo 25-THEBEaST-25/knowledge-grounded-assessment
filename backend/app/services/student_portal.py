@@ -12,19 +12,18 @@ An answer sheet is accepted only for the questions its student was shown. Shown 
 nobody has submitted, so the assignment names the version it shows (questions_version) and the upload sends it back.
 The same holds for the instructions ("answer any two"), separately: they are shown without the questions too, and
 faculty may change them, for example to say when to upload, while the questions stay as they were."""
-import hashlib
 import unicodedata
 from typing import Dict, List
 
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, upload_pause
+from backend.app.services import audit, content_lock, instructions, upload_pause
 from backend.app.services import student_notices as notices
 from backend.app.services import submission_service as subs
 from backend.app.services.audit import Actor
 
-INSTRUCTIONS_LIMIT = 5000
+INSTRUCTIONS_LIMIT = instructions.LIMIT
 ROSTER_BATCH_LIMIT = 500
 
 
@@ -96,12 +95,8 @@ def _refuse_stale_questions(db: Session, a: m.Assessment, seen: str) -> None:
                              "Nothing was submitted. Your faculty must show them before you can submit.")
 
 
-def _instructions_version(a: m.Assessment) -> str | None:
-    return hashlib.sha256(a.instructions.encode()).hexdigest() if a.instructions else None
-
-
 def _refuse_stale_instructions(a: m.Assessment, seen: str) -> None:
-    if seen != (_instructions_version(a) or ""):
+    if seen != (instructions.version(a.instructions) or ""):
         raise StaleQuestions("The instructions have changed since you opened this page. Nothing was submitted. Reload "
                              "it, check your answers against the instructions shown now, then submit again.")
 
@@ -120,7 +115,7 @@ def assessment_view(db: Session, a: m.Assessment, student: m.Student, user: m.Us
         "submissions": [_submission_view(db, s, user) for s in mine],
     }
     if detail:
-        view["instructions_version"] = _instructions_version(a)
+        view["instructions_version"] = instructions.version(a.instructions)
         view["questions"] = a.shown_questions or []
         view["questions_version"] = None if a.shown_questions is None else content_lock.shown_version(a.shown_questions)
     return view
@@ -250,11 +245,9 @@ def update_access(db: Session, a: m.Assessment, actor: Actor, changes: Dict) -> 
     if not changes.get("questions_visible", a.questions_visible):  # hiding them in this request withdraws them
         lock = lock.hiding_questions()
     if "instructions" in changes:
-        text = (changes["instructions"] or "").strip()
-        if len(text) > INSTRUCTIONS_LIMIT:
-            raise StudentPortalError(f"Instructions are too long (at most {INSTRUCTIONS_LIMIT} characters).")
-        if lock and text != (a.instructions or ""):
-            lock.refuse("the instructions for students")
+        text = instructions.clean(changes["instructions"])
+        if text != (a.instructions or ""):
+            instructions.refuse_ordinary_change(db, a.id, lock)
         a.instructions = text or None
     for field in ("questions_visible", "student_uploads_open"):
         if field in changes:

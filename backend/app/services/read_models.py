@@ -2,7 +2,7 @@
 from typing import Dict, List
 
 from backend.app.db import models as m
-from backend.app.services import policy, review_service, text_evaluator
+from backend.app.services import instructions, policy, review_service, text_evaluator
 
 
 def response_view(db, r: m.StudentResponse) -> Dict:
@@ -87,6 +87,7 @@ def submission_view(db, sub: m.Submission, include_responses: bool = True) -> Di
     out = {"id": str(sub.id), "assessment_id": str(sub.assessment_id), "student": {"roll_no": st.roll_no, "name": st.name},
            "filename": sub.filename, "status": sub.status, "error": sub.error, "ocr_confidence": sub.ocr_confidence,
            "ocr_review_confirmed": bool(sub.ocr_review_confirmed), "missing_answers": _missing_answers(db, sub),
+           "task": instructions.task_view(db, sub),
            "result": ({"ai_total": res.ai_total, "final_total": res.final_total, "max_total": res.max_total, "status": res.status,
                        "overall_confidence": res.overall_confidence, "review_required": res.review_required,
                        "flags": res.flags, "published": res.published} if res else None)}

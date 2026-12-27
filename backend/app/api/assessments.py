@@ -16,7 +16,7 @@ from backend.app.api.access import GRADE, MANAGE, PUBLISH, VIEW, Caller
 from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
 from backend.app.services import materials_service as mat
-from backend.app.services import audit, content_lock, document_sandbox, read_models, review_service, storage, submission_service as subs, upload_pause
+from backend.app.services import audit, content_lock, document_sandbox, instructions, read_models, review_service, storage, submission_service as subs, upload_pause
 from backend.app.services import student_notices as notices
 from backend.app.services import student_portal as portal
 from backend.app.services.pdf_utils import render_pdf_pages
@@ -153,6 +153,8 @@ def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Calle
             # why question content is locked, if it is (services/content_lock.py)
             "content_lock": {"questions_shown": lock.questions_shown, "results_published": lock.results_published,
                              "answered": lock.answered},
+            # students have submitted under the instructions: only a correction with a reason changes them
+            "instructions_answered": instructions.answered(db, a.id),
             # an answer sheet then needs the uploader's confirmation (upload_submission)
             "questions_changed_since_shown": content_lock.changed_since_shown(db, a.id),
             # "open": saving material now pauses the students' uploads (services/upload_pause.py)
@@ -442,7 +444,7 @@ def _portal(fn, *a, **kw):
         return fn(*a, **kw)
     except content_lock.PublishedContentLockedError as exc:
         raise HTTPException(409, str(exc))
-    except (portal.StudentPortalError, notices.ReasonError) as exc:
+    except (portal.StudentPortalError, notices.ReasonError, instructions.InstructionsError) as exc:
         raise HTTPException(422, str(exc))
     except LookupError as exc:
         raise HTTPException(404, str(exc))
@@ -486,6 +488,27 @@ def set_student_access(assessment_id: str, body: StudentAccessIn, db: Session = 
     out = _portal(portal.update_access, db, a, who.actor, body.model_dump(exclude_unset=True))
     db.commit()
     return out
+
+
+class InstructionCorrectionIn(BaseModel):
+    instructions: str = Field(max_length=portal.INSTRUCTIONS_LIMIT)
+    reason: str = ""  # students read it
+
+
+@router.get("/assessments/{assessment_id}/instructions")
+def instruction_history(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """Every version of the instructions, oldest first, for the members."""
+    return instructions.history(db, _a(db, who, assessment_id, VIEW))
+
+
+@router.post("/assessments/{assessment_id}/instructions/corrections")
+def correct_instructions(assessment_id: str, body: InstructionCorrectionIn, db: Session = Depends(get_db),
+                         who: Caller = Depends(access.faculty)):
+    """Owners only: change instructions that are locked, for a reason. Every assigned student is told, with both texts."""
+    a = _a(db, who, assessment_id, MANAGE)
+    _portal(instructions.correct, db, a, who.actor, body.instructions, body.reason)
+    db.commit()
+    return instructions.history(db, a)
 
 
 @router.get("/assessments/{assessment_id}/members")

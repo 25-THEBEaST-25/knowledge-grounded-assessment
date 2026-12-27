@@ -45,13 +45,15 @@ class ContentLock:
         """Students see a rubric only with a published result, and unpublishing withdraws it."""
         return ContentLock(questions_shown=False, results_published=self.results_published)
 
-    def refuse(self, what: str) -> None:
-        """Always raises, saying what is locked, why, and the explicit, audited way to withdraw it first, if any."""
+    def refuse(self, what: str, instead: str = "") -> None:
+        """Always raises, saying what is locked, why, and the explicit, audited way to withdraw it first, if any.
+        `instead`: another way that this content has."""
+        instead = f" {instead}" if instead else ""
         if self.answered:
             raise PublishedContentLockedError(
                 f"This assessment is published (students have answered its questions), so {what} cannot be changed. "
                 "Nothing was changed. Hiding the questions or unpublishing a result does not lift this: if a question "
-                "was wrong, decide the affected marks in the faculty review.")
+                "was wrong, decide the affected marks in the faculty review." + instead)
         why, how = [], []
         if self.results_published:
             why.append("results are published")
@@ -61,7 +63,7 @@ class ContentLock:
             how.append("stop showing the questions in the student settings")
         raise PublishedContentLockedError(
             f"This assessment is published ({' and '.join(why)}), so {what} cannot be changed. Nothing was changed. "
-            f"To correct it, first {' and '.join(how)}.")
+            f"To correct it, first {' and '.join(how)}.{instead}")
 
 
 def questions(db: Session, assessment_id) -> List[m.SubQuestion]:
@@ -91,8 +93,13 @@ def show_questions(db: Session, a: m.Assessment) -> None:
     students see this list until the owner hides it: new material withdraws the approval, not the questions, and the
     lock keeps their text and marks as they are. Never the model answer or the rubric."""
     if a.questions_visible and a.status == "MATERIALS_APPROVED" and a.shown_questions is None:
-        rows = sorted((sq for sq in questions(db, a.id) if sq.approved), key=lambda sq: _natural(sq.full_id))
-        a.shown_questions = [{"id": sq.full_id, "text": sq.text, "max_marks": sq.max_marks} for sq in rows]
+        a.shown_questions = as_shown(questions(db, a.id))
+
+
+def as_shown(rows: List[m.SubQuestion]) -> List[Dict]:
+    """The approved questions as students read them: id, text and maximum marks."""
+    return [{"id": sq.full_id, "text": sq.text, "max_marks": sq.max_marks}
+            for sq in sorted((sq for sq in rows if sq.approved), key=lambda sq: _natural(sq.full_id))]
 
 
 def _natural(full_id: str) -> list:
