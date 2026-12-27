@@ -10,7 +10,7 @@ from typing import Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, rag_service, storage
+from backend.app.services import audit, rag_service, review_service, storage
 from backend.app.services.document_sandbox import DocumentTooComplexError
 from backend.app.services.ingestion_service import (
     UnsupportedDocumentError, _extract_marks, _extension, extract_text_from_document,
@@ -27,6 +27,10 @@ _CRIT_MARKS = re.compile(r"[\[\(]\s*(\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*[\]\)]|(\d
 
 class MaterialError(ValueError):
     pass
+
+
+class MaxMarksInUseError(MaterialError):
+    """Refused because it would change the maximum marks of a question whose answers are already marked."""
 
 
 class RubricInUseError(MaterialError):
@@ -149,6 +153,9 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
     db.add(doc)
     db.flush()
     items = 0
+    new_max: Dict[str, float] = {}
+    if kind in ("question_paper", "pyq"):
+        new_max = _paper_marks(db, assessment.id, text)
     if kind in ("question_paper", "model_answer", "pyq"):
         for seg in segment_answers(text).segments:
             if not seg.text.strip():
@@ -157,7 +164,7 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
             sq.approved = False
             if kind in ("question_paper", "pyq"):
                 sq.text = seg.text.strip()
-                sq.max_marks = _extract_marks(seg.marker_line or "") or _extract_marks(seg.text) or sq.max_marks
+                sq.max_marks = new_max.get(seg.question_id) or sq.max_marks
                 sq.question.text = sq.question.text or ""
             else:
                 if sq.model_answer is None:
@@ -176,6 +183,25 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
     assessment.status = "DRAFT"  # any new material needs (re-)approval
     audit.log(db, actor, "document.uploaded", "document", doc.id, {"kind": kind, "filename": filename, "items": items})
     return {"document_id": str(doc.id), "duplicate": False, "items": items}
+
+
+def _paper_marks(db: Session, assessment_id, text: str) -> Dict[str, float]:
+    """The maximum marks a question paper states. Refused if it would change those of a marked question: that needs a
+    reason, which an upload cannot give."""
+    review_service.hold_submissions(db, assessment_id)
+    stated: Dict[str, float] = {}
+    for seg in segment_answers(text).segments:
+        marks = _extract_marks(seg.marker_line or "") or _extract_marks(seg.text)
+        if seg.text.strip() and marks:
+            stated[seg.question_id] = marks
+    current = (db.query(m.SubQuestion).join(m.Question).filter(m.Question.assessment_id == assessment_id)
+               .populate_existing())
+    changed = sorted(sq.full_id for sq in current if sq.full_id in stated and sq.max_marks != stated[sq.full_id]
+                     and review_service.is_marked(db, sq.id))
+    if changed:
+        raise MaxMarksInUseError(f"This question paper changes the maximum marks of {', '.join(changed)}, whose answers are "
+                                 "already marked. Nothing was uploaded. Change the maximum on the question itself, with a reason.")
+    return stated
 
 
 def _rubric_in_use(db, rubric: m.Rubric) -> bool:
@@ -215,13 +241,14 @@ def _replace_rubric(db, sq: m.SubQuestion, crits: List[Dict], source_doc_id=None
 
 
 def edit_subquestion(db, sq: m.SubQuestion, *, text: Optional[str], max_marks: Optional[float],
-                     model_answer: Optional[str], criteria: Optional[List[Dict]], actor: str) -> m.SubQuestion:
+                     model_answer: Optional[str], criteria: Optional[List[Dict]], actor: str,
+                     marks_reason: Optional[str] = None) -> m.SubQuestion:
     if max_marks is not None and max_marks <= 0:
         raise MaterialError("max_marks must be positive")
+    if max_marks is not None:  # first: it takes the submission rows before anything else is written
+        review_service.change_max_marks(db, sq, max_marks, reason=marks_reason, actor=actor)
     if text is not None:
         sq.text = text
-    if max_marks is not None:
-        sq.max_marks = max_marks
     if model_answer is not None:
         if sq.model_answer is None:
             sq.model_answer = m.ModelAnswer(text=model_answer)
@@ -249,7 +276,7 @@ def review_status(db, assessment_id) -> List[Dict]:
             elif sq.max_marks is not None and abs(sum(c.max_marks for c in sq.rubric.criteria) - sq.max_marks) > 1e-9:
                 issues.append("RUBRIC_TOTAL_DIFFERS_FROM_MAX_MARKS")
             rows.append({"id": str(sq.id), "full_id": sq.full_id, "text": sq.text, "max_marks": sq.max_marks,
-                         "approved": sq.approved, "issues": issues,
+                         "approved": sq.approved, "issues": issues, "marked": review_service.is_marked(db, sq.id),
                          "model_answer": sq.model_answer.text if sq.model_answer else None,
                          "rubric": [{"code": c.code, "description": c.description, "max_marks": c.max_marks,
                                      "partial_credit": c.partial_credit} for c in sq.rubric.criteria] if sq.rubric else None})

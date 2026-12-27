@@ -321,6 +321,8 @@ class HumanReview(_Row, Base):
     action: Mapped[str] = mapped_column(String(10))  # ACCEPT|MODIFY|REJECT
     ai_marks: Mapped[float | None] = mapped_column(Float, nullable=True)  # None: the AI proposed no marks
     final_marks: Mapped[float] = mapped_column(Float)
+    # The question's maximum these marks were given out of (0008). NULL for a review from before it was recorded.
+    max_marks: Mapped[float | None] = mapped_column(Float, nullable=True)
     comment: Mapped[str] = mapped_column(Text, default="")
 
 

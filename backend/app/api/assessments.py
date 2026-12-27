@@ -63,7 +63,7 @@ def _response(db: Session, who: Caller, response_id: str, action: str) -> m.Stud
 def _wrap(fn, *a, **kw):
     try:
         return fn(*a, **kw)
-    except (mat.RubricInUseError, subs.ReviewedSubmissionError, subs.SubmissionBusyError,
+    except (mat.RubricInUseError, mat.MaxMarksInUseError, subs.ReviewedSubmissionError, subs.SubmissionBusyError,
             review_service.ReviewConflictError) as exc:
         raise HTTPException(409, str(exc))
     except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError) as exc:
@@ -86,6 +86,8 @@ class CriterionIn(BaseModel):
 class SubQuestionPatch(BaseModel):
     text: Optional[str] = None
     max_marks: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    # Needed when max_marks changes on a question whose answers are already marked.
+    marks_reason: Optional[str] = Field(default=None, max_length=review_service.MARKS_REASON_MAX)
     model_answer: Optional[str] = None
     criteria: Optional[List[CriterionIn]] = None
 
@@ -98,6 +100,7 @@ class ReviewIn(BaseModel):
     action: str
     final_marks: Optional[float] = None
     comment: str = ""
+    max_marks: Optional[float] = None  # the maximum shown to the reviewer: marks decided out of another are refused
 
 
 # ---------- faculty: setup ----------
@@ -172,7 +175,8 @@ def edit_subquestion(assessment_id: str, subquestion_id: str, body: SubQuestionP
     if sq is None or sq.question.assessment_id != a.id:
         raise HTTPException(404, "Subquestion not found")
     _wrap(mat.edit_subquestion, db, sq, text=body.text, max_marks=body.max_marks, model_answer=body.model_answer,
-          criteria=[c.model_dump() for c in body.criteria] if body.criteria is not None else None, actor=who.actor)
+          criteria=[c.model_dump() for c in body.criteria] if body.criteria is not None else None, actor=who.actor,
+          marks_reason=body.marks_reason)
     a.status = "DRAFT"
     db.commit()
     return {"ok": True}
@@ -315,7 +319,7 @@ def correct_text(response_id: str, body: TextPatch, db: Session = Depends(get_db
 def review(response_id: str, body: ReviewIn, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     rid = _response(db, who, response_id, GRADE).id
     _wrap(review_service.record_review, db, rid, reviewer=who.actor, action=body.action,
-          final_marks=body.final_marks, comment=body.comment)
+          final_marks=body.final_marks, comment=body.comment, max_marks=body.max_marks)
     db.commit()
     return read_models.response_view(db, db.get(m.StudentResponse, rid))
 
@@ -523,7 +527,8 @@ def my_results(db: Session = Depends(get_db), who: Caller = Depends(access.stude
         qs = []
         for r in db.query(m.StudentResponse).filter_by(submission_id=s.id):
             v = read_models.response_view(db, r)
-            qs.append({"subquestion": v["subquestion"], "question_text": v["question_text"], "final_marks": v["final_marks"],
+            review = review_service.latest_review(db, r.id)  # as published, even if a check now finds it outdated
+            qs.append({"subquestion": v["subquestion"], "question_text": v["question_text"], "final_marks": review.final_marks if review else None,
                        "max_marks": v["max_marks"], "comment": (v["reviews"][-1]["comment"] if v["reviews"] else ""),
                        "criteria": [{"description": c["description"], "max_marks": c["max_marks"]} for c in v["criteria"]]})
         out.append({"assessment": a.title, "final_total": res.final_total, "max_total": res.max_total, "questions": sorted(qs, key=lambda x: x["subquestion"])})

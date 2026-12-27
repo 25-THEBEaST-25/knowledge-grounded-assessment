@@ -57,6 +57,8 @@ const json = (body: unknown): RequestInit => ({
 export interface Criterion { code?: string; description: string; max_marks: number; partial_credit: boolean }
 export interface Item {
   id: string; full_id: string; text: string; max_marks: number | null; approved: boolean; issues: string[];
+  /** An answer to it was marked by faculty or the AI: changing its maximum marks needs a reason. */
+  marked: boolean;
   model_answer: string | null; rubric: Criterion[] | null;
 }
 export interface DocRow { id?: string; kind: string; filename: string; approved: boolean; version: number; index_status: string }
@@ -90,10 +92,14 @@ export interface ResponseView {
   region_ref: { regions?: { page: number; bbox: number[] }[] };
   ocr_confidence: number; mapping_confidence: number; evaluator_confidence: number; overall_confidence: number;
   confidence_band: string; accepted_failed_evaluation: boolean; ai_marks: number | null; max_marks: number; final_marks: number | null; reviewed: boolean;
+  /** The latest review no longer counts: the question's maximum changed after it. Its own maximum is null if unknown. */
+  review_outdated: { final_marks: number; max_marks: number | null } | null;
+  /** What the AI's criteria add up to, when that is more than the question's maximum. */
+  ai_marks_before_limit: number | null;
   criteria: CriterionView[];
   plan: { id: string; type: string; status: string; tasks: { evaluator: string; status: string; reason: string; attempts: number; error: string | null }[] } | null;
   retrieval: { status: string; sources: { ref: string; source: string; doc_type: string; scope: string; score: number }[] } | null;
-  reviews: { reviewer: string; action: string; ai_marks: number | null; final_marks: number; comment: string; at: string }[];
+  reviews: { reviewer: string; action: string; ai_marks: number | null; final_marks: number; max_marks: number | null; comment: string; at: string }[];
   provenance: {
     model: string; prompt_version: string; prompt_sha256: string; answer_sha256: string; evaluated_at: string;
     retrieval: { status: string; refs: string[] };
@@ -135,7 +141,7 @@ export const wf = {
     const f = new FormData(); f.append("kind", kind); f.append("file", file);
     return call<{ duplicate: boolean; items: number }>(`/assessments/${id}/documents`, { method: "POST", body: f });
   },
-  editItem: (id: string, sq: string, b: { text?: string; max_marks?: number; model_answer?: string; criteria?: Criterion[] }) =>
+  editItem: (id: string, sq: string, b: { text?: string; max_marks?: number; marks_reason?: string; model_answer?: string; criteria?: Criterion[] }) =>
     call(`/assessments/${id}/subquestions/${sq}`, { ...json(b), method: "PATCH" }),
   approve: (id: string) => call<{ approved_items: number; issues: { full_id: string; issues: string[]; note?: string }[]; rag: { status: string; chunks: number; detail?: string } }>(`/assessments/${id}/approve`, { method: "POST" }),
   submit: (id: string, roll: string, name: string, file: File) => {
@@ -151,7 +157,7 @@ export const wf = {
     ),
   dashboard: (id: string) => call<Dashboard>(`/assessments/${id}/dashboard`),
   submission: (sid: string) => call<SubmissionView>(`/submissions/${sid}`),
-  review: (rid: string, b: { action: string; final_marks?: number; comment?: string }) => call<ResponseView>(`/responses/${rid}/review`, json(b)),
+  review: (rid: string, b: { action: string; final_marks?: number; comment?: string; max_marks?: number }) => call<ResponseView>(`/responses/${rid}/review`, json(b)),
   correctText: (rid: string, text: string) => call(`/responses/${rid}/text`, { ...json({ text }), method: "PATCH" }),
   publish: (sid: string) => call(`/submissions/${sid}/publish`, { method: "POST" }),
   /** Withdraw a published result for a correction; the reason is recorded in the audit log. */
