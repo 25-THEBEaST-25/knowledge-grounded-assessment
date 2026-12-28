@@ -81,6 +81,15 @@ export interface AssessmentRow {
   id: string; title: string; status: string; subject: string; is_demo: boolean;
   my_role?: "owner" | "grader"; can_publish?: boolean;
 }
+/** Over the assessments this account owns or grades, current answer sheets only. */
+export interface FacultyOverviewNumbers {
+  assessments: number;
+  /** Not published, and not being read or evaluated right now. Includes `waiting_to_publish`: fully marked. */
+  sheets_waiting: number; waiting_to_publish: number;
+  results_published: number;
+  /** null: no published result to take a mean of. Never shown as 0. */
+  mean_percent: number | null;
+}
 /** The owner's permission for one new answer sheet of a student who already has one. */
 export interface OpenReplacement { closes_at: string; state: "open" | "paused"; reason: string; requested: boolean; hidden: boolean }
 export interface Dashboard {
@@ -185,6 +194,7 @@ const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" 
 
 export const wf = {
   list: () => call<AssessmentRow[]>("/assessments"),
+  facultyOverview: () => call<FacultyOverviewNumbers>("/faculty/overview"),
   create: (b: { subject_code: string; subject_name: string; title: string }) => call<{ id: string }>("/assessments", json(b)),
   get: (id: string) => call<AssessmentDetail>(`/assessments/${id}`),
   upload: (id: string, kind: string, file: File) => {
