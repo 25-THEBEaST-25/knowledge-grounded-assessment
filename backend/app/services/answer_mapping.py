@@ -14,16 +14,21 @@ split. Instead, whenever an expected question is not found anywhere on the sheet
 on that sheet gets ``mapping_confidence`` capped at ``MISSING_QUESTION_MAPPING_CONFIDENCE``. That is
 below the review threshold, so each one is flagged UNCERTAIN_QUESTION_MAPPING for faculty to check
 instead of being trusted. Marks are not affected; only review flags and confidence bands are.
+
+Doubtful question numbers. Whether "2." starts answer 2 or is the second point of a list is decided for the whole sheet
+(``question_numbers``). Where that stays unclear, the answers around it get the same capped confidence and so the same flag.
 """
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from backend.app.services.ocr_service import OCRResult
+from backend.app.services import question_numbers
+from backend.app.services.ocr_service import OCRLine, OCRResult, group_rows
 from backend.app.services.pipeline_service import build_answer_evidence
-from backend.app.services.segmentation_service import normalize_question_id, segment_answers
+from backend.app.services.segmentation_service import (
+    DOUBTFUL_MAPPING_CONFIDENCE, build_segments, normalize_question_id, normalized_ids)
 
 # Same value segmentation gives an answer found without any marker: plausible, never a confident match.
-MISSING_QUESTION_MAPPING_CONFIDENCE = 0.5
+MISSING_QUESTION_MAPPING_CONFIDENCE = DOUBTFUL_MAPPING_CONFIDENCE
 
 
 @dataclass
@@ -36,15 +41,38 @@ class MappedAnswer:
     regions: List[Dict] = field(default_factory=list)  # [{"page": n, "bbox": [x0, y0, x1, y1]}]
 
 
+def _mid_row(lines: Sequence[OCRLine]) -> Set[int]:
+    """The lines with other writing on their left: OCR often reads one written row as several boxes."""
+    if not any(any(line.bbox) for line in lines):
+        return set()
+    first = {id(row[0]) for row in group_rows(list(lines))}
+    return {i for i, line in enumerate(lines) if id(line) not in first}
+
+
 class AnswerSheetMapper:
-    """Accumulates answers page by page, in page order."""
+    """Accumulates answers page by page, in page order. Nothing is decided before the whole sheet is known: answers()."""
 
     def __init__(self, expected_question_ids: Optional[Sequence[str]]):
         self._expected = list(expected_question_ids or [])
+        self._pages: List[Tuple[int, OCRResult]] = []
         self._parts: Dict[str, Dict] = {}
 
     def add_page(self, page_no: int, ocr: OCRResult) -> None:
-        seg_result = segment_answers(ocr.text, expected_question_ids=self._expected)
+        self._pages.append((page_no, ocr))
+
+    def _map(self) -> None:
+        self._parts = {}
+        expected = normalized_ids(self._expected)
+        texts = [ocr.text.splitlines() for _, ocr in self._pages]
+        found = question_numbers.decide(texts, expected, [
+            _mid_row(ocr.lines) if len(ocr.lines) == len(lines) else set() for lines, (_, ocr) in zip(texts, self._pages)])
+        going_on = None  # the answer that was open at the end of the page before: a page without any number goes on with it
+        for i, (page_no, ocr) in enumerate(self._pages):
+            self._map_page(page_no, ocr, build_segments(texts[i], found.markers[i], found.replaced[i], found.doubtful, expected, going_on))
+            if found.markers[i]:
+                going_on = found.markers[i][-1][1]
+
+    def _map_page(self, page_no: int, ocr: OCRResult, seg_result) -> None:
         evidence = build_answer_evidence(seg_result.segments, ocr)
         for seg in seg_result.segments:
             key = normalize_question_id(seg.question_id)
@@ -62,6 +90,7 @@ class AnswerSheetMapper:
         """Detected answers keyed by normalized question id (e.g. ``Q1a``); undetected ones are absent.
         Called once every page has been added: the missing-question cap is decided for the whole sheet,
         so an answer whose marker is on a later page is not mistaken for a missing one."""
+        self._map()
         detected = {key for key, a in self._parts.items() if a["detected"]}
         missing = [qid for qid in (normalize_question_id(q) for q in self._expected) if qid not in detected]
         answers = {}

@@ -136,8 +136,11 @@ test("a question approved after the sheet was read is added without touching the
 
   const after = await getSubmission(request, sid);
   expect(after.responses).toHaveLength(3);
-  // Q1(c) did not exist at the first reading, so its text is in Q1b's answer: kept with its marks, and flagged.
-  const flagged = { needs_review: true, review_reasons: ["SHEET_READS_DIFFERENTLY"] };
+  // Q1(c) did not exist at the first reading, so its text is in Q1b's answer: flagged then for a number of no question,
+  // kept with its marks, and flagged now because the sheet reads differently.
+  const first = ["LOW_OVERALL_CONFIDENCE", "RESPONSE_FLAGGED_AT_EXTRACTION", "UNCERTAIN_QUESTION_MAPPING"];
+  expect(before[1].review_reasons).toEqual(first);
+  const flagged = { needs_review: true, review_reasons: [...first, "SHEET_READS_DIFFERENTLY"] };
   expect(after.responses.slice(0, 2)).toEqual([before[0], { ...before[1], ...flagged }]);
   expect(after.responses[2].student_text).toBe("Port 443 is used by HTTPS.");
   expect(after.result).toMatchObject({ final_total: null, published: false });
