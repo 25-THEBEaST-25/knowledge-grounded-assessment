@@ -42,7 +42,7 @@ def test_a_backup_restores_to_exactly_what_it_recorded_and_changes_nothing_live(
     target = backup.create(live["dest"])
     assert backup.verify(target) == []
     m = json.loads((target / "manifest.json").read_text())
-    assert m["database"] == "sqlite" and m["revision"] == "0012"
+    assert m["database"] == "sqlite" and m["revision"] == "0013"
     assert m["tables"]["users"]["rows"] == 2 and m["storage"]["count"] == 2
     con = sqlite3.connect(live["db"])
     hashes = [h for (h,) in con.execute("SELECT password_hash FROM users WHERE password_hash IS NOT NULL")]
@@ -105,7 +105,7 @@ def test_a_failed_backup_leaves_nothing_that_looks_complete(live, monkeypatch):
 def test_the_command_line_reports_without_secrets(live, capsys):
     assert backup.main(["create", "--dest", str(live["dest"])]) == 0
     out = capsys.readouterr().out
-    assert "revision 0012" in out and "Backup written" in out
+    assert "revision 0013" in out and "Backup written" in out
     target = backup.backups(live["dest"])[0]
     assert backup.main(["verify", str(target)]) == 0
     assert "Restore check passed" in capsys.readouterr().out

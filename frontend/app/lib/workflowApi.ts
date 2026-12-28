@@ -208,7 +208,7 @@ export const wf = {
     ),
   dashboard: (id: string) => call<Dashboard>(`/assessments/${id}/dashboard`),
   submission: (sid: string) => call<SubmissionView>(`/submissions/${sid}`),
-  review: (rid: string, b: { action: string; final_marks?: number; comment?: string; max_marks?: number }) => call<ResponseView>(`/responses/${rid}/review`, json(b)),
+  review: (rid: string, b: { action: string; final_marks?: number; comment?: string; max_marks?: number; ai_marks?: number | null }) => call<ResponseView>(`/responses/${rid}/review`, json(b)),
   correctText: (rid: string, text: string) => call(`/responses/${rid}/text`, { ...json({ text }), method: "PATCH" }),
   publish: (sid: string) => call(`/submissions/${sid}/publish`, { method: "POST" }),
   /** Withdraw a published result for a correction; the reason is recorded in the audit log. */

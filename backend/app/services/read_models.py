@@ -46,11 +46,8 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "retrieval": ({"status": result.retrieval_status, "sources": result.retrieved_chunks} if result else None),
         "provenance": ((result.raw_output or {}).get("provenance") if result else None),
         "history": _history(db, r),
-        # Before failed evaluations, and answers without an AI evaluator, proposed nothing, ACCEPT on one recorded 0 marks
-        # that nobody decided. Flag such a final mark so a person can decide it (MODIFY with a comment); it is never
-        # changed automatically.
-        "accepted_failed_evaluation": bool(reviews) and reviews[-1].action == "ACCEPT" and plan is not None
-                                      and (plan.status == "FAILED" or review_service.without_evaluator(plan)),
+        # Flagged so a person can decide it (MODIFY with a comment); it is never changed automatically.
+        "accepted_failed_evaluation": review_service.accepted_unjudged(db, r),
         "reviews": [{"reviewer": h.reviewer, "action": h.action, "ai_marks": h.ai_marks, "final_marks": h.final_marks,
                      "max_marks": h.max_marks, "comment": h.comment, "at": h.created_at} for h in reviews],
     }

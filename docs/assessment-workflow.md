@@ -335,8 +335,12 @@ Implemented in `review_service.record_review`:
 
 Final marks must be between 0 and the question's maximum marks. That maximum is the same for every student, whether the AI
 evaluated the answer or not. A rubric that adds up to less limits what the AI can propose, not what a person can give;
-the assessment page warns about the difference. Only a question without a maximum is out of its rubric's total. Results
-published before this rule, out of a smaller rubric total, stay as the student saw them and are listed by `check-marks`.
+the assessment page warns about the difference. A question that states no maximum is out of its rubric's total, also when
+the AI evaluation failed, proposed no marks or never ran. With neither, there is nothing to give marks out of: marking the
+answer (422) and publishing the sheet (409) are refused until the owner sets the maximum or writes the rubric. Results
+published before these rules, out of a smaller maximum, stay as the student saw them and are listed by `check-marks`.
+Accept saves only the AI marks the page showed (`ai_marks`): if an evaluation or a correction has changed or removed them,
+also while the review is being saved, it is refused (409) and nothing is saved.
 Reviews are **append-only**: the AI result is never
 overwritten, and the latest review defines the final marks. Each review writes an audit row and recomputes the
 submission totals. When every answer has been reviewed, the result becomes `FINAL` and the submission `FINAL`.
@@ -353,6 +357,8 @@ a person decides again. SNAPTIX never converts, lowers or removes a mark.
 - It is refused with 409 while a published result contains the question. Unpublish those results first, with a reason.
 - A question paper that states another maximum for a marked question is refused as a whole (409): an upload has no
   reason. Change the maximum on the question.
+- If the question states no maximum, a rubric with another total would change it too, so that is refused (409) in the
+  same way. Set the maximum on the question first.
 - The answers go back to review: the result is no longer `FINAL` and cannot be published. The review page shows the
   earlier marks and what they were out of. Putting the old maximum back makes the earlier review count again.
 - If the AI's criteria add up to more than the new maximum, its proposal is limited to it and the page says so.
@@ -363,6 +369,8 @@ Reviews from before migration `0008` have no recorded maximum. They count while 
 next changed, the one valid until then is recorded on them.
 
 `python -m backend.app.cli check-marks` lists results whose marks do not fit their questions, published ones included.
+`check-results` lists students with more than one published result in an assessment (earlier versions allowed it; both stay
+visible until the owner unpublishes one) and final marks from accepting an evaluation that judged nothing. Both only read.
 It only reads. A published one stays as the student saw it until someone unpublishes it with a reason.
 
 ---

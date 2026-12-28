@@ -4,9 +4,11 @@
     backend/.venv312/bin/python -m backend.app.cli invite --by you@college.edu --role faculty [--email them@college.edu]
     backend/.venv312/bin/python -m backend.app.cli check-answers
     backend/.venv312/bin/python -m backend.app.cli check-marks
+    backend/.venv312/bin/python -m backend.app.cli check-results
 
-They use the database DATABASE_URL names (the local SQLite file when it is unset). check-answers and check-marks only
-read it; the others write to it, and it must already be migrated (`alembic -c backend/alembic.ini upgrade head`). The password is
+They use the database DATABASE_URL names (the local SQLite file when it is unset). check-answers, check-marks and
+check-results only read it; the others write to it, and it must already be migrated
+(`alembic -c backend/alembic.ini upgrade head`). The password is
 asked for twice without echo, or read from standard input with --password-stdin; it is never accepted as an argument,
 where it would land in the shell history."""
 import argparse
@@ -184,6 +186,28 @@ def check_marks(args) -> int:
     return 0
 
 
+def check_results(args) -> int:
+    """List results from earlier versions that need a person's decision: students with more than one published result in
+    an assessment, and final marks from accepting an evaluation that had judged nothing. Reads only, and prints ids and
+    question numbers, never a student's name, roll number or answer."""
+    from backend.app.db.session import new_session
+    from backend.app.services import review_service
+
+    engine = _migrated_engine()
+    if engine is None:
+        return 1
+    print(f"Database: {engine.url.render_as_string(hide_password=True)}")
+    with new_session() as db:
+        several, unjudged = review_service.students_with_several_published(db), review_service.accepted_unjudged_answers(db)
+    for s in several:
+        print(f"  assessment {s['assessment_id']}: published sheets of one student: {', '.join(s['submission_ids'])}")
+    for u in unjudged:
+        print(f"  sheet {u['submission_id']}{' (published)' if u['published'] else ''}: {u['question']} was accepted without AI marks")
+    print(f"{len(several)} students have more than one published result in an assessment. Unpublish the ones that do not count.")
+    print(f"{len(unjudged)} answers have final marks from accepting an evaluation that judged nothing. Review them again.")
+    return 0
+
+
 def main(argv=None) -> int:
     load_project_env()
     parser = argparse.ArgumentParser(prog="python -m backend.app.cli")
@@ -201,9 +225,10 @@ def main(argv=None) -> int:
     p.add_argument("--hours", type=int, default=72, help="how long it stays valid (default 72)")
     commands.add_parser("check-answers", help="list sheets with approved questions that were never read (read-only)")
     commands.add_parser("check-marks", help="list results whose marks do not fit their questions (read-only)")
+    commands.add_parser("check-results", help="list results of earlier versions that need a decision (read-only)")
     args = parser.parse_args(argv)
     return {"create-admin": create_admin, "invite": invite, "check-answers": check_answers,
-            "check-marks": check_marks}[args.command](args)
+            "check-marks": check_marks, "check-results": check_results}[args.command](args)
 
 
 if __name__ == "__main__":
