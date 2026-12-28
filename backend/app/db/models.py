@@ -9,7 +9,8 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, false, true,
+    JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text,
+    UniqueConstraint, Uuid, false, true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
@@ -372,6 +373,78 @@ class AssessmentResult(_Row, Base):
     review_required: Mapped[bool] = mapped_column(Boolean, default=True)
     flags: Mapped[list] = mapped_column(JsonType, default=list)
     published: Mapped[bool] = mapped_column(Boolean, default=False)  # visible to student only after faculty finalize
+
+
+class CoursePlan(_Row, Base):
+    """One faculty member's outcomes, mappings and attainment rule for one subject (0014). It belongs to a person because
+    subjects are shared by code between faculty who must not see or change each other's work. Attainment is calculated
+    from it when asked for and stored nowhere."""
+    __tablename__ = "course_plans"
+    __table_args__ = (
+        UniqueConstraint("subject_id", "owner_user_id"),
+        CheckConstraint(  # all or none, and in order; each IS NOT NULL is needed: a CHECK accepts NULL as an answer
+            "(target_percent IS NULL AND level1_percent IS NULL AND level2_percent IS NULL AND level3_percent IS NULL) OR "
+            "(target_percent IS NOT NULL AND level1_percent IS NOT NULL AND level2_percent IS NOT NULL "
+            "AND level3_percent IS NOT NULL AND target_percent > 0 AND target_percent <= 100 AND level1_percent > 0 "
+            "AND level1_percent < level2_percent AND level2_percent < level3_percent AND level3_percent <= 100)",
+            name="ck_course_plans_rule"),
+    )
+    subject_id: Mapped[uuid.UUID] = fk("subjects.id", ondelete="RESTRICT")
+    owner_user_id: Mapped[uuid.UUID] = fk("users.id", ondelete="RESTRICT", index=True)
+    # The attainment rule. All NULL until faculty enter it: SNAPTIX suggests no values.
+    target_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    level1_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    level2_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    level3_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class _Coded:
+    """An outcome's code, used once in a plan. Codes compare as roll numbers do; code keeps the value as entered."""
+    code: Mapped[str] = mapped_column(String(20))
+    code_key: Mapped[str] = mapped_column(String(100))  # set from code
+
+    @validates("code")
+    def _keep_code_key(self, _field, value: str) -> str:
+        self.code_key = roll_key(value)
+        return value
+
+
+class CourseOutcome(_Coded, _Row, Base):
+    __tablename__ = "course_outcomes"
+    __table_args__ = (UniqueConstraint("plan_id", "code_key"),
+                      UniqueConstraint("id", "plan_id"))  # so that question_outcomes can refer to both together
+    plan_id: Mapped[uuid.UUID] = fk("course_plans.id")
+    description: Mapped[str] = mapped_column(Text)
+
+
+class ProgrammeOutcome(_Coded, _Row, Base):
+    __tablename__ = "programme_outcomes"
+    __table_args__ = (UniqueConstraint("plan_id", "code_key"),
+                      CheckConstraint("kind IN ('PO', 'PSO')", name="ck_programme_outcomes_kind"))
+    plan_id: Mapped[uuid.UUID] = fk("course_plans.id")
+    kind: Mapped[str] = mapped_column(String(10))  # PO | PSO
+    description: Mapped[str] = mapped_column(Text)
+
+
+class OutcomeMapping(_Row, Base):
+    """How strongly a course outcome supports a programme outcome, as entered by faculty."""
+    __tablename__ = "outcome_mappings"
+    __table_args__ = (UniqueConstraint("course_outcome_id", "programme_outcome_id"),
+                      CheckConstraint("strength IN (1, 2, 3)", name="ck_outcome_mappings_strength"))
+    course_outcome_id: Mapped[uuid.UUID] = fk("course_outcomes.id")
+    programme_outcome_id: Mapped[uuid.UUID] = fk("programme_outcomes.id", index=True)
+    strength: Mapped[int] = mapped_column(Integer)  # 1 | 2 | 3
+
+
+class QuestionOutcome(_Row, Base):
+    """The one course outcome a question assesses in a plan. It goes with its question."""
+    __tablename__ = "question_outcomes"
+    __table_args__ = (UniqueConstraint("subquestion_id", "plan_id"),
+                      ForeignKeyConstraint(["course_outcome_id", "plan_id"], ["course_outcomes.id", "course_outcomes.plan_id"],
+                                           ondelete="CASCADE"))  # an outcome of this plan, never of another
+    subquestion_id: Mapped[uuid.UUID] = fk("subquestions.id")
+    plan_id: Mapped[uuid.UUID] = fk("course_plans.id", index=True)
+    course_outcome_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
 
 
 class AuditLog(_Row, Base):
