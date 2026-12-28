@@ -19,6 +19,7 @@ from backend.app.services import audit, consensus_judge, evaluation_graph, evalu
 from backend.app.services.assessment_engine import CriterionSpec, EvidenceItem, score_response
 from backend.app.services.evaluation_graph import EvaluationState, Reading, ReadingFailure
 from backend.app.services.evaluation_service import GeminiUnavailableError
+from backend.app.services.prompt_data import tries_to_instruct
 from backend.app.services.visible_text import has_visible_text
 
 logger = logging.getLogger(__name__)
@@ -203,7 +204,14 @@ def _retrieve_context(_state: EvaluationState, run: Run) -> Dict:
     else:
         work.read = partial(text_evaluator.evaluate, text_evaluator.EvalInput(
             **given, student_answer=resp.text, ocr_confidence=resp.ocr_confidence), llm)
-    return {}
+    return {"flags": _instructions_to_the_ai(resp.text, sq.model_answer.text, work.retrieval.chunks)}
+
+
+def _instructions_to_the_ai(answer: str, model_answer: str, chunks: List[Dict]) -> List[str]:
+    """Reasons for a person to look, whatever the AI makes of it: also when a reading fails."""
+    material = [model_answer, *(c["text"] for c in chunks)]
+    return ((["ANSWER_IMITATES_PROMPT"] if tries_to_instruct(answer) else [])
+            + (["MATERIAL_INSTRUCTS_AI"] if any(tries_to_instruct(t, material=True) for t in material) else []))
 
 
 def _read(run: Run, number: int) -> Dict:
@@ -240,7 +248,7 @@ def _validate_readings(state: EvaluationState, run: Run) -> Dict:
         task.input_ref = {**(task.input_ref or {}), "unverified_quotes": unverified}
     return {"evidence_by_reading": evidence, "evidence": [] if state.read_twice else evidence[0],
             "flags": (["QUOTE_NOT_IN_ANSWER"] if unverified else [])
-            + (["ANSWER_IMITATES_PROMPT"] if any(r.diagnostics["imitated_tags"] for r in state.readings) else [])}
+            + (["CREDIT_WITHOUT_QUOTE"] if any(r.diagnostics["unquoted_credit"] for r in state.readings) else [])}
 
 
 _validate_reading = _validate_readings  # the same for one reading, in the way that needs no comparison

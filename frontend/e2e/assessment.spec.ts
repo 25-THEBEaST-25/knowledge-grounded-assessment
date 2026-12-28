@@ -72,6 +72,20 @@ test("the question editor shows answers and rubric uploaded after the question p
   await expect(q1a.getByLabel("Model answer")).toHaveValue(/server replies with SYN-ACK/);
 });
 
+test("an upload made before the page knows who is signed in is not refused", async ({ page, request }) => {
+  const { id } = await createAssessment(request);
+  let answered = false;
+  await page.route("**/auth/me", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500)); // a slow answer: the rest of the page is there before it
+    answered = true;
+    await route.continue();
+  });
+  await page.goto(`/faculty/workflow/${id}`);
+  await page.getByLabel("Question paper").setInputFiles(textFile("paper.txt", QUESTION_PAPER));
+  expect(answered).toBe(false);
+  await expect(page.getByText("Parsed 2 item(s) from paper.txt.")).toBeVisible();
+});
+
 test("a model answer cannot be saved empty, and the typed text stays", async ({ page, request }) => {
   const { id } = await createAssessment(request);
   await page.goto(`/faculty/workflow/${id}`);

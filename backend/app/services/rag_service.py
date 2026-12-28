@@ -94,7 +94,11 @@ def _ensure_collection(rag: RAG, dim: int) -> None:
     from qdrant_client.models import Distance, VectorParams
     try:
         if not rag.client.collection_exists(rag.collection):
-            rag.client.create_collection(rag.collection, vectors_config=VectorParams(size=dim, distance=Distance.COSINE))
+            try:
+                rag.client.create_collection(rag.collection, vectors_config=VectorParams(size=dim, distance=Distance.COSINE))
+            except Exception:
+                if not rag.client.collection_exists(rag.collection):  # else another approval made it just now
+                    raise
     except Exception as exc:
         raise RAGUnavailableError(f"Vector store unavailable: {type(exc).__name__}") from exc
 

@@ -55,6 +55,8 @@ async function detailOf(res: Response): Promise<string> {
 /** fetch with the cookie, and the CSRF token on writes. Throws AccountError with the server's message. */
 export async function accountFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
+  // A page can be used before it knows who is signed in. A change made that early would go without the token and be refused.
+  if (!SAFE.has(method) && !csrf && pending) await pending;
   const headers = new Headers(init.headers);
   if (!SAFE.has(method) && csrf) headers.set("X-CSRF-Token", csrf);
   let res: Response;

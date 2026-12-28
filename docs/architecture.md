@@ -669,8 +669,8 @@ retrieval `UNAVAILABLE` at once.
 
 **Use in the workflow** (`text_evaluator.build_prompt`): the prompt contains the question, the
 approved model answer, the rubric criteria (code, description, expected concepts), the retrieved
-context labelled `[S1]`…, and the student answer. The student answer and retrieved context are wrapped
-in `<student_answer_data>` and `<approved_context>` and declared untrusted data, never instructions.
+context labelled `[S1]`…, and the student answer. Each is wrapped in its own tags and declared untrusted data, never
+instructions. The rules themselves are sent separately, as the system instruction.
 When the OCR confidence is below 1.0, the prompt says recognition errors are not conceptual
 mistakes, but missing content must not be invented.
 

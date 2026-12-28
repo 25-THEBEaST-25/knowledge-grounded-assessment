@@ -388,11 +388,12 @@ def review_status(db, assessment_id) -> List[Dict]:
     return rows
 
 
-def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dict:
+def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> tuple[Dict, Dict[uuid.UUID, str]]:
     """Faculty approval. Items with a missing question/model answer are NOT approved (and so can't be
-    graded); a missing rubric is reported, never invented. Then approved material is RAG-indexed."""
-    # Read every reference document BEFORE changing anything: a failure must approve nothing (the caller
-    # never commits) and must not leave entries in the non-transactional in-memory knowledge repository.
+    graded); a missing rubric is reported, never invented. Then approved material is RAG-indexed. Approving again
+    changes nothing. Also returns the text of the reference documents: the caller commits, then gives them to
+    share_approved_material()."""
+    # Read every reference document BEFORE changing anything: a failure must approve nothing (the caller never commits).
     ref_texts: Dict[uuid.UUID, str] = {}
     not_read: List[tuple] = []
     for d in db.query(m.Document).filter(m.Document.assessment_id == assessment.id, m.Document.kind.in_(REFERENCE_KINDS)):
@@ -448,49 +449,32 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
     upload_pause.resume_if_over(db, assessment, actor)
     replacements.resume_if_over(db, assessment, actor)
 
-    # Sync with Knowledge Repository for scoped retrieval in evaluation
-    from backend.app.services.retrieval_service import (
-        register_approved_question_material,
-        register_approved_reference_material,
-    )
-    subj_code = assessment.subject.code if assessment.subject else "General"
-    for row in rows:
-        sq = db.get(m.SubQuestion, uuid.UUID(row["id"]))
-        if sq and sq.approved:
-            rubric_dict = (
-                {
-                    "criteria": [
-                        {"name": c.code or c.description[:30], "description": c.description, "max_score": c.max_marks}
-                        for c in (sq.rubric.criteria if sq.rubric else [])
-                    ]
-                }
-                if sq.rubric
-                else {}
-            )
-            register_approved_question_material(
-                assessment_id=str(assessment.id),
-                question_id=sq.full_id,
-                model_answer=sq.model_answer.text if sq.model_answer else "",
-                rubric=rubric_dict,
-                question_text=sq.text,
-                source_file="faculty_portal",
-                subject=subj_code,
-            )
-
-    for d in db.query(m.Document).filter_by(assessment_id=assessment.id):
-        if d.id in ref_texts and d.approved:
-            register_approved_reference_material(
-                assessment_id=str(assessment.id),
-                content=ref_texts[d.id],
-                source_file=d.filename,
-                document_type=d.kind,
-                subject=subj_code,
-            )
-
     index = rag_service.index_assessment(db, assessment, rag, lambda d: ref_texts[d.id])
     for d in db.query(m.Document).filter_by(assessment_id=assessment.id):
         d.index_status = index["status"]
     audit.log(db, actor, "assessment.approved", "assessment", assessment.id,
               {"approved": approved, "rag": index["status"], **({"not_read": dict(not_read)} if not_read else {}), **content_lock.shown_now(db, assessment)})
     unread = [{"filename": name, "problems": problems} for name, problems in not_read]
-    return {"approved_items": approved, "issues": blocked, "rag": index, **({"not_read": unread} if unread else {})}
+    return {"approved_items": approved, "issues": blocked, "rag": index, **({"not_read": unread} if unread else {})}, ref_texts
+
+
+def share_approved_material(db: Session, assessment_id: uuid.UUID, ref_texts: Dict[uuid.UUID, str]) -> None:
+    """Copy what is approved now to the store of the older one-sheet tool. That store is in memory and has no rollback: call
+    this only after the approval was committed, and for one assessment one at a time, so that the newest text ends up last."""
+    from backend.app.services.retrieval_service import (
+        register_approved_question_material,
+        register_approved_reference_material,
+    )
+    db.expire_all()
+    assessment = db.get(m.Assessment, assessment_id)
+    subject = assessment.subject.code if assessment.subject else "General"
+    for sq in db.query(m.SubQuestion).join(m.Question).filter(m.Question.assessment_id == assessment.id, m.SubQuestion.approved.is_(True)):
+        criteria = [{"name": c.code or c.description[:30], "description": c.description, "max_score": c.max_marks}
+                    for c in (sq.rubric.criteria if sq.rubric else [])]
+        register_approved_question_material(
+            assessment_id=str(assessment.id), question_id=sq.full_id, question_text=sq.text, source_file="faculty_portal",
+            model_answer=sq.model_answer.text if sq.model_answer else "", rubric={"criteria": criteria} if sq.rubric else {}, subject=subject)
+    for d in db.query(m.Document).filter_by(assessment_id=assessment.id, approved=True):
+        if d.id in ref_texts:
+            register_approved_reference_material(assessment_id=str(assessment.id), content=ref_texts[d.id],
+                                                 source_file=d.filename, document_type=d.kind, subject=subject)

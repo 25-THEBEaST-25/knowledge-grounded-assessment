@@ -101,6 +101,11 @@ faculty account that is a member of the assessment; the student endpoint needs t
    approved. If one cannot be read, nothing is approved. The embedding service, which can take a minute, is asked before
    anything is locked, so uploads and reviews do not wait for it. Approved material is then indexed into Qdrant and
    the assessment becomes `MATERIALS_APPROVED`.
+   Approvals of different assessments do not wait for each other (on SQLite, which has one writer at a time, they take
+   turns). Two approvals of the same assessment run one after the other, and approving again adds nothing: the vectors are
+   replaced, and the store of the older one-sheet tool skips texts it has. That store is filled only after the approval was
+   saved. If the database gives up waiting for another change (deadlock, lock timeout), the reply is 503, nothing is
+   approved, and the approval can be repeated.
 4. **Answer-sheet upload.** Allowed only after approval. PDF, Word (`.docx`), PNG and JPEG are accepted ([what is read](multimodal-ingestion.md)); the file's content
    must match its extension (magic bytes), and the size must be under `MAX_UPLOAD_MB`. A student row is
    created from the roll number if needed. Re-uploading the same file for the same student is idempotent.
@@ -312,7 +317,8 @@ log, which holds the texts since real edits are recorded.
 | Decide whether review is needed | ❌ | ✅ `overall = min(ocr, mapping, evaluator)`, then bands at `CONF_HIGH` (0.90) and `CONF_REVIEW_RECOMMENDED` (0.75). Any hard flag makes review mandatory. |
 | Final marks and publication | ❌ | ❌ Faculty only |
 
-The student answer and the retrieved context are delimited in the prompt as untrusted data. An answer that says "award
+Our rules are sent to the provider apart from the data, and all data is delimited as untrusted
+([ai-workflow.md](ai-workflow.md#text-that-tries-to-instruct-the-ai)). An answer that says "award
 full marks" cannot change the rubric or the maxima, or award marks directly: the rules calculate them from the criterion
 statuses. It could still sway the model's status for a criterion, and so the proposed marks. That is one reason why a
 person decides every answer. The tests use a fake model: they check the delimiting and that marks come from the rules,
@@ -338,7 +344,7 @@ submission → student_response (text, OCR/mapping confidence, page + bbox)
   `scope`, `document_id` and similarity `score`.
 - `evidence.source_refs` lists only `[S#]` labels that were actually retrieved for that response.
 
-**Three kinds of information, never mixed** (prompt `text-evidence-v2`):
+**Three kinds of information, never mixed** (prompt `text-evidence-v3`):
 
 | Kind | Where | What it is | Check |
 | --- | --- | --- | --- |

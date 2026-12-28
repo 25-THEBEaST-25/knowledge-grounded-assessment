@@ -2,7 +2,7 @@
 /* eslint-disable react-hooks/set-state-in-effect -- data is fetched after mount; state is set after awaited calls */
 "use client";
 
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Check, Download, Loader2, RefreshCw, Send } from "lucide-react";
 import { AppShell } from "../../../../../components/AppShell";
@@ -695,10 +695,22 @@ export default function ReviewPage({
   const [canPublish, setCanPublish] = useState(false);
   const [canUnpublish, setCanUnpublish] = useState(false); // owners only
 
+  // Replies can overtake each other. One that was asked for before what is shown is older, for example from before publishing.
+  const asked = useRef(0);
+  const newest = useRef(0);
+  const look = useCallback(async () => {
+    const number = ++asked.current;
+    const view = await wf.submission(sid);
+    if (number > newest.current) {
+      newest.current = number;
+      setSub(view);
+    }
+    return view;
+  }, [sid]);
+
   const load = useCallback(async () => {
     try {
-      const view = await wf.submission(sid);
-      setSub(view);
+      const view = await look();
       setLoadErr("");
       wf.get(view.assessment_id).then(
         (d) => {
@@ -713,7 +725,7 @@ export default function ReviewPage({
     } catch (e) {
       setLoadErr(e instanceof Error ? e.message : "Failed to load submission.");
     }
-  }, [sid]);
+  }, [look]);
 
   useEffect(() => {
     void load();
@@ -778,25 +790,27 @@ export default function ReviewPage({
       return;
     }
 
-    setMsg(`${confirm ? "OCR confirmed. " : ""}Evaluation is running…`);
+    const running = `${confirm ? "OCR confirmed. " : ""}Evaluation is running…`;
+    setMsg(running);
+    // Marks show before the run has ended, so a person may have reviewed or even published by then: that message stays.
+    const sayAtTheEnd = (text: string) => setMsg((shown) => (shown === running ? text : shown));
     // Evaluation runs in the background. The server set EVALUATING before it accepted the request, so any other
     // status means the run has ended.
     let latest: SubmissionView | null = null;
     for (let i = 0; i < 60; i++) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       try {
-        latest = await wf.submission(sid);
+        latest = await look();
       } catch (e) {
         setAlertMsg(e instanceof Error ? e.message : "Failed to reload the submission.");
         break;
       }
-      setSub(latest);
       if (latest.status !== "EVALUATING") break;
       latest = null;
     }
 
     if (!latest) {
-      setMsg(""); // still running: the page keeps following it
+      sayAtTheEnd(""); // still running: the page keeps following it
     } else {
       const differing = latest.responses.filter((r) => r.readings_differ.length > 0);
       const failed = latest.responses.filter((r) => !hasProposal(r) && r.readings_differ.length === 0);
@@ -804,7 +818,7 @@ export default function ReviewPage({
         ? `The two AI readings differ for ${differing.map((r) => r.subquestion).join(", ")}: compare them and decide those marks yourself.`
         : "";
       if (failed.length) {
-        setMsg(toDecide);
+        sayAtTheEnd(toDecide);
         setAlertMsg(
           `Evaluation finished, but ${failed.length} answer(s) could not be evaluated automatically ` +
           `(${failed.map((r) => r.subquestion).join(", ")}). Check each answer's evaluation plan below for the ` +
@@ -812,7 +826,7 @@ export default function ReviewPage({
           "or Reject and a comment. Results cannot be published until every answer is resolved."
         );
       } else {
-        setMsg(`Re-evaluation complete. Review the updated proposed marks.${toDecide && ` ${toDecide}`}`);
+        sayAtTheEnd(`Re-evaluation complete. Review the updated proposed marks.${toDecide && ` ${toDecide}`}`);
       }
     }
     setConfirming(false);

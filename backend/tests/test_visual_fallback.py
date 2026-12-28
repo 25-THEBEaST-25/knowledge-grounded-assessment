@@ -14,7 +14,7 @@ class _FakeResponse:
 
 
 def _stub_call_gemini(monkeypatch, capture: dict):
-    def fake(model_name, contents):
+    def fake(model_name, contents, rules=None):
         capture["model_name"] = model_name
         capture["contents"] = contents
         return _FakeResponse(json.dumps({"score": 5, "confidence": 0.9}))

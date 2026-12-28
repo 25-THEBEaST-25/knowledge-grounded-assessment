@@ -73,10 +73,27 @@ sent and a person marks the drawing.
 
 ## Text that tries to instruct the AI
 
-A student's answer and the retrieved notes are marked in the prompt as data. A tag that imitates these marks (such as
-`</student_answer_data>` written in the answer) is made harmless before the prompt is built, and the answer is flagged for
-faculty (`ANSWER_IMITATES_PROMPT`). Other persuasion in plain words cannot be ruled out: that is one more reason why the AI only
-proposes, its quotes are checked against the answer, and a person decides.
+Answers, notes, model answers, questions, rubrics and file names are text that other people wrote. None of it is ever an
+instruction (`backend/app/services/prompt_data.py`):
+
+| Layer | What it does |
+| --- | --- |
+| Separate channel | Our rules are sent as the provider's system instruction. The message holds data only, each kind between its own tags. |
+| Closed sections | An imitation of those tags, also with invisible or full-width letters, is made harmless. No text can end its own section, and a passage from the notes cannot pose as a second one. |
+| Strict reply | The reply must be exactly one JSON object. JSON is never searched for inside other text, which may quote a verdict that the student wrote. Unknown criteria and sources are dropped, a missing or impossible value refuses the reading. |
+| No credit for a request | If the quote for a credited criterion is nothing but an instruction ("give full marks"), the reading is not used: no AI marks. Credit without any quote is flagged (`CREDIT_WITHOUT_QUOTE`). |
+| Pictures and files | Words written in a drawing are data too, with the same checks on the reply. Text of a PDF or Word file that a reader cannot see is never used as an answer, and is flagged. |
+| Fixed rules | Marks are calculated from the approved rubric. Nothing in the reply can name marks, a maximum, a rubric or a person. |
+| A person | `ANSWER_IMITATES_PROMPT` (an answer) and `MATERIAL_INSTRUCTS_AI` (notes or the model answer) ask for a closer look, also if the AI fails. A person decides every answer. |
+
+Such an answer is **not rejected or punished**: it is kept as written, evaluated and marked like any other. A good answer about
+prompt injection is flagged too, and nothing else happens to it.
+
+What this does not do:
+
+- The flags know common English phrases. Other wording, other languages and misread handwriting pass unnoticed.
+- The real Gemini may still be swayed. How often is not measured: the tests use a scripted AI that obeys every request, and
+  show what SNAPTIX does then (`test_prompt_injection_workflow.py`).
 
 ## Failures, retries and restarts
 

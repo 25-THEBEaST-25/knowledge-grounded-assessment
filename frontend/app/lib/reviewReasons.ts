@@ -13,6 +13,8 @@ const LABELS: Record<string, string> = {
   READINGS_DIFFER: "The two AI readings differ: no AI marks, decide them yourself",
   JUDGED_FROM_PICTURE: "The AI judged a drawing: compare what it says it saw with the sheet",
   ANSWER_IMITATES_PROMPT: "The answer contains text that looks like an attempt to instruct the AI: read it yourself",
+  MATERIAL_INSTRUCTS_AI: "The model answer or the notes contain text that looks like an attempt to instruct the AI: check where they come from",
+  CREDIT_WITHOUT_QUOTE: "The AI gave credit without quoting the answer",
   QUOTE_NOT_IN_ANSWER: "The AI quoted words that are not in the answer",
   LOW_OCR_CONFIDENCE: "The handwriting was hard to read",
   UNCERTAIN_QUESTION_MAPPING: "Unsure which question this answer belongs to",
