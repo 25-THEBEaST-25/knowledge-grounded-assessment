@@ -29,7 +29,7 @@ os.environ.update(
     CORS_ORIGINS=os.environ["E2E_FRONTEND_URL"],
     GEMINI_API_KEY="",
     OCR_CACHE_ENABLED="true",
-    VISUAL_EVALUATION_ENABLED="true",  # the pictures go to scripted_gemini below
+    VISUAL_EVALUATION_ENABLED="true",  # but see _only_if_named_so
 )
 for name in ("QDRANT_URL", "QDRANT_API_KEY", "FACULTY_API_KEY", "STUDENT_API_KEY"):
     os.environ.pop(name, None)
@@ -42,7 +42,7 @@ from qdrant_client import QdrantClient  # noqa: E402
 from backend.app.db import models as m  # noqa: E402
 from backend.app.db.session import get_engine  # noqa: E402
 from backend.app.main import app  # noqa: E402
-from backend.app.services import evaluation_service, materials_service, ocr_service, rag_service  # noqa: E402
+from backend.app.services import evaluation_service, materials_service, ocr_service, orchestrator, rag_service  # noqa: E402
 from backend.tests.assessment_helpers import HashEmbedder  # noqa: E402
 
 STEP_SECONDS = 0.7  # long enough for the browser to observe PROCESSING / EVALUATING
@@ -114,6 +114,12 @@ def _scripted_look(contents):
          "ocr_quote": "", "rationale": "The arrow is there.", "confidence": 0.95, "source_refs": []} for c in criteria]}))
 
 
+def _only_if_named_so(real):
+    """Drawings are switched on for the whole server, but tests of both ways share one: here only for assessments with
+    "drawings on" in the title."""
+    return lambda run: real(run) if "drawings on" in run.db.get(m.Assessment, run.sub.assessment_id).title else []
+
+
 def _crash_on_request(real):
     """An unhandled exception on demand, to check what the browser is told about a genuine HTTP 500."""
     def create_assessment(*args, **kwargs):
@@ -139,6 +145,7 @@ def main() -> None:
     _seed_admin()
     ocr_service.set_ocr_backend(ScriptedOCR())
     evaluation_service._call_gemini = scripted_gemini
+    orchestrator._pictures = _only_if_named_so(orchestrator._pictures)
     materials_service.create_assessment = _crash_on_request(materials_service.create_assessment)
     rag_service.set_rag(rag_service.RAG(client=QdrantClient(":memory:"), embedder=HashEmbedder(), collection="e2e"))
     # Playwright stops the server with SIGTERM, which uvicorn re-raises after its own shutdown: turn it into a

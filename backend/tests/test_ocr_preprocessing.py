@@ -8,6 +8,7 @@ that end-to-end; see backend/README.md for the honest caveat.
 """
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from backend.app.services.ocr_service import (
@@ -104,3 +105,24 @@ def test_denoise_removes_isolated_noise_pixel_when_enabled(monkeypatch):
     arr[25, 25] = 0  # isolated noise pixel surrounded by uniform background
     out = preprocess_for_ocr(arr)
     assert out[25, 25, 0] == 200  # median filter removes the isolated outlier
+
+
+@pytest.mark.parametrize("ink", [0, 150], ids=["pen", "pencil"])
+def test_a_few_words_on_a_page_with_a_noisy_background_stay_legible(ink):
+    """Less than 1% of the page is written on, and the paper is not perfectly even (a JPEG scan): stretching from the
+    darkest 1% made the noise as black as the writing, and OCR read nonsense."""
+    noise = np.random.default_rng(1).integers(250, 256, (1400, 1000, 1), dtype=np.uint8)
+    page = np.repeat(noise, 3, axis=2)
+    page[100:104, 100:600] = ink  # one thin stroke
+
+    out = preprocess_for_ocr(page).astype(int)
+
+    scale = out.shape[0] / page.shape[0]
+    paper = out[round(300 * scale):]
+    stroke = out[round(101 * scale):round(103 * scale), round(200 * scale):round(500 * scale)]
+    assert paper.min() > 200 and stroke.max() < 60
+
+
+def test_an_empty_page_is_not_turned_into_marks():
+    noise = np.random.default_rng(1).integers(250, 256, (1400, 1000, 1), dtype=np.uint8)
+    assert preprocess_for_ocr(np.repeat(noise, 3, axis=2)).min() >= 240

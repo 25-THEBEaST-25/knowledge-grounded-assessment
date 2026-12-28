@@ -3,7 +3,7 @@ import { approvedAssessment, evaluatedSubmission, QUESTION_PAPER, reviewUrl, sig
 
 test("a drawing judged by the AI says what it saw, never as the student's words, and asks for a person", async ({ page, request }) => {
   await signInFaculty(page, "Dr. Drawing");
-  const { id } = await approvedAssessment(request, undefined, QUESTION_PAPER.replace("Explain", "Draw a diagram of"));
+  const { id } = await approvedAssessment(request, unique("Quiz with drawings on"), QUESTION_PAPER.replace("Explain", "Draw a diagram of"));
   const sid = await evaluatedSubmission(request, id, unique("R"));
   await page.goto(reviewUrl(id, sid));
 
