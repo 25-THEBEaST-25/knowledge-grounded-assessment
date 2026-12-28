@@ -106,6 +106,8 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | `/faculty/workflow` | List the account's assessments and create one | **Live backend** |
 | `/faculty/workflow/[id]` | Upload materials, review/edit items, approve, upload answer sheets, confirm OCR and evaluate | **Live backend** |
 | `/faculty/workflow/[id]/review/[sid]` | Per-question review: page image, extracted text and OCR correction, OCR confirmation banner, criteria, evidence, sources, confidence, accept/modify/reject, publish | **Live backend** |
+| `/faculty/course-plans` | The account's course plans; create one for a subject in which it owns an assessment | **Live backend** |
+| `/faculty/course-plans/[id]` | CO attainment with its counts, for the plan and per assessment; course outcomes, the CO of each question, the attainment rule (never prefilled), POs/PSOs and the matrix | **Live backend** |
 | `/student/workflow` | The signed-in student's published results | **Live backend** |
 | `/faculty/evaluate` | Standalone handwritten-evaluation tool | Standalone endpoint |
 | `/faculty` | Redirects to `/faculty/workflow` | — |
@@ -118,6 +120,7 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | --- | --- |
 | `session.ts` | Sign-in and the `/auth` calls. Sends every request with `credentials: "include"` and, on writes, the session's CSRF token, kept in memory only. |
 | `workflowApi.ts` | Typed client for the live workflow API, through `session.ts`. |
+| `coursePlans.ts` | Typed client for course plans and CO attainment. Shows what the server calculated; calculates nothing again. |
 | `api.ts` | Client for the standalone `/handwritten/*` endpoint. |
 
 Shared UI lives in `frontend/app/components` (`AppShell`, `AppSidebar`, `ConnectionBar`,
