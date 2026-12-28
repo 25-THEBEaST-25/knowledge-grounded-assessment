@@ -64,7 +64,7 @@ Every page reads the database through the API. The prototype pages built on a sa
 | `/faculty` | Redirects to `/faculty/workflow` | — |
 | `/faculty/workflow`, `/faculty/workflow/[id]`, `/faculty/workflow/[id]/review/[sid]` | **Live backend**: the 12-step assessment workflow |
 | `/faculty/evaluate` | Standalone `POST /handwritten/evaluate` tool (on an assessment you own) |
-| `/student` | **Live backend**: the student's dashboard of published results |
+| `/student` | **Live backend**: the student's dashboard: assessments, published results, and the percentage of each published result and of its questions |
 | `/student/workflow` | **Live backend**: published results only, question by question |
 | `/login`, `/register`, `/reset-password`, `/account`, `/admin` | **Live backend**: accounts and administration |
 | `/roadmap` | What is implemented vs. planned |
