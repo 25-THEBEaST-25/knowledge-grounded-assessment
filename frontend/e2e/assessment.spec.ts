@@ -12,6 +12,7 @@ test("create an assessment, upload and correct its materials, then approve", asy
   const title = unique("Networks quiz");
   await page.goto("/faculty/workflow");
   const create = page.getByRole("button", { name: "Create" });
+  await expect(page.getByText(/Papers with a choice, such as .answer any two., are not supported yet/)).toBeVisible();
   await expect(create).toBeDisabled();
   await page.getByLabel("Subject code").fill("CN301");
   await page.getByLabel("Subject name").fill("Computer Networks");

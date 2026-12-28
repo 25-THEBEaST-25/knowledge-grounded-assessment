@@ -98,6 +98,7 @@ export default function WorkflowHome() {
 
         <CardBody>
           <form
+            aria-describedby="choice-papers"
             className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[180px_220px_minmax(240px,1fr)_auto]"
             onSubmit={(e) => {
               e.preventDefault();
@@ -156,6 +157,10 @@ export default function WorkflowHome() {
               {busy ? "Creating…" : "Create"}
             </button>
           </form>
+          <p id="choice-papers" className="mt-3 text-sm leading-6 text-slate-700">
+            Papers with a choice, such as &ldquo;answer any two&rdquo;, are not supported yet: every question counts towards
+            the total, and one a student leaves out counts as not answered.
+          </p>
         </CardBody>
       </Card>
 
