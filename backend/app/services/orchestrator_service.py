@@ -25,6 +25,7 @@ from backend.app.services.evaluators.base import BaseEvaluator
 from backend.app.services.evaluators.code_evaluator import CodeEvaluator
 from backend.app.services.evaluators.concept_evaluator import ConceptEvaluator
 from backend.app.services.evaluators.diagram_visual_evaluator import DiagramVisualEvaluator, is_diagram_question
+from backend.app.services.prompt_data import tries_to_instruct
 from backend.app.services.retrieval_service import retrieve_grounding_sources
 from backend.app.services.rubric_scoring_service import score_rubric_deterministically
 from backend.app.services.segmentation_service import normalize_question_id
@@ -279,6 +280,9 @@ def evaluate_with_orchestrator(
         review_flags.append("no_answer_detected")
     elif len(student_answer.strip()) < 15:
         review_flags.append("short_answer")
+
+    if tries_to_instruct(student_answer):
+        review_flags.append("answer_instructs_ai")
 
     if ocr_confidence < 0.55:
         review_flags.append("low_ocr_confidence")

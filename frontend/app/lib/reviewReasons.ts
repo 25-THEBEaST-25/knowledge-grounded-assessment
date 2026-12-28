@@ -11,6 +11,8 @@ const LABELS: Record<string, string> = {
   EVALUATOR_NOT_IMPLEMENTED: "This answer type has no AI evaluator: mark it yourself",
   READINGS_DIFFER: "The two AI readings differ: no AI marks, decide them yourself",
   ANSWER_IMITATES_PROMPT: "The answer contains text that looks like an attempt to instruct the AI: read it yourself",
+  MATERIAL_INSTRUCTS_AI: "The model answer or the notes contain text that looks like an attempt to instruct the AI: check where they come from",
+  CREDIT_WITHOUT_QUOTE: "The AI gave credit without quoting the answer",
   QUOTE_NOT_IN_ANSWER: "The AI quoted words that are not in the answer",
   LOW_OCR_CONFIDENCE: "The handwriting was hard to read",
   UNCERTAIN_QUESTION_MAPPING: "Unsure which question this answer belongs to",
