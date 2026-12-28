@@ -107,6 +107,7 @@ class ReviewIn(RequestBody):
     comment: str = ""
     max_marks: Optional[float] = None  # the maximum shown to the reviewer: marks decided out of another are refused
     ai_marks: Optional[float] = None  # the AI marks shown to the reviewer: ACCEPT is refused if they are others now
+    texts_version: Optional[str] = None  # names the texts shown to the reviewer: 409 if one was changed since
 
 
 # ---------- faculty: setup ----------
@@ -351,7 +352,8 @@ def correct_text(response_id: str, body: TextPatch, db: Session = Depends(get_db
 def review(response_id: str, body: ReviewIn, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     rid = _response(db, who, response_id, GRADE).id
     _wrap(review_service.record_review, db, rid, reviewer=who.actor, action=body.action,
-          final_marks=body.final_marks, comment=body.comment, max_marks=body.max_marks, ai_marks=body.ai_marks)
+          final_marks=body.final_marks, comment=body.comment, max_marks=body.max_marks, ai_marks=body.ai_marks,
+          shown_texts=body.texts_version)
     db.commit()
     return read_models.response_view(db, db.get(m.StudentResponse, rid))
 

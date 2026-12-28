@@ -1,5 +1,5 @@
 import { expect, type APIRequestContext } from "@playwright/test";
-import { API_URL, approvedAssessment, approveMaterials, createAssessment, addDocuments, csrf, evaluatedSubmission, getSubmission, reviewUrl, RUBRIC, signInFaculty, test, unique } from "./support";
+import { API_URL, approvedAssessment, approveMaterials, createAssessment, addDocuments, csrf, evaluatedSubmission, getSubmission, reviewAll, reviewUrl, RUBRIC, signInFaculty, test, unique } from "./support";
 
 async function changeModelAnswer(request: APIRequestContext, id: string, text: string) {
   const items = (await (await request.get(`${API_URL}/assessments/${id}`)).json()).items as { id: string; full_id: string }[];
@@ -36,6 +36,35 @@ test("AI marks from before a changed model answer are kept, not accepted, and ev
   await page.reload();
   await expect(page.getByTestId("changed-since-review")).toContainText("The model answer changed after these marks were decided");
   await expect(page.getByText("Faculty-reviewed final marks: 4/4")).toBeVisible();
+});
+
+test("marks decided for an earlier model answer are not published until a person decides them again", async ({ page, request }) => {
+  await signInFaculty(page, "Dr. Again");
+  const { id } = await approvedAssessment(request);
+  const sid = await evaluatedSubmission(request, id, unique("R"));
+  await reviewAll(request, sid);
+  await page.goto(reviewUrl(id, sid));
+  await expect(page.getByText("Faculty-reviewed final marks: 4/4")).toBeVisible();
+  await changeModelAnswer(request, id, "SYN, SYN-ACK and ACK, with sequence numbers.");
+  await approveMaterials(request, id);
+
+  // This page still shows the earlier model answer: it can neither publish nor decide marks from it.
+  await page.getByRole("button", { name: "Publish final marks" }).click();
+  await expect(page.getByText(/Not published: texts changed after the marks were decided: Q1a \(model answer\)/)).toBeVisible();
+  await page.getByLabel("Final marks").fill("3");
+  await page.getByLabel("Review comment").fill("Sequence numbers are missing");
+  await page.getByRole("button", { name: "Modify" }).click();
+  await expect(page.getByText(/Review not saved: .* changed after it was shown to you/)).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByTestId("changed-since-review")).toContainText("Decide them again before publishing");
+  await page.getByLabel("Final marks").fill("3");
+  await page.getByLabel("Review comment").fill("Sequence numbers are missing");
+  await page.getByRole("button", { name: "Modify" }).click();
+  await expect(page.getByText("Faculty-reviewed final marks: 3/4")).toBeVisible();
+  await expect(page.getByTestId("changed-since-review")).toHaveCount(0);
+  await page.getByRole("button", { name: "Publish final marks" }).click();
+  await expect(page.getByText("Published: the student can now see final marks.")).toBeVisible();
 });
 
 test("an answer without an AI evaluator shows no AI marks, not 0", async ({ page, request }) => {

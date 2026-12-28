@@ -130,6 +130,7 @@ function ResponsePanel({
         comment,
         max_marks: r.max_marks, // what this page shows: the server refuses marks decided out of another maximum
         ai_marks: r.ai_marks, // the same: Accept is refused if the AI proposes other marks by now
+        texts_version: r.texts_version, // the same: refused if the question, model answer or answer reads differently by now
         ...(action !== "ACCEPT" ? { final_marks: Number(marks) } : {}),
       });
       setComment("");
@@ -357,8 +358,8 @@ function ResponsePanel({
               )}
               {r.changed_since_review.length > 0 && (
                 <p data-testid="changed-since-review" className="mt-1 text-sm leading-6 text-amber-900">
-                  The {r.changed_since_review.join(" and the ")} changed after these marks were decided. The marks still count: check
-                  them, and review the answer again if they should change.
+                  The {r.changed_since_review.join(" and the ")} changed after these marks were decided. Decide them again
+                  before publishing; the marks may stay the same.
                 </p>
               )}
               {r.review_outdated && (
@@ -620,11 +621,11 @@ export default function ReviewPage({
   const [confirming, setConfirming] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [unpublishReason, setUnpublishReason] = useState("");
-  // Whether this account may publish here: hidden until known. The server checks again when publishing.
   const [unpublishMessage, setUnpublishMessage] = useState("");
+  // Whether this account may publish here: hidden until known. The server checks again when publishing.
   const [canPublish, setCanPublish] = useState(false);
-
   const [canUnpublish, setCanUnpublish] = useState(false); // owners only
+
   const load = useCallback(async () => {
     try {
       const view = await wf.submission(sid);
@@ -681,7 +682,8 @@ export default function ReviewPage({
     try {
       await wf.unpublish(sid, unpublishReason.trim(), unpublishMessage.trim());
       setUnpublishReason("");
-      setMsg("Unpublished: the student no longer sees this result. Make the correction, then publish again.");
+      setUnpublishMessage("");
+      setMsg("Unpublished: the student no longer sees this result. They were told. Make the correction, then publish again.");
       await load();
     } catch (e) {
       setAlertMsg(e instanceof Error ? e.message : "Unpublishing failed.");
@@ -858,8 +860,6 @@ export default function ReviewPage({
                     placeholder="e.g. Q1a was marked against the wrong rubric line"
                   />
                 </label>
-                <button
-                  type="button"
                 <label className="min-w-64 flex-1 text-sm font-medium">
                   Message to the student
                   <input
@@ -870,6 +870,8 @@ export default function ReviewPage({
                     placeholder="e.g. We are checking the marks of question 1 again"
                   />
                 </label>
+                <button
+                  type="button"
                   disabled={publishing || !unpublishReason.trim() || !unpublishMessage.trim()}
                   onClick={unpublish}
                   className={`${primaryButton} bg-amber-700 hover:bg-amber-800`}

@@ -246,9 +246,90 @@ def test_an_uploaded_model_answer_a_question_and_the_answers_text_are_named_too(
     assert answer(world)["changed_since_review"] == ["question", "model answer"]
 
 
+def _change(w, what):
+    if what == "question":
+        assert edit(w, text="Explain UDP.").status_code == 200 and approve(w).status_code == 200
+    elif what == "model answer":
+        change_model_answer(w)
+    else:
+        correct_text(w, "I do not know.")
+
+
+@pytest.mark.parametrize("what", ["question", "model answer", "answer"])
+def test_a_result_is_published_only_when_its_marks_were_decided_for_the_present_texts(world, what):
+    """It used to be published: the student got 4 marks for an answer that now reads "I do not know."."""
+    accept_all(world["alice"], world["X"])
+    _change(world, what)
+    before = marks_and_reviews()
+    refused = publish(world)
+    assert refused.status_code == 409 and f"Q1a ({what})" in refused.json()["detail"], refused.text
+    assert world["sam"].get("/students/me/results").json() == [] and marks_and_reviews() == before
+
+    # A person may keep the same marks, but has to say so.
+    assert review(world, action="MODIFY", final_marks=4, comment="Checked again").status_code == 200
+    assert publish(world).status_code == 200
+    assert [r["final_total"] for r in world["sam"].get("/students/me/results").json()] == [6]
+
+
+def test_a_text_that_was_put_back_needs_no_new_decision(world):
+    accept_all(world["alice"], world["X"])
+    original = answer(world)["student_text"]
+    correct_text(world, "A slip.")
+    assert publish(world).status_code == 409
+    correct_text(world, original)
+    assert publish(world).status_code == 200
+
+
+def test_a_published_result_stays_when_the_model_answer_changes_but_waits_when_published_again(world):
+    accept_all(world["alice"], world["X"])
+    assert publish(world).status_code == 200
+    change_model_answer(world)
+    assert [r["final_total"] for r in world["sam"].get("/students/me/results").json()] == [6]
+    withdrawn = world["alice"].post(f"/submissions/{world['X']['submission']}/unpublish",
+                                    json={"reason": "New model answer", "message": "We are checking your marks again."})
+    assert withdrawn.status_code == 200 and publish(world).status_code == 409
+
+
+# ---------- a review of texts that were changed ----------
+REVIEWS = {"accept": {"action": "ACCEPT"}, "modify": {"action": "MODIFY", "final_marks": 3, "comment": "Read it"},
+           "reject": {"action": "REJECT", "comment": "Read it"}}
+
+
+@pytest.mark.parametrize("what", ["question", "model answer", "answer"])
+@pytest.mark.parametrize("body", [REVIEWS["modify"], REVIEWS["reject"]], ids=["modify", "reject"])
+def test_marks_decided_on_a_page_that_shows_an_earlier_text_are_not_saved(world, what, body):
+    """They used to be saved as the newer decision, so nothing said any more that a text had changed."""
+    seen = answer(world)["texts_version"]
+    _change(world, what)
+    before = marks_and_reviews()
+    refused = review(world, **body, texts_version=seen)
+    assert refused.status_code == 409 and "Reload the page" in refused.json()["detail"], refused.text
+    assert marks_and_reviews() == before
+    assert answer(world)["texts_version"] != seen
+    assert review(world, **body, texts_version=answer(world)["texts_version"]).status_code == 200
+
+
+@pytest.mark.parametrize("body", REVIEWS.values(), ids=REVIEWS)
+def test_marks_are_not_saved_when_the_model_answer_changes_while_they_are_being_saved(world, monkeypatch, body):
+    """Also for a client that does not say which texts it showed."""
+    hold = review_service._hold_submission_unless_processing
+
+    def changed_meanwhile(db, submission_id):
+        db.commit()
+        monkeypatch.setattr(review_service, "_hold_submission_unless_processing", hold)
+        change_model_answer(world)
+        hold(db, submission_id)
+
+    monkeypatch.setattr(review_service, "_hold_submission_unless_processing", changed_meanwhile)
+    refused = review(world, **body)
+    assert refused.status_code == 409 and "model answer" in refused.json()["detail"], refused.text
+    assert not answer(world)["reviewed"] and answer(world)["reviews"] == []
+
+
 def test_students_are_told_none_of_this(world):
     accept_all(world["alice"], world["X"])
     change_model_answer(world)
+    assert review(world, action="MODIFY", final_marks=4, comment="Right by the new model answer too").status_code == 200
     assert publish(world).status_code == 200
     shown = world["sam"].get("/students/me/results").text
     assert "outdated" not in shown and "changed" not in shown and "no_evaluator" not in shown and NEW_ANSWER not in shown

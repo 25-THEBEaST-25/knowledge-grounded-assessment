@@ -276,7 +276,7 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | GET | `/submissions/{id}` | Full review view |
 | GET | `/submissions/{id}/page/{n}` | Answer-sheet page image |
 | PATCH | `/responses/{rid}/text` | Correct OCR text (resets OCR confirmation) |
-| POST | `/responses/{rid}/review` | `ACCEPT` / `MODIFY` / `REJECT` with `final_marks` and `comment`; `max_marks` and `ai_marks` as shown to the reviewer: 409 if they are others now |
+| POST | `/responses/{rid}/review` | `ACCEPT` / `MODIFY` / `REJECT` with `final_marks` and `comment`; `max_marks`, `ai_marks` and `texts_version` as shown to the reviewer: 409 if they are others now |
 | POST | `/submissions/{id}/publish` | Publish a fully reviewed result (again after an unpublish: `result.republished`). A published result is locked: changes get 409 |
 | POST | `/submissions/{id}/unpublish` | `{"reason", "message"}`: withdraw a published result for a correction (owner only); the reason is audited, the student gets the message |
 | GET | `/assessments/{id}/dashboard` | Per-assessment summary |

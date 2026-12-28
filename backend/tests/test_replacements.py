@@ -9,7 +9,7 @@ import pytest
 
 from backend.app.db import models as m
 from backend.app.db.session import new_session
-from backend.app.services import replacements, review_service, student_portal
+from backend.app.services import replacements, review_service, student_portal, submission_service
 from backend.app.services.audit import Actor
 from backend.tests.account_helpers import client, csrf, db_engine, fast_hashing  # noqa: F401
 from backend.tests.assessment_helpers import png
@@ -376,3 +376,33 @@ def test_an_upload_that_waited_for_a_withdrawal_is_refused(w):
     r = _second_waits_for_first(
         lambda db: replacements.withdraw(db, db.get(m.Assessment, uuid.UUID(aid(w))), Actor("Alice"), "R001", REASON), lambda: submit(w))
     assert r.status_code == 409 and len(page(w)["submissions"]) == 1
+
+
+# ---------- a review and a new sheet at the same moment ----------
+def _new_sheet(db, w):
+    student = db.query(m.Student).filter_by(roll_key="r001").one()
+    user = db.get(m.User, student.user_id)
+    submission_service.upload_submission(db, db.get(m.Assessment, uuid.UUID(aid(w))), roll_no="R001", student_name="Sam",
+                                         filename="new.png", content=png(77), actor=Actor(user.name, user.id),
+                                         submitted_by=user.id, answers_current_questions=True)
+
+
+def test_accepting_waits_for_a_new_sheet_and_is_refused_on_the_replaced_one(w):
+    assert permit(w).status_code == 201
+    before = fingerprint("human_reviews", "assessment_results")
+    r = _second_waits_for_first(lambda db: _new_sheet(db, w), lambda: w["alice"].post(
+        f"/responses/{w['X']['responses'][0]}/review", json={"action": "ACCEPT"}))
+    assert r.status_code == 409 and "replaced by a newer one" in r.json()["detail"], r.text
+    assert fingerprint("human_reviews", "assessment_results") == before
+
+
+def test_a_new_sheet_waits_for_a_review_that_stays_with_the_first_sheet(w):
+    open_uploads(w)
+    assert permit(w).status_code == 201
+    rid = uuid.UUID(w["X"]["responses"][0])
+    r = _second_waits_for_first(lambda db: review_service.record_review(db, rid, reviewer="Alice", action="ACCEPT", final_marks=None),
+                                lambda: submit(w, seed=78))
+    assert r.status_code == 201, r.text
+    assert sheet(w, first(w))["replaced_by"] and not sheet(w, first(w))["result"]["published"]
+    with new_session() as db:
+        assert [h.response_id for h in db.query(m.HumanReview)] == [rid]
