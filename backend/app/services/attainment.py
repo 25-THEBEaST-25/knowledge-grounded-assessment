@@ -11,7 +11,7 @@ A very old result can hold an answer whose marks nobody decided. That student is
 without the question the percentage would flatter them, and 0 for it would be a mark nobody gave.
 
 The target and the cut-offs are what faculty entered in the plan. Without them, or without results, there is no figure at
-all: None, never 0. PO/PSO attainment is not calculated: its formula is the college's policy, and nobody has decided it."""
+all: None, never 0. PO and PSO attainment starts from these levels: programme_attainment.py."""
 from math import fsum
 from typing import Dict, Iterable, List, Optional
 

@@ -78,6 +78,11 @@ POLICIES = {
     **{route: "faculty" for route in [
         ("GET", "/faculty/overview"), ("GET", "/course-plans"), ("POST", "/course-plans"),
         ("GET", "/course-plans/{plan_id}"), ("DELETE", "/course-plans/{plan_id}"),
+        ("PATCH", "/course-plans/{plan_id}/term"), ("PATCH", "/course-plans/{plan_id}/programme"),
+        ("PATCH", "/course-plans/{plan_id}/method"),
+        # Programmes: their owner only, in the same way.
+        ("GET", "/programmes"), ("POST", "/programmes"), ("PATCH", "/programmes/{programme_id}"), ("DELETE", "/programmes/{programme_id}"),
+        ("GET", "/programmes/{programme_id}/attainment"), ("GET", "/course-plans/{plan_id}/programme-attainment"),
         ("PATCH", "/course-plans/{plan_id}/rule"), ("DELETE", "/course-plans/{plan_id}/rule"),
         ("POST", "/course-plans/{plan_id}/outcomes"), ("PATCH", "/course-plans/{plan_id}/outcomes/{outcome_id}"),
         ("DELETE", "/course-plans/{plan_id}/outcomes/{outcome_id}"),
@@ -90,7 +95,7 @@ POLICIES = {
     **{route: "assessment" for route in [
         ("GET", "/assessments"), ("GET", "/assessments/{assessment_id}"),
         ("POST", "/assessments/{assessment_id}/documents"),
-        ("PATCH", "/assessments/{assessment_id}/subquestions/{subquestion_id}"),
+        ("PATCH", "/assessments/{assessment_id}/subquestions/{subquestion_id}"), ("PATCH", "/assessments/{assessment_id}/term"),
         ("POST", "/assessments/{assessment_id}/approve"), ("POST", "/assessments/{assessment_id}/submissions"),
         ("POST", "/submissions/{submission_id}/process"), ("POST", "/submissions/{submission_id}/confirm-ocr"),
         ("POST", "/submissions/{submission_id}/evaluate"), ("GET", "/submissions/{submission_id}"),
@@ -120,6 +125,7 @@ def _url(path: str) -> str:
             .replace("{response_id}", "00000000-0000-0000-0000-000000000004")
             .replace("{invite_id}", "00000000-0000-0000-0000-000000000005")
             .replace("{user_id}", "00000000-0000-0000-0000-000000000006")
+            .replace("{programme_id}", "00000000-0000-0000-0000-000000000010")
             .replace("{plan_id}", "00000000-0000-0000-0000-000000000007")
             .replace("{outcome_id}", "00000000-0000-0000-0000-000000000008")
             .replace("{question_id}", "00000000-0000-0000-0000-000000000009"))

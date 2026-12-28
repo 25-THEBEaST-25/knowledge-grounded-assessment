@@ -1,7 +1,8 @@
-"""Course plans: one faculty member's outcomes, CO-PO/PSO matrix, attainment rule and question mapping for one subject.
+"""Course plans: one faculty member's outcomes, CO-PO/PSO matrix, attainment rule and question mapping for one subject in one
+term.
 
-A plan is visible to its owner only; to everyone else it does not exist. It covers the assessments of its subject that
-its owner owns at this moment. That is asked at every reading, never stored: when an ownership ends, the assessment is out
+A plan is visible to its owner only; to everyone else it does not exist. It covers the assessments of its subject and its
+term that its owner owns at this moment; a plan without a term covers those without one. That is asked at every reading, never stored: when an ownership ends, the assessment is out
 of the plan at once, although the mappings of its questions stay (and count again if the ownership comes back).
 
 Every change first takes the plan row until commit (_hold), so simultaneous edits of one plan run one after the other and
@@ -15,7 +16,7 @@ from sqlalchemy import Select, func, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, review_service
+from backend.app.services import audit, content_lock, review_service, terms
 from backend.app.services.audit import Actor
 from backend.app.services.visible_text import has_visible_text
 
@@ -66,8 +67,19 @@ def owned_assessments(user_id) -> Select:
 
 def covered(plan: m.CoursePlan) -> Select:
     """The ids of the assessments the plan covers now."""
+    return _of_subject(plan).where(m.Assessment.term_key == plan.term_key)
+
+
+def _of_subject(plan: m.CoursePlan) -> Select:
     return select(m.Assessment.id).where(m.Assessment.subject_id == plan.subject_id,
                                          m.Assessment.id.in_(owned_assessments(plan.owner_user_id)))
+
+
+def left_out(db: Session, plan: m.CoursePlan) -> List[Dict]:
+    """The owner's assessments of the subject that the plan does not cover because their term is another, oldest first."""
+    rows = db.scalars(select(m.Assessment).where(m.Assessment.id.in_(_of_subject(plan)), m.Assessment.term_key != plan.term_key)
+                      .order_by(m.Assessment.created_at, m.Assessment.id))
+    return [{"id": str(a.id), "title": a.title, **terms.of(a)} for a in rows]
 
 
 # ---------- reading ----------
@@ -85,12 +97,12 @@ def outcomes_of(db: Session, plan: m.CoursePlan) -> List[m.CourseOutcome]:
                   key=lambda o: content_lock.natural(o.code_key))
 
 
-def _programme_outcomes(db: Session, plan: m.CoursePlan) -> List[m.ProgrammeOutcome]:
+def programme_outcomes_of(db: Session, plan: m.CoursePlan) -> List[m.ProgrammeOutcome]:
     return sorted(db.scalars(select(m.ProgrammeOutcome).where(m.ProgrammeOutcome.plan_id == plan.id)),
                   key=lambda o: (o.kind, content_lock.natural(o.code_key)))
 
 
-def _mappings(db: Session, plan: m.CoursePlan) -> List[m.OutcomeMapping]:
+def mappings_of(db: Session, plan: m.CoursePlan) -> List[m.OutcomeMapping]:
     return list(db.scalars(select(m.OutcomeMapping).join(m.CourseOutcome, m.CourseOutcome.id == m.OutcomeMapping.course_outcome_id)
                            .where(m.CourseOutcome.plan_id == plan.id)))
 
@@ -100,11 +112,12 @@ def mine(db: Session, user_id) -> Dict:
     plans = db.execute(
         select(m.CoursePlan, m.Subject, func.count(m.CourseOutcome.id)).join(m.Subject, m.Subject.id == m.CoursePlan.subject_id)
         .outerjoin(m.CourseOutcome, m.CourseOutcome.plan_id == m.CoursePlan.id)
-        .where(m.CoursePlan.owner_user_id == user_id).group_by(m.CoursePlan.id, m.Subject.id).order_by(m.Subject.code)).all()
+        .where(m.CoursePlan.owner_user_id == user_id).group_by(m.CoursePlan.id, m.Subject.id)
+        .order_by(m.Subject.code, m.CoursePlan.term_key)).all()
     planned = [subject.id for _, subject, _ in plans]
     free = db.scalars(select(m.Subject).where(m.Subject.id.in_(_subjects_owned(user_id)), m.Subject.id.not_in(planned))
                       .order_by(m.Subject.code))
-    return {"plans": [{"id": str(p.id), "subject": _subject(s), "outcomes": n, "rule_set": rule_of(p) is not None} for p, s, n in plans],
+    return {"plans": [{"id": str(p.id), "subject": _subject(s), **terms.of(p), "outcomes": n, "rule_set": rule_of(p) is not None} for p, s, n in plans],
             "subjects_without_plan": [_subject(s) for s in free]}
 
 
@@ -113,7 +126,7 @@ def _subjects_owned(user_id) -> Select:
 
 
 def view(db: Session, plan: m.CoursePlan) -> Dict:
-    outcomes, programme = outcomes_of(db, plan), _programme_outcomes(db, plan)
+    outcomes, programme = outcomes_of(db, plan), programme_outcomes_of(db, plan)
     questions = dict(db.execute(
         select(m.QuestionOutcome.course_outcome_id, func.count()).join(m.SubQuestion, m.SubQuestion.id == m.QuestionOutcome.subquestion_id)
         .join(m.Question, m.Question.id == m.SubQuestion.question_id)
@@ -121,10 +134,11 @@ def view(db: Session, plan: m.CoursePlan) -> Dict:
         .group_by(m.QuestionOutcome.course_outcome_id)).all())
     row = {o.id: i for i, o in enumerate(outcomes)}
     column = {o.id: i for i, o in enumerate(programme)}
-    cells = [x for x in _mappings(db, plan) if x.course_outcome_id in row and x.programme_outcome_id in column]  # none added meanwhile
+    cells = [x for x in mappings_of(db, plan) if x.course_outcome_id in row and x.programme_outcome_id in column]  # none added meanwhile
     cells.sort(key=lambda x: (row[x.course_outcome_id], column[x.programme_outcome_id]))
     return {
-        "id": str(plan.id), "subject": _subject(db.get(m.Subject, plan.subject_id)), "rule": rule_of(plan),
+        "id": str(plan.id), "subject": _subject(db.get(m.Subject, plan.subject_id)), **terms.of(plan), "rule": rule_of(plan),
+        "programme_id": plan.programme_id and str(plan.programme_id), "po_method": plan.po_method, "left_out": left_out(db, plan),
         "outcomes": [{"id": str(o.id), "code": o.code, "description": o.description, "questions": questions.get(o.id, 0)} for o in outcomes],
         "programme_outcomes": [{"id": str(o.id), "kind": o.kind, "code": o.code, "description": o.description} for o in programme],
         "mappings": [{"course_outcome_id": str(x.course_outcome_id), "programme_outcome_id": str(x.programme_outcome_id),
@@ -162,28 +176,84 @@ def _log(db: Session, plan_id, actor: Actor, action: str, payload: Dict) -> None
     audit.log(db, actor, f"course_plan.{action}", "course_plan", plan_id, payload)
 
 
-def create(db: Session, actor: Actor, subject_id) -> m.CoursePlan:
+def _refuse_term_in_use(db: Session, subject: m.Subject, user_id, term: Dict, but=None) -> None:
+    taken = db.scalar(select(m.CoursePlan).where(m.CoursePlan.subject_id == subject.id, m.CoursePlan.owner_user_id == user_id,
+                                                 m.CoursePlan.term_key == m.term_key(**term)))
+    if taken is not None and taken.id != but:
+        when = terms.named(taken)
+        raise PlanConflict(f"You already have a course plan for {subject.code}{f' in {when}' if when else ''}. Nothing was changed.")
+
+
+def create(db: Session, actor: Actor, subject_id, academic_year: Optional[str] = None, semester: Optional[str] = None) -> m.CoursePlan:
     """For a subject the caller owns an assessment in. Others look like missing ones, so codes cannot be tested."""
+    term = terms.clean(academic_year, semester)
     subject = db.scalar(select(m.Subject).where(m.Subject.id == _id(subject_id, "Subject"), m.Subject.id.in_(_subjects_owned(actor.user_id))))
     if subject is None:
         raise NotFound("Subject not found")
-    if db.scalar(select(m.CoursePlan.id).where(m.CoursePlan.subject_id == subject.id, m.CoursePlan.owner_user_id == actor.user_id)):
-        raise PlanConflict(f"You already have a course plan for {subject.code}. Nothing was changed.")
-    plan = m.CoursePlan(subject_id=subject.id, owner_user_id=actor.user_id)
+    _refuse_term_in_use(db, subject, actor.user_id, term)
+    plan = m.CoursePlan(subject_id=subject.id, owner_user_id=actor.user_id, **term)
     db.add(plan)
     db.flush()
-    _log(db, plan.id, actor, "created", {"subject": subject.code})
+    _log(db, plan.id, actor, "created", {"subject": subject.code, **_given(term)})
+    return plan
+
+
+def _given(fields: Dict) -> Dict:
+    return {f: value for f, value in fields.items() if value is not None}
+
+
+def set_term(db: Session, plan_id, actor: Actor, academic_year: Optional[str], semester: Optional[str]) -> m.CoursePlan:
+    """Which assessments the plan covers follows from it. Mappings of questions it then leaves out stay and count again with
+    their term."""
+    term = terms.clean(academic_year, semester)
+    plan = _hold(db, plan_id, actor)
+    before = terms.of(plan)
+    if term != before:
+        _refuse_term_in_use(db, db.get(m.Subject, plan.subject_id), actor.user_id, term, but=plan.id)
+        plan.academic_year, plan.semester = term["academic_year"], term["semester"]
+        db.flush()
+        _log(db, plan.id, actor, "term_changed", {"from": before, "to": term})
+    return plan
+
+
+def set_programme(db: Session, plan_id, actor: Actor, programme_id) -> m.CoursePlan:
+    """One of the caller's own programmes, or None."""
+    plan = _hold(db, plan_id, actor)
+    new = programme_id and db.scalar(select(m.Programme).where(m.Programme.id == _id(programme_id, "Programme"),
+                                                               m.Programme.owner_user_id == actor.user_id))
+    if programme_id is not None and not new:
+        raise NotFound("Programme not found")
+    old = plan.programme_id and db.get(m.Programme, plan.programme_id)
+    if (old and old.id) != (new and new.id):
+        plan.programme_id = new.id if new else None
+        db.flush()
+        _log(db, plan.id, actor, "programme_changed", {"from": old and old.name, "to": new.name if new else None})
+    return plan
+
+
+def set_method(db: Session, plan_id, actor: Actor, method: Optional[str]) -> m.CoursePlan:
+    """How PO and PSO attainment is calculated, or None: not at all. Which is right is the college's policy, not ours."""
+    if method is not None and method not in m.PO_METHODS:
+        raise PlanError("Unknown method. Nothing was changed.")
+    plan = _hold(db, plan_id, actor)
+    before = plan.po_method
+    if method != before:
+        plan.po_method = method
+        db.flush()
+        _log(db, plan.id, actor, "po_method_changed", {"from": before, "to": method})
     return plan
 
 
 def delete(db: Session, plan_id, actor: Actor) -> None:
     plan = _hold(db, plan_id, actor)
-    outcomes, programme = outcomes_of(db, plan), _programme_outcomes(db, plan)
+    outcomes, programme = outcomes_of(db, plan), programme_outcomes_of(db, plan)
     code = {o.id: o.code for o in (*outcomes, *programme)}
+    programme_of = plan.programme_id and db.get(m.Programme, plan.programme_id).name
     _log(db, plan.id, actor, "deleted", {
         "subject": db.get(m.Subject, plan.subject_id).code, "rule": rule_of(plan),
+        **_given({**terms.of(plan), "programme": programme_of, "po_method": plan.po_method}),
         "outcomes": {o.code: o.description for o in outcomes}, "programme_outcomes": {o.code: o.description for o in programme},
-        "mappings": [[code[x.course_outcome_id], code[x.programme_outcome_id], x.strength] for x in _mappings(db, plan)],
+        "mappings": [[code[x.course_outcome_id], code[x.programme_outcome_id], x.strength] for x in mappings_of(db, plan)],
         "questions": _mapped_questions(db, m.QuestionOutcome.plan_id == plan.id, with_outcome=True)})
     db.delete(plan)
     db.flush()

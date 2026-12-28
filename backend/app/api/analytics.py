@@ -14,7 +14,7 @@ from backend.app.api import access
 from backend.app.api.access import Caller
 from backend.app.db.session import get_db
 from backend.app.schemas.request_body import RequestBody
-from backend.app.services import attainment, course_plans as plans
+from backend.app.services import attainment, course_plans as plans, programme_attainment, terms
 
 router = APIRouter(tags=["Analytics"])
 
@@ -26,7 +26,7 @@ def _wrap(fn, *a, **kw):
         raise HTTPException(404, str(exc))
     except plans.PlanConflict as exc:
         raise HTTPException(409, str(exc))
-    except plans.PlanError as exc:
+    except (plans.PlanError, terms.TermError) as exc:
         raise HTTPException(422, str(exc))
 
 
@@ -43,6 +43,23 @@ def _change(db: Session, fn, *a, view=plans.view):
 
 class PlanIn(RequestBody):
     subject_id: str
+    academic_year: Optional[str] = None
+    semester: Optional[str] = None
+
+
+class TermIn(RequestBody):
+    """Both are required; null: none."""
+    academic_year: Optional[str]
+    semester: Optional[str]
+
+
+class PlanProgrammeIn(RequestBody):
+    programme_id: Optional[str]  # required; null takes the plan out of its programme
+
+
+class MethodIn(RequestBody):
+    """No default: which formula applies is the college's decision."""
+    method: Optional[Literal["weighted_mean", "scaled_strength"]]  # required; null clears it
 
 
 class RuleIn(RequestBody):
@@ -90,7 +107,7 @@ def list_plans(db: Session = Depends(get_db), who: Caller = Depends(access.facul
 
 @router.post("/course-plans", status_code=201)
 def create_plan(body: PlanIn, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
-    return _change(db, plans.create, who.actor, body.subject_id)
+    return _change(db, plans.create, who.actor, body.subject_id, body.academic_year, body.semester)
 
 
 @router.get("/course-plans/{plan_id}")
@@ -101,6 +118,22 @@ def get_plan(plan_id: str, db: Session = Depends(get_db), who: Caller = Depends(
 @router.delete("/course-plans/{plan_id}")
 def delete_plan(plan_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     return _change(db, plans.delete, plan_id, who.actor, view=lambda _db, _plan: {"deleted": True})
+
+
+@router.patch("/course-plans/{plan_id}/term")
+def set_term(plan_id: str, body: TermIn, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    return _change(db, plans.set_term, plan_id, who.actor, body.academic_year, body.semester)
+
+
+@router.patch("/course-plans/{plan_id}/programme")
+def set_programme(plan_id: str, body: PlanProgrammeIn, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    return _change(db, plans.set_programme, plan_id, who.actor, body.programme_id)
+
+
+@router.patch("/course-plans/{plan_id}/method")
+def set_method(plan_id: str, body: MethodIn, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """How PO and PSO attainment is calculated from the CO levels."""
+    return _change(db, plans.set_method, plan_id, who.actor, body.method)
 
 
 @router.patch("/course-plans/{plan_id}/rule")
@@ -167,6 +200,12 @@ def map_question(plan_id: str, question_id: str, body: QuestionIn, db: Session =
 @router.get("/course-plans/{plan_id}/attainment")
 def get_attainment(plan_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     return attainment.of_plan(db, _wrap(plans.owned, db, plan_id, who.user.id))
+
+
+@router.get("/course-plans/{plan_id}/programme-attainment")
+def get_programme_attainment(plan_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """The plan's POs and PSOs, with every CO that went into them."""
+    return programme_attainment.of_plan(db, _wrap(plans.owned, db, plan_id, who.user.id))
 
 
 @router.get("/faculty/overview")
