@@ -295,6 +295,41 @@ def test_a_disagreement_that_arrives_while_accept_is_sent_wins(world, monkeypatc
     assert not answer(world)["reviewed"]
 
 
+# ---------- a question that states no maximum ----------
+@pytest.fixture()
+def no_stated_maximum(world):
+    """Q1a is out of its rubric: 4."""
+    with new_session() as db:
+        db.get(m.SubQuestion, db.get(m.StudentResponse, uuid.UUID(answer(world)["id"])).subquestion_id).max_marks = None
+        db.commit()
+    return world
+
+
+@pytest.mark.parametrize("decision, marks", [({"action": "MODIFY", "final_marks": 3}, 3), ({"action": "REJECT"}, 0)], ids=["marks", "rejected"])
+def test_an_answer_the_readings_differ_on_is_still_out_of_its_rubric(no_stated_maximum, read_as, decision, marks):
+    w = no_stated_maximum
+    read_as({}, {"C2": "MISSING"})
+    r = answer(w)
+    assert (r["ai_marks"], r["max_marks"], view(w)["result"]["max_total"]) == (None, 4, 6)
+    assert review(w, action="MODIFY", final_marks=4.5, comment="x").status_code == 422
+    assert review(w, comment="x", **decision).status_code == 200
+    assert review(w, "Q1b", action="ACCEPT").status_code == 200 and publish(w).status_code == 200
+    result = w["sam"].get("/students/me/results").json()[0]
+    assert (result["final_total"], result["max_total"]) == (marks + 2, 6)
+    assert [(q["final_marks"], q["max_marks"]) for q in result["questions"]] == [(marks, 4), (2, 2)]
+    assert w["sam"].get("/students/me/progress").json()["results"][0]["questions"][0]["max_marks"] == 4
+
+
+def test_marks_a_person_gave_before_the_readings_differed_still_count(no_stated_maximum, read_as):
+    w = no_stated_maximum
+    assert review(w, action="MODIFY", final_marks=3, comment="x").status_code == 200
+    assert review(w, "Q1b", action="ACCEPT").status_code == 200
+    read_as({}, {"C2": "MISSING"})
+    r = answer(w)
+    assert (r["reviewed"], r["final_marks"], r["max_marks"], r["review_outdated"]) == (True, 3, 4, None)
+    assert publish(w).status_code == 200 and view(w)["result"]["final_total"] == 5
+
+
 # ---------- everyone else ----------
 def test_students_never_see_that_the_readings_differed(world, read_as):
     read_as({}, {"C2": "MISSING"})
