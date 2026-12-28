@@ -232,12 +232,29 @@ not by an LLM**:
 
 Each plan is stored in `evaluation_plans`, with one `evaluation_tasks` row per evaluator, its reason, attempts,
 timestamps and error. Only the **TEXT** evaluator is implemented. Other evaluator tasks are stored as
-`NOT_IMPLEMENTED` with the reason "requires faculty marking"; no marks are simulated for them. Re-evaluating
-supersedes the previous plan instead of deleting it.
+`NOT_IMPLEMENTED` with the reason "requires faculty marking"; no marks are simulated for them. An answer with only such
+tasks has no AI marks (`ai_marks: null`, `no_evaluator: true`), never 0, and cannot be accepted: a person decides with
+Modify or Reject. Re-evaluating supersedes the previous plan instead of deleting it.
 
-Before running, the orchestrator blocks evaluation (plan `FAILED`, zero proposed marks, mandatory review) if
+Before running, the orchestrator blocks evaluation (plan `FAILED`, no proposed marks, mandatory review) if
 the rubric is missing (`RUBRIC_MISSING`), the model answer is not approved (`MODEL_ANSWER_NOT_APPROVED`), or no
 answer was found (`ANSWER_NOT_FOUND`).
+
+### When a question or model answer changes after marking
+
+AI marks are a proposal for one answer, one question text and one model answer. Each evaluation records fingerprints of
+all three.
+
+| When | What happens |
+| --- | --- |
+| The change waits for approval | Evaluating a sheet that answers the question is refused (409) and changes nothing, forced or not. Until now it dropped the earlier AI marks. New notes alone do not stop an evaluation |
+| The change is approved | The earlier AI marks stay visible, marked outdated (`ai_outdated`), and cannot be accepted (422). **Evaluate again** on the review page judges only those answers; the earlier run stays in the history |
+| It changes while an evaluation runs | That answer's new marks are discarded (audit `evaluation.discarded_stale`), the earlier ones stay |
+| A person had already decided the marks | They still count and can be published. The review page says what changed since (`changed_since_review`: question, model answer or the answer's text). A new review ends the message |
+
+Putting the earlier text back makes the AI marks current again. The question's fingerprint is recorded since this rule
+exists; earlier evaluations are compared by their model answer only. What changed since a review is read from the audit
+log, which holds the texts since real edits are recorded.
 
 ---
 
@@ -312,8 +329,8 @@ Implemented in `review_service.record_review`:
 
 | Action | Final marks | Requirements |
 | --- | --- | --- |
-| `ACCEPT` | The AI-proposed marks | The answer's current text has been evaluated (422 before evaluation, or after a correction until it is evaluated again) |
-| `MODIFY` | `final_marks` supplied by faculty | Must differ from the AI proposal, if the current text has one; comment required |
+| `ACCEPT` | The AI-proposed marks | The answer's current text has been evaluated (422 before evaluation, or after a correction until it is evaluated again), against the present question and model answer |
+| `MODIFY` | `final_marks` supplied by faculty | Must differ from the AI proposal, if there is one that can be accepted; comment required |
 | `REJECT` | `final_marks` if supplied, otherwise 0 | Comment required |
 
 Final marks must be between 0 and the answer's maximum. Reviews are **append-only**: the AI result is never
@@ -604,6 +621,7 @@ Roster changes and setting changes are audited (`roster.added`, `roster.removed`
 | Wrong OCR text | Correction saved; OCR confirmation reset; review page shows the confirmation banner | Click **Confirm OCR & evaluate**; only the corrected answers are re-evaluated |
 | Evaluation requested on unconfirmed or unextracted OCR | HTTP 422 with the reason; nothing is evaluated | Confirm the OCR (or process the sheet) first |
 | Text correction (or OCR confirmation) while the submission is `EVALUATING` | HTTP 409: "This answer was not changed: the submission is being evaluated right now..."; nothing is saved | Wait until the status leaves `EVALUATING`, then save the correction again, re-confirm and evaluate |
+| Evaluation requested while a question of the sheet waits for approval | HTTP 409: "Not evaluated: Q1a was changed and is waiting for approval..."; earlier AI marks are kept | Approve, then evaluate again |
 | Evaluation requested while one is already running | HTTP 409; no second run is scheduled | Wait for the running evaluation to finish |
 | Qdrant or embeddings unavailable | Retrieval `UNAVAILABLE`; evaluation continues without context, and this is shown | Start Qdrant and approve again to re-index |
 | Gemini unavailable or invalid output | See next section | See next section |
@@ -642,9 +660,10 @@ shape, an invalid status or confidence, a rubric criterion left out, or empty):
 - Publishing is refused until every answer has been reviewed, so no failure can reach a student; students never see
   AI marks at all, only published final marks.
 
-**Data from earlier versions.** Before this rule, Accept on a failed evaluation recorded 0 marks. Such answers are
-not changed automatically: the review page flags them ("These final marks came from accepting a failed AI
-evaluation"), and a Modify with a comment replaces them, also after publishing (the student then sees the new marks,
+**Data from earlier versions.** Before this rule, Accept on a failed evaluation recorded 0 marks, and so did Accept on an
+answer without an AI evaluator (a calculation, code, a drawing, a choice). Such answers are
+not changed automatically: the review page flags them ("These final marks came from accepting an AI evaluation that
+judged nothing"), and a Modify with a comment replaces them, also after publishing (the student then sees the new marks,
 and the audit log records the change).
 
 ---
@@ -721,7 +740,7 @@ student/document text is delimited as untrusted data.
   re-upload) is refused with 409 so grading history is preserved. Changing it would need rubric versioning.
 - Minor technical debt: a rejected document upload rolls back its database rows, but the file already written under
   `STORAGE_DIR` is left behind as an unreferenced orphan. Harmless; clean up later.
-- `POST /submissions/{id}/evaluate` checks its preconditions (extracted, OCR confirmed) before returning `202`, so
+- `POST /submissions/{id}/evaluate` checks its preconditions (extracted, OCR confirmed, no question waiting for approval: 409) before returning `202`, so
   those refusals reach the client as HTTP 422. Failures during the evaluation itself are recorded per answer
   (task error, `EVALUATOR_FAILED`). `POST /submissions/{id}/process` likewise claims the submission before scheduling
   anything, refusing with HTTP 409 after faculty review or while it is being evaluated or processed. Failures during

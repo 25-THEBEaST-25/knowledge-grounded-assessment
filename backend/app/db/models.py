@@ -364,7 +364,7 @@ class HumanReview(_Row, Base):
 class AssessmentResult(_Row, Base):
     __tablename__ = "assessment_results"
     submission_id: Mapped[uuid.UUID] = fk("submissions.id", unique=True)
-    ai_total: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)  # None: an answer has no AI proposal
+    ai_total: Mapped[float | None] = mapped_column(Float, nullable=True)  # None: an answer has no AI proposal
     final_total: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_total: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String(20), default="AI_PROPOSED")  # AI_PROPOSED|UNDER_REVIEW|FINAL

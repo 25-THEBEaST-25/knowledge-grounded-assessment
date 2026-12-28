@@ -16,11 +16,12 @@ def response_view(db, r: m.StudentResponse) -> Dict:
     result = results[0] if results else None
     raw_by_result = {x.id: (x.raw_output or {}) for x in results}
     criteria = []
+    unevaluated = review_service.without_evaluator(plan)  # its stored rows are placeholders, not a judgement
     for c in (sq.rubric.criteria if sq.rubric else []):
         s = scores.get(c.id)
         e = ev_by_id.get(s.evidence_id) if s and s.evidence_id else None
         criteria.append({"code": c.code, "description": c.description, "max_marks": c.max_marks,
-                         "awarded": s.awarded if s else None, "flags": s.flags if s else [],
+                         "awarded": s.awarded if s and not unevaluated else None, "flags": s.flags if s else [],
                          "evidence": _evidence_view(e, c.code, raw_by_result.get(e.result_id, {}), r.text) if e else None})
     reviews = db.query(m.HumanReview).filter_by(response_id=r.id).order_by(m.HumanReview.created_at).all()
     band = ("HIGH_CANDIDATE" if marks["overall_confidence"] >= policy.high_threshold()
@@ -36,6 +37,8 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "confidence_band": band, "ai_marks": marks["ai_marks"], "max_marks": marks["max_marks"],
         "final_marks": marks["final_marks"], "reviewed": marks["reviewed"], "criteria": criteria,
         "review_outdated": marks["review_outdated"], "ai_marks_before_limit": marks["ai_marks_before_limit"],
+        "ai_outdated": marks["ai_outdated"], "no_evaluator": review_service.without_evaluator(plan),
+        "changed_since_review": review_service.changed_since_review(db, r, sq, reviews[-1] if marks["reviewed"] else None),
         "plan": ({"id": str(plan.id), "type": plan.response_type, "status": plan.status,
                   "tasks": [{"evaluator": t.evaluator, "status": t.status, "reason": t.reason, "attempts": t.attempts,
                              "error": t.error, "started_at": t.started_at, "finished_at": t.finished_at} for t in plan.tasks]}
@@ -43,10 +46,11 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "retrieval": ({"status": result.retrieval_status, "sources": result.retrieved_chunks} if result else None),
         "provenance": ((result.raw_output or {}).get("provenance") if result else None),
         "history": _history(db, r),
-        # Before failed evaluations proposed nothing, ACCEPT on one recorded 0 marks that nobody decided. Flag such a
-        # final mark so a person can decide it (MODIFY with a comment); it is never changed automatically.
+        # Before failed evaluations, and answers without an AI evaluator, proposed nothing, ACCEPT on one recorded 0 marks
+        # that nobody decided. Flag such a final mark so a person can decide it (MODIFY with a comment); it is never
+        # changed automatically.
         "accepted_failed_evaluation": bool(reviews) and reviews[-1].action == "ACCEPT" and plan is not None
-                                      and plan.status == "FAILED",
+                                      and (plan.status == "FAILED" or review_service.without_evaluator(plan)),
         "reviews": [{"reviewer": h.reviewer, "action": h.action, "ai_marks": h.ai_marks, "final_marks": h.final_marks,
                      "max_marks": h.max_marks, "comment": h.comment, "at": h.created_at} for h in reviews],
     }

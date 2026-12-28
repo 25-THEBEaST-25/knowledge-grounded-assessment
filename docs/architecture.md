@@ -514,9 +514,10 @@ is rejected as malformed, rather than scoring the missing criteria as 0.
 
 For each response, `evaluate_response`:
 
-1. Returns early (`ALREADY_EVALUATED`) if the current plan is `DONE`, unless `force=true`.
+1. Returns early (`ALREADY_EVALUATED`) if the current plan is `DONE`, unless `force=true` or the question or model answer
+   changed since. While the question waits for approval it does nothing, and an earlier proposal stays.
 2. Checks hard preconditions: approved rubric with criteria, approved model answer, and a detected
-   answer. Any failure creates a `FAILED` plan, scores zero, and flags the response
+   answer. Any failure creates a `FAILED` plan without marks, and flags the response
    (`RUBRIC_MISSING`, `MODEL_ANSWER_NOT_APPROVED`, `ANSWER_NOT_FOUND`), which forces review.
 3. **Plans** the evaluation. `classify_response` uses **deterministic regular expressions, not an LLM**,
    to label the response `TEXT`, `MATH`, `CODE`, `VISUAL`, `MCQ` or `MIXED`. It persists an
