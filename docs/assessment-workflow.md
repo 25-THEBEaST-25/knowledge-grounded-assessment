@@ -567,7 +567,8 @@ Two things to know:
 - New model answers or notes still need approving again. Until then the assessment is in `DRAFT`: students see the same
   questions as before, but their uploads are [paused](#when-uploads-stop-because-of-the-faculty).
 - The older `/materials/approve` and `/handwritten/evaluate` routes write only to the in-memory knowledge repository
-  used for retrieval. They cannot change the questions students see, so they are not locked.
+  used for retrieval. They cannot change the questions students see, so they are not locked. Like the workflow, they and
+  `/evaluation/evaluate` refuse a model answer without visible text (422), so the AI is never asked to judge against nothing.
 
 **Restarts and updates.** The versions are computed from the stored content, so a restart changes nothing: an open page
 can still submit, and an outdated one is still refused. A page opened before an update that introduced or changed a

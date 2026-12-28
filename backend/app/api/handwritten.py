@@ -28,6 +28,7 @@ from backend.app.services.ocr_service import (
     extract_text,
 )
 from backend.app.services.pipeline_service import evaluate_handwritten_image
+from backend.app.services.visible_text import empty_model_answers
 from backend.app.services.segmentation_service import segment_answers
 
 logger = logging.getLogger(__name__)
@@ -182,6 +183,8 @@ async def evaluate(
         if "assessment_id" in spec.model_fields_set and spec.assessment_id not in (None, assessment_id, scope):
             raise HTTPException(status_code=422, detail="Every question must belong to the assessment_id sent.")
         spec.assessment_id = scope
+    if problem := empty_model_answers((spec.question_id, spec.model_answer) for spec in specs):
+        raise HTTPException(status_code=422, detail=problem)
 
     # Prefer the plural field when supplied, otherwise use the legacy field.
     uploads = images if images else ([image] if image is not None else [])
