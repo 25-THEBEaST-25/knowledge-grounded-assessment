@@ -104,7 +104,7 @@ def test_a_word_document_of_pictures_needs_the_ocr_engine(ocr):
 def test_every_note_of_the_parser_has_words_for_faculty():
     from backend.app.services import document_worker
     documented = document_worker._Docx.__doc__.split("Notes:")[1]
-    assert all(note in documented for note in ingestion_service._DOCX_NOTES) and len(ingestion_service._DOCX_NOTES) == 6
+    assert all(note in documented for note in ingestion_service._DOCX_NOTES) and len(ingestion_service._DOCX_NOTES) == 8
 
 
 def test_faculty_are_told_at_the_upload_and_again_at_the_approval(env, ocr):  # noqa: F811

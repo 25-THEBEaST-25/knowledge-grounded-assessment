@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect -- data is fetched after mount; state is set after awaited calls */
 "use client";
 
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -14,10 +14,14 @@ import {
 import { AppShell } from "../../../components/AppShell";
 import { AssessmentTermCard } from "../../../components/AssessmentTermCard";
 import { SessionBar } from "../../../components/SessionBar";
+import { DistributionView } from "../../../components/DistributionView";
+import { LoadState } from "../../../components/ui/LoadState";
 import { StudentsCard } from "../../../components/StudentsCard";
 import { TeamCard } from "../../../components/TeamCard";
 import { Card, CardBody, CardHeader } from "../../../components/ui/Card";
 import { Badge } from "../../../components/ui/Badge";
+import { coursePlans } from "../../../lib/coursePlans";
+import { useLoaded } from "../../../lib/useLoaded";
 import {
   wf,
   type AssessmentDetail,
@@ -37,7 +41,7 @@ const KINDS: [string, string][] = [
 const ACTIVE = ["PROCESSING", "EVALUATING"];
 
 const inputClass =
-  "block w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-700 shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-700";
+  "block w-full min-w-0 rounded-lg border border-slate-400 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-700 shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-700";
 
 const fileInputClass =
   "block w-full min-w-0 cursor-pointer rounded-lg border border-slate-300 bg-white text-sm text-slate-800 file:mr-3 file:cursor-pointer file:rounded-l-lg file:border-0 file:border-r file:border-slate-300 file:bg-indigo-50 file:px-3 file:py-2 file:font-medium file:text-indigo-700 hover:file:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60";
@@ -46,10 +50,13 @@ interface ItemProps {
   id: string;
   item: Item;
   lock: ContentLock;
+  /** The owner. Graders read the same fields. */
+  canEdit: boolean;
+  onEdited: (item: string, edited: boolean) => void;
   onSaved: () => void;
 }
 
-function ItemFields({ id, item, lock, onSaved }: ItemProps) {
+function ItemFields({ id, item, lock, canEdit, onEdited, onSaved }: ItemProps) {
   const locked = lock.questions_shown || lock.results_published || lock.answered;
   const [text, setText] = useState(item.text);
   const [marks, setMarks] = useState(item.max_marks?.toString() ?? "");
@@ -59,6 +66,12 @@ function ItemFields({ id, item, lock, onSaved }: ItemProps) {
   const [crit, setCrit] = useState<Criterion[]>(item.rubric ?? []);
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
+  const edited = text !== item.text || marks !== (item.max_marks?.toString() ?? "") || answer !== (item.model_answer ?? "")
+    || JSON.stringify(crit) !== JSON.stringify(item.rubric ?? []);
+  useEffect(() => {
+    onEdited(item.id, edited);
+    return () => onEdited(item.id, false);
+  }, [item.id, edited, onEdited]);
 
   async function save() {
     setSaving(true);
@@ -84,7 +97,8 @@ function ItemFields({ id, item, lock, onSaved }: ItemProps) {
     setCrit(crit.map((c, j) => (j === i ? { ...c, ...patch } : c)));
 
   return (
-    <div className="mt-3 space-y-3">
+    <fieldset disabled={!canEdit} className="mt-3 min-w-0 space-y-3">
+      <legend className="sr-only">{item.full_id}</legend>
       <label className="block text-sm font-medium text-slate-700">
         Question
         <textarea
@@ -139,7 +153,7 @@ function ItemFields({ id, item, lock, onSaved }: ItemProps) {
         <p className="text-sm font-medium text-slate-700">
           Rubric criteria{" "}
           {crit.length === 0 && (
-            <span className="text-rose-600">
+            <span className="text-rose-700">
               (none — this question cannot be auto-graded)
             </span>
           )}
@@ -178,7 +192,7 @@ function ItemFields({ id, item, lock, onSaved }: ItemProps) {
             </label>
             <button
               type="button"
-              className="text-sm font-medium text-rose-600 hover:text-rose-800"
+              className="text-sm font-medium text-rose-700 hover:text-rose-800"
               onClick={() =>
                 setCrit(crit.filter((_, j) => j !== i))
               }
@@ -202,21 +216,22 @@ function ItemFields({ id, item, lock, onSaved }: ItemProps) {
         </button>
       </fieldset>
 
-      {err && <p className="text-sm text-rose-600">{err}</p>}
+      {err && <p role="alert" className="text-sm text-rose-700">{err}</p>}
 
-      <button
+      {canEdit && <button
         type="button"
         disabled={saving || (needsReason && !marksReason.trim())}
         onClick={save}
         className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
       >
         {saving ? "Saving…" : "Save (requires re-approval)"}
-      </button>
-    </div>
+      </button>}
+      {edited && <span className="ml-3 text-sm text-amber-800">Not saved yet</span>}
+    </fieldset>
   );
 }
 
-function ItemEditor({ id, item, lock, onSaved }: ItemProps) {
+function ItemEditor({ item, ...rest }: ItemProps) {
   return (
     <details className="rounded-xl border border-slate-200 bg-white p-3">
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium text-slate-800">
@@ -235,13 +250,32 @@ function ItemEditor({ id, item, lock, onSaved }: ItemProps) {
           would overwrite it on the next save. */}
       <ItemFields
         key={JSON.stringify([item.text, item.max_marks, item.model_answer, item.rubric])}
-        id={id}
         item={item}
-        lock={lock}
-        onSaved={onSaved}
+        {...rest}
       />
     </details>
   );
+}
+
+/** How the class did, read when somebody opens it. */
+function Distribution({ id }: { id: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card className="mt-6">
+      <CardHeader title="Distribution of results" subtitle="Published results only, in percent of the marks. No names." />
+      <CardBody>
+        <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+          <summary className="cursor-pointer text-sm font-medium text-indigo-700">Show the distribution</summary>
+          {open && <div className="mt-4"><LoadedDistribution id={id} /></div>}
+        </details>
+      </CardBody>
+    </Card>
+  );
+}
+
+function LoadedDistribution({ id }: { id: string }) {
+  const { data, error, reload } = useLoaded(useCallback(() => coursePlans.assessmentDistribution(id), [id]));
+  return data ? <DistributionView of={data} showAssessment={false} /> : <LoadState what="the distribution" error={error} retry={() => void reload()} />;
 }
 
 export default function AssessmentHub({
@@ -253,21 +287,32 @@ export default function AssessmentHub({
 
   const [detail, setDetail] = useState<AssessmentDetail | null>(null);
   const [dash, setDash] = useState<Dashboard | null>(null);
-  const [msg, setMsg] = useState("");
+  const [msg, setMsg] = useState(""); // what was done
+  const [refused, setRefused] = useState(""); // what was not
+  const shown = useRef<HTMLDivElement>(null);
+  const [edited, setEdited] = useState<string[]>([]); // questions with unsaved changes
+  const onEdited = useCallback((item: string, yes: boolean) =>
+    setEdited((all) => (all.includes(item) === yes ? all : yes ? [...all, item] : all.filter((x) => x !== item))), []);
   const [loadErr, setLoadErr] = useState("");
   const [busy, setBusy] = useState("");
   const [roll, setRoll] = useState("");
   const [name, setName] = useState("");
   const [answersCurrent, setAnswersCurrent] = useState(false);
 
+  // Replies can overtake each other: one that was asked for before what is shown is older.
+  const asked = useRef(0);
+  const newest = useRef(0);
   const load = useCallback(async () => {
+    const number = ++asked.current;
     try {
       const [d, b] = await Promise.all([wf.get(id), wf.dashboard(id)]);
+      if (number < newest.current) return;
+      newest.current = number;
       setDetail(d);
       setDash(b);
       setLoadErr("");
     } catch (e) {
-      setLoadErr(e instanceof Error ? e.message : "Failed to load assessment");
+      if (number > newest.current) setLoadErr(e instanceof Error ? e.message : "Failed to load assessment");
     }
   }, [id]);
 
@@ -289,16 +334,20 @@ export default function AssessmentHub({
   async function act(label: string, fn: () => Promise<unknown>) {
     setBusy(label);
     setMsg("");
+    setRefused("");
 
     try {
       await fn();
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Operation failed");
+      setRefused(e instanceof Error ? e.message : "Operation failed");
     } finally {
       await load(); // also after a failure: an earlier step may have succeeded (uploaded, but not processed)
       setBusy("");
     }
   }
+
+  // The buttons are far below the place where the page says what happened.
+  useEffect(() => { if (msg || refused) shown.current?.scrollIntoView({ block: "nearest" }); }, [msg, refused]);
 
   const approved = detail?.status === "MATERIALS_APPROVED";
   const manage = detail?.can_manage ?? false;
@@ -358,14 +407,10 @@ export default function AssessmentHub({
         </p>
       )}
 
-      {msg && (
-        <p
-          role="status"
-          className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"
-        >
-          {msg}
-        </p>
-      )}
+      <div ref={shown} className="scroll-m-4">
+        {msg && <p role="status" className="mb-4 break-words rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm text-sky-950">{msg}</p>}
+        {refused && <p role="alert" className="mb-4 break-words rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900">{refused}</p>}
+      </div>
 
       {manage && (detail?.student_uploads === "open" || detail?.student_uploads === "paused") && (
         <p role="note" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="uploads-warning">
@@ -465,7 +510,7 @@ export default function AssessmentHub({
           action={
             <button
               type="button"
-              disabled={!!busy || !detail?.items.length || !manage}
+              disabled={!!busy || !detail?.items.length || !manage || edited.length > 0}
               onClick={() =>
                 act("approve", async () => {
                   const result = await wf.approve(id);
@@ -483,7 +528,7 @@ export default function AssessmentHub({
                   );
                 })
               }
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy === "approve" ? (
                 <Loader2 size={16} className="animate-spin" />
@@ -497,12 +542,20 @@ export default function AssessmentHub({
 
         <CardBody>
           <div className="space-y-3">
+            {edited.length > 0 && (
+              <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="unsaved-questions">
+                Save your changes to {detail?.items.filter((i) => edited.includes(i.id)).map((i) => i.full_id).join(", ")} first: approving would approve the
+                text as it was before them.
+              </p>
+            )}
             {detail?.items.map((item) => (
               <ItemEditor
                 key={item.id}
                 id={id}
                 item={item}
                 lock={detail.content_lock}
+                canEdit={detail.can_manage}
+                onEdited={onEdited}
                 onSaved={load}
               />
             ))}
@@ -522,7 +575,7 @@ export default function AssessmentHub({
           title="3 · Student submissions"
           subtitle={
             approved
-              ? "Upload a student's PDF, PNG or JPG answer sheet."
+              ? "Upload a student's PDF, PNG, JPG or Word (.docx) answer sheet."
               : "Approve the assessment materials before uploading submissions."
           }
         />
@@ -553,7 +606,7 @@ export default function AssessmentHub({
 
             <div className="flex items-end">
               <label
-                className={`inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-indigo-700 bg-indigo-600 px-4 py-2 text-sm font-semibold text-white ${sheetReady
+                className={`inline-flex min-h-10 w-full items-center has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-indigo-700 justify-center gap-2 rounded-lg border border-indigo-700 bg-indigo-600 px-4 py-2 text-sm font-semibold text-white ${sheetReady
                   ? "cursor-pointer hover:bg-indigo-700"
                   : "cursor-not-allowed opacity-50"
                   }`}
@@ -619,7 +672,7 @@ export default function AssessmentHub({
                     {submission.filename}
                   </p>
                   {submission.error && (
-                    <p className="mt-1 text-xs text-rose-600">
+                    <p className="mt-1 text-xs text-rose-700">
                       {submission.error}
                     </p>
                   )}
@@ -729,7 +782,7 @@ export default function AssessmentHub({
           <CardBody>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="text-left text-xs text-slate-00">
+                <thead className="text-left text-xs text-slate-600">
                   <tr>
                     <th className="py-2 pr-3">Question</th>
                     <th className="py-2 pr-3">Answers</th>
@@ -804,7 +857,7 @@ export default function AssessmentHub({
             </div>
 
             {dash && dash.review_queue.length > 0 && (
-              <p className="mt-3 flex items-center gap-2 text-xs text-amber-700">
+              <p className="mt-3 flex items-center gap-2 text-xs text-amber-800">
                 <AlertTriangle size={14} />
                 {dash.review_queue.length} answer(s) awaiting faculty review
               </p>
@@ -818,6 +871,7 @@ export default function AssessmentHub({
           </CardBody>
         </Card>
       </div>
+      {detail && <Distribution id={id} />}
     </AppShell>
   );
 }

@@ -83,8 +83,8 @@ const ROADMAP = [
     detail: "Not built. These answers go to faculty, with no marks simulated.",
   },
   {
-    title: "Single sign-on and email delivery",
-    detail: "Accounts are invite-only, and invitation and reset codes are handed over by the person who creates them. College single sign-on and sending codes by email are not built yet.",
+    title: "Single sign-on",
+    detail: "Accounts are invite-only, and codes are handed over by the person who creates them, or emailed where a mail server is configured. College single sign-on is not built yet.",
   },
   {
     title: "Validation on genuine handwriting",

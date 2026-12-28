@@ -155,11 +155,19 @@ function SheetReading({ r }: { r: ResponseView }) {
   );
 }
 
+/** What was typed for one answer and not sent yet. `textOf`: the answer text a correction was started from; it is dropped when
+ * the sheet was read again since. */
+interface Draft { marks: string | null; comment: string; text: string | null; textOf: string }
+const NO_DRAFT: Draft = { marks: null, comment: "", text: null, textOf: "" };
+const isDraft = (d?: Draft) => !!d && (d.marks !== null || !!d.comment.trim() || d.text !== null);
+
 function ResponsePanel({
   sid,
   filename,
   r,
   locked,
+  draft,
+  onDraft,
   onDone,
   onTextSaved,
 }: {
@@ -168,13 +176,15 @@ function ResponsePanel({
   r: ResponseView;
   /** The result is published: nothing can change until it is unpublished (the server refuses too). */
   locked: boolean;
+  /** Kept by the page, so that looking at another answer does not lose it. */
+  draft: Draft;
+  onDraft: (change: Partial<Draft>) => void;
   onDone: () => void;
   onTextSaved: () => void;
 }) {
-  const [editedMarks, setMarks] = useState<string | null>(null);
-  const marks = editedMarks ?? String(r.final_marks ?? r.ai_marks ?? ""); // follows a re-evaluation until edited
-  const [comment, setComment] = useState("");
-  const [text, setText] = useState(r.student_text);
+  const marks = draft.marks ?? String(r.final_marks ?? r.ai_marks ?? ""); // follows a re-evaluation until edited
+  const comment = draft.comment;
+  const text = draft.textOf === r.student_text && draft.text !== null ? draft.text : r.student_text;
   const [err, setErr] = useState("");
   const [textErr, setTextErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -205,7 +215,7 @@ function ResponsePanel({
         texts_version: r.texts_version, // the same: refused if the question, model answer or answer reads differently by now
         ...(action !== "ACCEPT" ? { final_marks: Number(marks) } : {}),
       });
-      setComment("");
+      onDraft({ marks: null, comment: "" });
       onDone();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Review action failed.");
@@ -222,6 +232,7 @@ function ResponsePanel({
       // Saving resets the submission's OCR confirmation on the server. Evaluation is NOT started here:
       // faculty must confirm the corrected text first (banner above the answers).
       await wf.correctText(r.id, text);
+      onDraft({ text: null });
       onTextSaved();
     } catch (e) {
       setTextErr(e instanceof Error ? e.message : "Saving the correction failed.");
@@ -278,7 +289,7 @@ function ResponsePanel({
               rows={6}
               className={`${fieldClass} w-full leading-6`}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => onDraft({ text: e.target.value === r.student_text ? null : e.target.value, textOf: r.student_text })}
             />
             <button
               type="button"
@@ -316,6 +327,12 @@ function ResponsePanel({
             }
           />
           <CardBody>
+            <details className="mb-4 rounded-lg border border-slate-300 p-3 text-sm leading-6 text-slate-900" data-testid="question-and-model-answer">
+              <summary className="cursor-pointer font-semibold">Question and model answer</summary>
+              <p className="mt-2 whitespace-pre-line break-words">{r.question_text}</p>
+              <p className="mt-3 font-semibold">Model answer</p>
+              <p className="whitespace-pre-line break-words">{r.model_answer?.trim() || "None was entered."}</p>
+            </details>
             {r.review_reasons.length > 0 && (
               <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">
                 <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-amber-950">
@@ -422,8 +439,9 @@ function ResponsePanel({
               )}
               {r.changed_since_review.length > 0 && (
                 <p data-testid="changed-since-review" className="mt-1 text-sm leading-6 text-amber-900">
-                  The {r.changed_since_review.join(" and the ")} changed after these marks were decided. Decide them again
-                  before publishing; the marks may stay the same.
+                  The {r.changed_since_review.join(" and the ")} changed after these marks were decided.{" "}
+                  {r.changed_since_review.every((what) => what === "criteria") ? "Check that the marks still fit."
+                    : "Decide them again before publishing; the marks may stay the same."}
                 </p>
               )}
               {r.review_outdated && (
@@ -547,7 +565,7 @@ function ResponsePanel({
                   aria-label="Final marks"
                   className={`${fieldClass} mt-1 w-full`}
                   value={marks}
-                  onChange={(e) => setMarks(e.target.value)}
+                  onChange={(e) => onDraft({ marks: e.target.value })}
                 />
               </label>
 
@@ -557,7 +575,7 @@ function ResponsePanel({
                   className={`${fieldClass} mt-1 w-full`}
                   placeholder="Required when modifying or rejecting"
                   value={comment}
-                  onChange={(e) => setComment(e.target.value)}
+                  onChange={(e) => onDraft({ comment: e.target.value })}
                 />
               </label>
             </div>
@@ -690,6 +708,15 @@ export default function ReviewPage({
   const { id, sid } = use(params);
   const [sub, setSub] = useState<SubmissionView | null>(null);
   const [active, setActive] = useState(0);
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({}); // by answer
+  const unsent = Object.values(drafts).some(isDraft);
+  useEffect(() => {
+    if (!unsent) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault(); // closing or reloading would lose them
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsent]);
+  const said = useRef<HTMLParagraphElement>(null);
   const [msg, setMsg] = useState("");
   const [alertMsg, setAlertMsg] = useState("");
   const [loadErr, setLoadErr] = useState("");
@@ -847,6 +874,7 @@ export default function ReviewPage({
   return (
     <AppShell
       role="faculty"
+      tabTitle="Review an answer sheet"
       title={
         sub
           ? `Review · ${sub.student.roll_no} ${sub.student.name}`
@@ -886,6 +914,8 @@ export default function ReviewPage({
 
       {msg && (
         <p
+          ref={said}
+          tabIndex={-1}
           role="status"
           className="mb-4 rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm font-medium leading-6 text-sky-950"
         >
@@ -1061,7 +1091,9 @@ export default function ReviewPage({
               }`}
           >
             {response.subquestion}{" "}
-            {response.reviewed ? "✓" : response.needs_review ? "⚠" : ""}
+            <span aria-hidden="true">{response.reviewed ? "✓" : response.needs_review ? "⚠" : ""}</span>
+            <span className="sr-only">{response.reviewed ? "reviewed" : response.needs_review ? "needs review" : ""}</span>
+            {isDraft(drafts[response.id]) && <span className="ml-1 text-xs font-medium text-amber-800">not sent</span>}
           </button>
         ))}
       </div>
@@ -1073,9 +1105,11 @@ export default function ReviewPage({
           filename={sub?.filename ?? ""}
           r={cur}
           locked={!!res?.published || !!sub?.replaced_by}
+          draft={drafts[cur.id] ?? NO_DRAFT}
+          onDraft={(change) => setDrafts((all) => ({ ...all, [cur.id]: { ...(all[cur.id] ?? NO_DRAFT), ...change } }))}
           onDone={() => {
-            setMsg("");
-            void load();
+            setMsg(`Your decision on ${cur.subquestion} was saved.`);
+            void load().then(() => said.current?.focus()); // the button that was pressed is a new one now
           }}
           onTextSaved={() => {
             setAlertMsg("");

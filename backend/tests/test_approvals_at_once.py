@@ -3,6 +3,7 @@ adds nothing, and an approval that is not saved leaves nothing behind. On SQLite
 import threading
 import uuid
 from collections import Counter
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event, text
@@ -44,9 +45,13 @@ class Store:
             self.collections.add(name)
 
     def delete(self, _collection, points_selector):
-        gone = points_selector.filter.must[0].match.value
+        gone, kept = points_selector.filter.must[0].match.value, points_selector.filter.must_not[0].has_id
         with self.lock:
-            self.points = {k: p for k, p in self.points.items() if p["assessment_id"] != gone}
+            self.points = {k: p for k, p in self.points.items() if p["assessment_id"] != gone or k in kept}
+
+    def get_collection(self, _name):
+        vectors = SimpleNamespace(size=HashEmbedder.DIM)
+        return SimpleNamespace(config=SimpleNamespace(params=SimpleNamespace(vectors=vectors)))
 
     def upsert(self, _collection, points):
         with self.lock:

@@ -363,7 +363,8 @@ def test_a_newly_approved_question_is_added_and_nothing_else_changes(world):
     assert answers(world, sid).get("Q1c") == Q1C
     assert (missing, view(world, sid)["missing_answers"]) == (["Q1c"], [])
     assert stored(sid, only=known) == before  # answers, evaluations, proposed marks and reviews
-    assert answer(world, sid, "Q1b")["review_reasons"] == ["SHEET_READS_DIFFERENTLY"]  # it held Q1c's text too
+    assert answer(world, sid, "Q1b")["review_reasons"] == [  # it held Q1c's text too, under a number no question had then
+        "LOW_OVERALL_CONFIDENCE", "RESPONSE_FLAGGED_AT_EXTRACTION", "UNCERTAIN_QUESTION_MAPPING", "SHEET_READS_DIFFERENTLY"]
     _, final, maximum, status, published = result(sid)
     assert (final, maximum, status, published) == (None, 9.0, "UNDER_REVIEW", False)
     evaluate(world, sid)

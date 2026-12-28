@@ -21,7 +21,7 @@ export async function authedFetch(path: string, init: RequestInit = {}): Promise
     return await accountFetch(path, init);
   } catch (e) {
     if (e instanceof AccountError) {
-      throw new WorkflowError(0, "Cannot reach the backend. Is it running and is NEXT_PUBLIC_API_URL correct?");
+      throw new WorkflowError(0, "Cannot reach the backend. Check the connection, then try again.");
     }
     throw e;
   }

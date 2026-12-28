@@ -30,7 +30,7 @@ export function WorkspacePicker({ need = "grade" }: { need?: "grade" | "manage" 
           <span className="font-medium">Assessment for this work</span>
           <select
             aria-label="Assessment for this work"
-            className="min-w-64 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+            className="w-full min-w-0 sm:w-auto sm:min-w-64 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
             value={chosen}
             onChange={(e) => {
               setChosen(e.target.value);
@@ -53,7 +53,7 @@ export function WorkspacePicker({ need = "grade" }: { need?: "grade" | "manage" 
         </p>
         {error && <p role="alert" className="mt-2 text-xs text-rose-700">{error}</p>}
         {rows !== null && usable.length === 0 && (
-          <p className="mt-2 text-xs text-amber-700">You have no assessment for this yet. Create one under Workflow (Live).</p>
+          <p className="mt-2 text-xs text-amber-800">You have no assessment for this yet. Create one under Assessments.</p>
         )}
       </CardBody>
     </Card>

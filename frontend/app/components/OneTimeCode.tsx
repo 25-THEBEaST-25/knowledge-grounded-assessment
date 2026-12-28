@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { codeLink, type Delivery } from "../lib/session";
 
 /** A code the server shows once: with a link that fills it in, and a copy button. Hand it over privately. */
@@ -9,11 +9,16 @@ const DELIVERY: Partial<Record<Delivery, string>> = {
   failed: "Emailing it failed: hand it over yourself.",
 };
 
-export function OneTimeCode({ code, page, label, delivery }: { code: string; page: "register" | "reset-password"; label: string; delivery?: Delivery }) {
+export function OneTimeCode({ code, page, label, delivery, focus = false }: {
+  code: string; page: "register" | "reset-password"; label: string; delivery?: Delivery;
+  /** Move there: it can appear far above the button that made it, and is shown only once. */ focus?: boolean;
+}) {
   const [copied, setCopied] = useState(false);
   const link = codeLink(page, code);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (focus) box.current?.focus(); }, [focus]);
   return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm" data-testid="one-time-code">
+    <div ref={box} tabIndex={-1} role="group" aria-label={label} className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm" data-testid="one-time-code">
       <p className="font-medium text-amber-900">{label}: shown only now</p>
       {delivery && DELIVERY[delivery] && <p className="mt-1 text-xs font-medium text-amber-900" data-testid="code-delivery">{DELIVERY[delivery]}</p>}
       <p className="mt-1 text-xs text-amber-800">

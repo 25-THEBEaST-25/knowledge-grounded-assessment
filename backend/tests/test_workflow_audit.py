@@ -135,7 +135,7 @@ def test_a_rubric_added_after_the_marks_were_decided_is_noticed(env):
     r = env.post(f"/assessments/{aid}/documents", data={"kind": "rubric"}, files={"file": ("r.txt", RUBRIC)}, headers=F)
     assert r.status_code == 201, r.text
     after = next(r for r in env.get(f"/submissions/{sid}", headers=F).json()["responses"] if r["subquestion"] == "Q1a")
-    assert after["changed_since_review"] == ["criteria"]
+    assert after["changed_since_review"] == ["criteria"]  # shown; whether it should also hold the result back is not decided
     with new_session() as db:
         response = db.get(m.StudentResponse, uuid.UUID(answer["id"]))
         assert review_service.texts_version(db.get(m.SubQuestion, response.subquestion_id), response) != version

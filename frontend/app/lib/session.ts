@@ -31,13 +31,15 @@ export class AccountError extends Error {
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 let me: Me | null | undefined; // undefined: not asked yet
+let unreachable = false; // the last question who is signed in got no answer: not the same as nobody
 let csrf = "";
 let pending: Promise<Me | null> | null = null;
 const listeners = new Set<() => void>();
 
-function publish(next: Me | null, token = "") {
+function publish(next: Me | null, token = "", noAnswer = false) {
   me = next;
   csrf = token;
+  unreachable = noAnswer;
   listeners.forEach((l) => l());
 }
 
@@ -63,7 +65,7 @@ export async function accountFetch(path: string, init: RequestInit = {}): Promis
   try {
     res = await fetch(`${API_URL}${path}`, { ...init, method, headers, credentials: "include" });
   } catch {
-    throw new AccountError(0, "Cannot reach the backend. Is it running?");
+    throw new AccountError(0, "Cannot reach the backend. Check the connection, then try again.");
   }
   if (res.status === 401 && me) publish(null); // the session ended (expired, logged out elsewhere, deactivated)
   return res;
@@ -109,14 +111,14 @@ export function loadMe(force = false): Promise<Me | null> {
     try {
       const res = await fetch(`${API_URL}/auth/me`, { credentials: "include" });
       if (!res.ok) {
-        publish(null);
+        publish(null, "", res.status !== 401);
         return null;
       }
       const data = (await res.json()) as MeResponse;
       publish(data.user, data.csrf_token);
       return data.user;
     } catch {
-      publish(null);
+      publish(null, "", true);
       return null;
     } finally {
       pending = null;
@@ -125,10 +127,13 @@ export function loadMe(force = false): Promise<Me | null> {
   return pending;
 }
 
-export function useAccount(): { me: Me | null; loading: boolean } {
-  const [state, setState] = useState<{ me: Me | null; loading: boolean }>({ me: me ?? null, loading: me === undefined });
+interface AccountState { me: Me | null; loading: boolean; /** The server did not say who is signed in. */ unreachable: boolean }
+
+export function useAccount(): AccountState {
+  const now = (): AccountState => ({ me: me ?? null, loading: me === undefined, unreachable });
+  const [state, setState] = useState<AccountState>(now);
   useEffect(() => {
-    const update = () => setState({ me: me ?? null, loading: me === undefined });
+    const update = () => setState(now());
     listeners.add(update);
     loadMe().then(update);
     return () => {
@@ -149,12 +154,15 @@ export async function login(email: string, password: string): Promise<Me> {
   return data.user;
 }
 
+/** Throws while the session may still be open: a page that said "signed out" would leave it to the next person at this computer. */
 export async function logout(): Promise<void> {
-  try {
-    await accountFetch("/auth/logout", { method: "POST" });
-  } finally {
-    publish(null);
+  const end = () => accountFetch("/auth/logout", { method: "POST" });
+  let res = await end();
+  if (res.status === 403 && (await loadMe(true))) res = await end(); // another tab signed in since, with a new token
+  if (!res.ok && res.status !== 401 && me) {
+    throw new AccountError(res.status, (await detailOf(res)) || "The server could not end the session.");
   }
+  publish(null);
 }
 
 export async function register(code: string, email: string, name: string, password: string): Promise<Me> {

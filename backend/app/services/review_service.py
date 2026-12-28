@@ -319,7 +319,7 @@ def outdated_inputs(db: Session, plan: Optional[m.EvaluationPlan], sq: m.SubQues
 def changed_since_review(db: Session, resp: m.StudentResponse, sq: m.SubQuestion, review: Optional[m.HumanReview]) -> List[str]:
     """Which texts read differently now than when a person decided these marks: "question", "model answer", "criteria", "answer".
     From the audit log, which holds the earlier text of every change (question material: since real edits are recorded). For the
-    reviewer to see, and publishing waits until a person decides these marks again."""
+    reviewer to see; for all but the criteria, publishing waits until a person decides these marks again."""
     if review is None:
         return []
     now = {"text": sq.text or "", "model_answer": sq.model_answer.text if sq.model_answer else None, "answer": resp.text,
@@ -552,7 +552,8 @@ def _refuse_changed_texts(db: Session, submission_id) -> None:
     changed = []
     for resp in db.query(m.StudentResponse).filter_by(submission_id=submission_id):
         sq = db.get(m.SubQuestion, resp.subquestion_id)
-        what = changed_since_review(db, resp, sq, latest_review(db, resp.id))
+        # A changed rubric is shown to the reviewer but holds nothing back: whether it should is not decided (docs/assessment-workflow.md).
+        what = [x for x in changed_since_review(db, resp, sq, latest_review(db, resp.id)) if x != "criteria"]
         if what:
             changed.append(f"{sq.full_id} ({', '.join(what)})")
     if changed:

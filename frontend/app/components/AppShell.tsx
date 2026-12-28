@@ -1,47 +1,68 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Menu, X } from "lucide-react";
 import { AccountMenu } from "./AccountMenu";
 import { AppSidebar } from "./AppSidebar";
 import type { Role } from "../lib/session";
+import { useTitle } from "../lib/useTitle";
 
 /** The page frame: the sidebar (a drawer below the md breakpoint), a header with the title, and the content. */
 export function AppShell({
   role,
   title,
+  tabTitle,
   subtitle,
   action,
   children,
 }: {
   role: Role;
   title: string;
+  /** For the browser's tab, where the title names a person. */
+  tabTitle?: string;
   subtitle?: string;
   action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLDialogElement>(null);
+  useTitle(tabTitle ?? title);
+
+  // A modal dialog keeps the focus inside, closes with Escape and gives the focus back to the button.
+  useEffect(() => {
+    if (!open) return;
+    const dialog = menu.current;
+    dialog?.showModal();
+    const wide = window.matchMedia("(min-width: 768px)"); // there the sidebar is beside the page
+    const close = () => setOpen(false);
+    wide.addEventListener("change", close);
+    return () => {
+      wide.removeEventListener("change", close);
+      dialog?.close();
+    };
+  }, [open]);
 
   return (
     <div className="flex min-h-screen bg-slate-50">
       <div className="sticky top-0 hidden h-screen md:block">
         <AppSidebar role={role} />
       </div>
-      {open && (
-        <div className="fixed inset-0 z-40 flex md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+      <dialog ref={menu} aria-label="Menu" onClose={() => setOpen(false)}
+        className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 backdrop:bg-slate-900/50 open:flex">
+        {open && (<>
           <div className="h-full">
             <AppSidebar role={role} onNavigate={() => setOpen(false)} />
           </div>
           <button
             type="button"
             aria-label="Close menu"
-            className="flex-1 bg-slate-900/50"
+            className="flex flex-1 items-start justify-end"
             onClick={() => setOpen(false)}
           >
-            <X className="ml-auto mr-4 mt-4 text-white" size={22} />
+            <X className="mr-4 mt-4 text-white" size={22} aria-hidden="true" />
           </button>
-        </div>
-      )}
+        </>)}
+      </dialog>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-4 sm:px-8 sm:py-5">
           <div className="flex min-w-0 items-start gap-3">

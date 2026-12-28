@@ -296,7 +296,7 @@ all three.
 | The change waits for approval | Evaluating a sheet that answers the question is refused (409) and changes nothing, forced or not. Until now it dropped the earlier AI marks. New notes alone do not stop an evaluation |
 | The change is approved | The earlier AI marks stay visible, marked outdated (`ai_outdated`), and cannot be accepted (422). **Evaluate again** on the review page judges only those answers; the earlier run stays in the history |
 | It changes while an evaluation runs | That answer's new marks are discarded (audit `evaluation.discarded_stale`), the earlier ones stay |
-| A person had already decided the marks | The marks are kept, but publishing the result is refused (409) until a person decides them again; they may stay the same. The review page says what changed since (`changed_since_review`: question, model answer or the answer's text). A result that is already published stays as it is |
+| A person had already decided the marks | The marks are kept, but publishing the result is refused (409) until a person decides them again; they may stay the same. The review page says what changed since (`changed_since_review`: question, model answer or the answer's text). A changed rubric (`criteria`) is shown there too but does not stop publishing: whether it should is a decision the owner of this policy has not made. A result that is already published stays as it is |
 
 Putting the earlier text back makes the AI marks current again. The question's fingerprint is recorded since this rule
 exists; earlier evaluations are compared by their model answer only. What changed since a review is read from the audit
