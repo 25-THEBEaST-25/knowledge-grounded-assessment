@@ -9,6 +9,7 @@ import {
   Map,
   ScanText,
   ShieldCheck,
+  Target,
   UserRound,
 } from "lucide-react";
 import { useAccount, type Role } from "../lib/session";
@@ -23,6 +24,7 @@ interface NavItem {
 const NAV: Record<Role, NavItem[]> = {
   faculty: [
     { label: "Assessments", href: "/faculty/workflow", icon: ClipboardList },
+    { label: "Course plans", href: "/faculty/course-plans", icon: Target },
     { label: "Single-answer check", href: "/faculty/evaluate", icon: ScanText },
     { label: "Account", href: "/account", icon: UserRound },
   ],

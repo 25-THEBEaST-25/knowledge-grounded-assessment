@@ -47,7 +47,8 @@ SNAPTIX is an AI-assisted academic assessment and learning-analytics platform. T
 5. A deterministic engine calculates the marks.
 6. Faculty review every answer before results are published to students.
 
-The learning-analytics part of the platform (Advanced OBE analytics) is planned for a later phase.
+The first learning-analytics part is built too: faculty keep a course plan per subject and see the attainment of each
+course outcome (CO) from published results. Attainment of programme outcomes (PO/PSO) is not calculated.
 
 ## Problem statement
 
@@ -114,6 +115,10 @@ every mark explainable, traceable and faculty-approved.
 - **Failure handling:** Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never faked. A failed
   AI evaluation (timeout, quota, 429/503, malformed output) gives **no marks**, cannot be accepted, and must be
   evaluated again or marked by a person before results can be published.
+- **Course plans and CO attainment:** per subject, faculty enter their course outcomes, the CO-PO/PSO matrix, the CO each
+  question assesses, and their college's attainment rule (a target and three cut-offs; SNAPTIX suggests no values). Each CO
+  then has a level from 0 to 3 with the student counts behind it, from published results only. Without a rule, a mapped
+  question or a published result the page says so instead of showing a level.
 - **Individual accounts:** invite-only accounts for admins, faculty and students, with database-backed sessions.
   Each assessment has owners and graders; students see only their own published results.
 
@@ -127,8 +132,8 @@ every mark explainable, traceable and faculty-approved.
 
 ### B. Planned (not implemented)
 
-- **Advanced OBE analytics:** course-outcome (CO) and programme-outcome (PO) attainment computed from published
-  results. The current CO/PO views are demo illustrations only.
+- **PO and PSO attainment:** the CO-PO/PSO matrix is kept as entered, but nothing is calculated from it: how CO levels and
+  mapping strengths combine is the college's policy, and it is not decided.
 - **LangGraph orchestration:** the current orchestrator is a deterministic Python function, not LangGraph.
 - **Multimodal assessment:** evaluation of diagrams, mathematical working, code and MCQs, and sending answer
   images to a multimodal model. These answer types are currently routed to faculty as `NOT_IMPLEMENTED`.
@@ -344,8 +349,7 @@ on every push and pull request to `main`.
 - **Not security-hardened for deployment.** Known risks and recommendations are in [docs/security.md](docs/security.md).
 - **No live-service tests.** Automated tests use fakes for Gemini, Qdrant and PaddleOCR.
 - **In-process background jobs and local file storage.** There is no durable job queue or object storage.
-- **Demo-data dashboards.** Faculty and student dashboards, analytics and learning-gap pages use a sample
-  dataset and are labelled as such.
+- **No PO or PSO attainment.** Only CO attainment is calculated, by the rule faculty enter.
 - **Rubrics are not versioned.** A rubric already used for grading cannot be replaced.
 
 The complete list, including technical debt, is in
@@ -353,8 +357,8 @@ The complete list, including technical debt, is in
 
 ## Future scope
 
-- **Advanced OBE analytics:** CO/PO mapping and attainment from published, faculty-final results; class and
-  student learning-gap analysis on real data.
+- **PO and PSO attainment**, once the college has decided how it is calculated; class and student learning-gap analysis on
+  real data.
 - **LangGraph orchestration:** graph-based evaluation workflows with explicit retry and human-in-the-loop steps,
   while keeping deterministic scoring and faculty review.
 - **Multimodal assessment:** diagram, mathematical, code and MCQ evaluators, and image-aware evaluation of answer
@@ -376,7 +380,7 @@ backend/
   scripts/            demo_seed.py, preflight.py (startup checks)
   tests/              Backend test suite
 frontend/
-  app/faculty/        Faculty portal (workflow/ is the live assessment workflow)
+  app/faculty/        Faculty portal (workflow/ is the live assessment workflow, course-plans/ the course plans)
   app/student/        Student portal (workflow/ shows live published results)
   app/lib/            API clients and the session
   app/components/     Shared UI

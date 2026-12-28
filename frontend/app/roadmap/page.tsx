@@ -40,6 +40,10 @@ const IMPLEMENTED = [
     detail: "Faculty accept, modify or reject every answer before results can be published. Students see only published, faculty-final marks. Every action is recorded in an audit trail.",
   },
   {
+    title: "Course plans and CO attainment",
+    detail: "For each subject, faculty enter course outcomes, the CO-PO/PSO matrix, the CO each question assesses and their college's attainment rule. Each CO then has a level with its student counts, calculated from published results only. No rule values are suggested.",
+  },
+  {
     title: "Individual accounts and safe failure handling",
     detail: "Invite-only accounts for admins, faculty and students, with database-backed sessions. Each assessment has owners and graders; students see only their own published results. Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never replaced with invented results.",
   },
@@ -59,8 +63,8 @@ const IMPLEMENTED = [
 
 const ROADMAP = [
   {
-    title: "Advanced OBE analytics",
-    detail: "Course-outcome and programme-outcome attainment computed from published results. Planned for a later semester; not built.",
+    title: "PO and PSO attainment",
+    detail: "Not built. The CO-PO/PSO matrix is kept as entered, but how CO levels and mapping strengths combine is the college's policy, and it is not decided.",
   },
   {
     title: "LangGraph orchestration",
@@ -89,7 +93,7 @@ export default function RoadmapPage() {
         </Link>
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Implemented vs. Planned</h1>
         <p className="mt-2 max-w-2xl text-sm text-slate-600">
-          SNAPTIX&apos;s long-term design includes Advanced OBE analytics, LangGraph orchestration and multimodal
+          SNAPTIX&apos;s long-term design includes PO and PSO attainment, LangGraph orchestration and multimodal
           assessment. This page exists so that distinction is never blurred in a demo: what follows is graded
           honestly against what actually runs today.
         </p>
