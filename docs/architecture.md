@@ -133,7 +133,8 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | `/faculty/workflow` | Faculty home: overview cards, the account's assessments, create one | **Live backend** |
 | `/faculty/workflow/[id]` | Upload materials, review/edit items, approve, manage students and graders, upload answer sheets, confirm OCR and evaluate | **Live backend** |
 | `/faculty/workflow/[id]/review/[sid]` | Per-question review: page image, extracted text and OCR correction, OCR confirmation banner, criteria, evidence, sources, confidence, accept/modify/reject, publish | **Live backend** |
-| `/faculty/course-plans`, `/faculty/course-plans/[id]` | Course plans: outcomes, the CO-PO/PSO matrix, the attainment rule, question mapping, CO attainment | **Live backend** |
+| `/faculty/course-plans` | The account's course plans; create one for a subject in which it owns an assessment | **Live backend** |
+| `/faculty/course-plans/[id]` | CO attainment with its counts, for the plan and per assessment; course outcomes, the CO of each question, the attainment rule (never prefilled), POs/PSOs and the matrix | **Live backend** |
 | `/student/workflow` | The signed-in student's published results | **Live backend** |
 | `/student/assessments/[id]` | One assigned assessment: instructions, shown questions, upload of the student's own answer sheet | **Live backend** |
 | `/faculty/evaluate` | Standalone handwritten-evaluation tool | Standalone endpoint |
@@ -147,6 +148,7 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | --- | --- |
 | `session.ts` | Sign-in and the `/auth` calls. Sends every request with `credentials: "include"` and, on writes, the session's CSRF token, kept in memory only. |
 | `workflowApi.ts` | Typed client for the live workflow API, through `session.ts`. |
+| `coursePlans.ts` | Typed client for course plans and CO attainment. Shows what the server calculated; calculates nothing again. |
 | `api.ts` | Client for the standalone `POST /handwritten/evaluate`. |
 | `workspace.ts` | Which assessment the standalone tool works on, kept in `sessionStorage` for this browser tab. |
 | `reviewReasons.ts`, `studentUploads.ts` | Plain words for review flags and for the state of student uploads. |

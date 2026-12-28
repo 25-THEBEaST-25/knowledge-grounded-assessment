@@ -15,7 +15,7 @@ FastAPI routers and services. Purple: AI (Gemini, and PaddleOCR on the server). 
 ## Export again
 
 The renderer is not part of this repository and must not be added to it: `npx` keeps it in its own cache. From this folder,
-with Node.js 22 (the first run also downloads a browser):
+with Node.js 22 (the first run also downloads a browser, about 600 MB on disk):
 
 ```bash
 npx -y @mermaid-js/mermaid-cli@12.2.0 -i system-architecture.mmd -o system-architecture.svg -b white
