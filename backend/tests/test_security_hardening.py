@@ -86,6 +86,15 @@ def test_image_formats_the_app_does_not_need_are_never_parsed(fmt):
         ocr_service.decode_image(encoded(fmt))
 
 
+def test_the_part_of_pillow_with_an_unfixed_advisory_is_not_used():
+    """GHSA-rr9w-vmjp-9cg9: ImageMath can crash the process on a crafted TIFF. Remove this when Pillow has a fix."""
+    sources = {p: p.read_text(encoding="utf-8") for p in (Path(__file__).parents[1] / "app").rglob("*.py")}
+    assert len(sources) > 30
+    assert [str(p) for p, code in sources.items() if "ImageMath" in code] == []
+    opens = [line for code in sources.values() for line in code.splitlines() if "Image.open(" in line]
+    assert opens and all("formats=" in line for line in opens)  # never the format the file claims, such as TIFF
+
+
 @pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP", "MPO"])
 def test_photo_and_scan_formats_are_still_read(fmt):
     assert ocr_service.decode_image(encoded(fmt)).shape == (40, 60, 3)

@@ -202,3 +202,74 @@ test("a failed publish is shown as an error and can be repeated", async ({ page,
   await expect(page.getByText(/· PUBLISHED/)).toBeVisible();
   await expect(alerts(page)).toHaveCount(0);
 });
+
+test("what a person did while the page still followed the run stays on the page when the run ends", async ({ page, request }) => {
+  await signInFaculty(page, "Dr. Quick");
+  const { id } = await approvedAssessment(request);
+  const sid = await extractedSubmission(request, id, unique("R"));
+  // Marks show as soon as an answer is evaluated: here the page learns only later that the whole run has ended.
+  let ended = false;
+  await page.route(`**/submissions/${sid}`, async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    await route.fulfill({ response, json: ended || !view.responses[1].ai_marks ? view : { ...view, status: "EVALUATING" } });
+  });
+  await page.goto(reviewUrl(id, sid));
+  await page.getByRole("button", { name: "Confirm OCR & evaluate" }).click();
+  await page.getByRole("button", { name: "Accept AI marks" }).click();
+  await expect(page.getByText("Faculty-reviewed final marks: 4/4")).toBeVisible();
+  await page.getByRole("button", { name: /^Q1b/ }).click();
+  await page.getByRole("button", { name: "Accept AI marks" }).click();
+  await expect(page.getByText("Faculty-reviewed final marks: 2/2")).toBeVisible();
+  await page.getByRole("button", { name: "Publish final marks" }).click();
+  const published = page.getByText("Published: the student can now see final marks.");
+  await expect(published).toBeVisible();
+
+  ended = true;
+  await page.waitForResponse((r) => r.url().endsWith(`/submissions/${sid}`)); // the page's next look
+  await page.waitForTimeout(500);
+  await expect(published).toBeVisible();
+  await expect(page.getByText(/Re-evaluation complete/)).toHaveCount(0);
+});
+
+test("a reply from before publishing that arrives after it does not show the result as unpublished", async ({ page, request }) => {
+  await signInFaculty(page, "Dr. Quick");
+  const { id } = await approvedAssessment(request);
+  const sid = await extractedSubmission(request, id, unique("R"));
+  let hold = false;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = () => {};
+  const isHeld = new Promise<void>((resolve) => (held = resolve));
+  await page.route(`**/submissions/${sid}`, async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    if (hold) {
+      hold = false; // only this one: the page's look at the run, answered before the result is published
+      held();
+      await released;
+      return route.fulfill({ response, json: view });
+    }
+    await route.fulfill({ response, json: view.published || !view.responses[1].ai_marks ? view : { ...view, status: "EVALUATING" } });
+  });
+  await page.goto(reviewUrl(id, sid));
+  await confirmButton(page).click();
+  for (const [question, marks] of [["Q1a", "4/4"], ["Q1b", "2/2"]]) {
+    await tab(page, question).click();
+    await page.getByRole("button", { name: "Accept AI marks" }).click();
+    await expect(page.getByText(`Faculty-reviewed final marks: ${marks}`)).toBeVisible();
+  }
+  hold = true;
+  await isHeld;
+  await page.getByRole("button", { name: "Publish final marks" }).click();
+  const published = page.getByText("Published: the student can now see final marks.");
+  await expect(published).toBeVisible();
+  await expect(page.getByTestId("published-lock")).toBeVisible();
+
+  const late = page.waitForResponse((r) => r.url().endsWith(`/submissions/${sid}`));
+  release();
+  await late;
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId("published-lock")).toBeVisible();
+  await expect(published).toBeVisible();
+});
