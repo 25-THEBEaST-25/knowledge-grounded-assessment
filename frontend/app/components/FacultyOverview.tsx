@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ClipboardList, FileClock, GraduationCap, Percent } from "lucide-react";
 import { StatTile } from "./ui/StatTile";
 import { wf, type FacultyOverviewNumbers } from "../lib/workflowApi";
+import { percentText } from "../lib/words";
 
 /** What the signed-in faculty member's assessments add up to, counted by the server: when the page opens, when the
  * person returns to its tab, and when `changes` does. If that fails, only this section says so. */
@@ -57,7 +58,7 @@ function Cards({ numbers }: { numbers: FacultyOverviewNumbers | null }) {
 }
 
 function average(n: FacultyOverviewNumbers) {
-  if (n.mean_percent !== null) return `${Math.round(n.mean_percent * 10) / 10}%`;
+  if (n.mean_percent !== null) return percentText(n.mean_percent);
   // A published result without a total or a maximum has no percentage: then there are results, but no mean.
   return n.results_published ? "Not available" : <span className="block text-base leading-snug">No results to average yet</span>;
 }

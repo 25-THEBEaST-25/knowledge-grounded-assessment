@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Card, CardBody, CardHeader } from "./ui/Card";
 import { wf, type ProgressResult } from "../lib/workflowApi";
+import { percentText } from "../lib/words";
 
-const percentText = (percent: number | null) => (percent === null ? "No percentage" : `${Math.round(percent * 10) / 10}%`);
 const marksText = (marks: number | null, max: number) => (marks === null ? "No marks recorded" : `${marks} of ${max} marks`);
 
 /**
@@ -24,7 +24,7 @@ function MarksRow({ name, detail, marks, max, percent }: {
         <span className="block text-xs text-slate-500">{detail}</span>
       </span>
       <span className="text-right sm:col-start-3 sm:row-start-1">
-        <span className="block font-semibold tabular-nums text-slate-900">{percentText(percent)}</span>
+        <span className="block font-semibold tabular-nums text-slate-900">{percent === null ? "No percentage" : percentText(percent)}</span>
         <span className="block text-xs tabular-nums text-slate-500">{marksText(marks, max)}</span>
       </span>
       {percent !== null && (
