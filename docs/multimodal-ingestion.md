@@ -25,6 +25,27 @@ equations; shapes, charts and symbols; footnotes; automatic list numbers (a ques
 numbering is not part of the text); linked pictures; pictures that are not JPEG, PNG or WebP. Page headers and footers are not
 read and **not** flagged, because they usually hold the student's name.
 
+## Which numbers start an answer
+
+"3." may start answer 3 or be the third point of a list, and "2.5 kg" starts nothing. `services/question_numbers.py` looks at the
+whole sheet before it decides:
+
+- A sheet whose first number is written "Q1" or "Ans 1" names its questions. Bare numbers there are text if they count on from 1
+  or if their question has a named number elsewhere.
+- On a sheet with bare numbers only, a number that comes twice or goes backwards may belong to a list.
+- "(b)" on its own line is part b of the question whose number came last, if that question has one and it is its turn.
+- A page without any number goes on with the answer before it.
+- A bare number in the middle of a row starts nothing.
+
+Whatever stays unclear is flagged on the answers around it (`QUESTION_NUMBER_DOUBTFUL`), and no picture of them goes to the AI
+provider. No text is lost: a line that starts no answer stays in the answer it stands in, unchanged.
+
+Text **above the first number** of the first page is usually the student's name. It is in no answer and is not sent to the AI
+provider; the review page shows it. If a sheet has no number at all, its whole text goes to the first question, flagged, and may
+contain the name.
+
+These rules were tried on written examples, not measured on real answer sheets.
+
 ## Flags
 
 Every flag marks each answer of the sheet for review, because writing that was not read may belong to any of them. The words
@@ -39,6 +60,8 @@ kept in `region_ref.reading` and stay on the review page.
 | `PAGE_STARTS_UNMARKED:n` | Text above the first question number of a later page. It is kept with the answer below it, and that answer and the one before are flagged (only these two) |
 | `PICTURE_...:n` | The same for a picture of a Word document; `PICTURE_UNPLACED:n` comes before any question number |
 | `PDF_TEXT_DIFFERS:n` | The page's text layer holds words that OCR did not find on it |
+| `QUESTION_NUMBER_DOUBTFUL` | A number near this answer may be a question number or part of the text (only the answers around it) |
+| `ANSWER_MAY_START_ABOVE` | More than 20 words stand above the first question number (only the first answer) |
 | `DOCX_...` | Something listed above was not read |
 | `NUMBER_WITHOUT_TEXT` | The question number was found but no text after it: perhaps a drawing |
 

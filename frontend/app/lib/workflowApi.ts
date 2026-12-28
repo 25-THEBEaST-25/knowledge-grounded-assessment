@@ -135,6 +135,8 @@ export interface SheetRegions {
     /** Review reasons about the whole sheet, and about this answer only. An evaluation replaces review_reasons, not these. */
     flags: string[]; answer_flags?: string[];
   };
+  /** Text above the first question number, usually a name: in no answer, never sent to the AI. */
+  above_first_number?: string;
 }
 export interface ResponseView {
   id: string; subquestion: string; question_text: string; model_answer: string | null; student_text: string;

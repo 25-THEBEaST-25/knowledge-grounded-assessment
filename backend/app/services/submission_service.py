@@ -350,7 +350,10 @@ def _store_answers(db: Session, sub: m.Submission, sheet: SheetReading, actor: s
     if replaced:
         audit.log(db, actor, "submission.answers_replaced", "submission", sub.id, {"answers": replaced})
     for sq, new in to_write:
-        db.add(_new_response(sub, sq, new, sheet, mapper.regions_without_text(sq.full_id)))
+        row = _new_response(sub, sq, new, sheet, mapper.regions_without_text(sq.full_id))
+        if mapper.above_first_number:  # in no answer: faculty see it, the AI provider does not
+            row.region_ref = {**row.region_ref, "above_first_number": mapper.above_first_number}
+        db.add(row)
 
     sub.ocr_confidence = sheet.confidence()
     sub.ocr_review_confirmed = False  # already reset by the claim; kept so this transaction asserts it too

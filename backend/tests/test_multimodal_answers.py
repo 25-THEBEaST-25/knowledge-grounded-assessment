@@ -363,3 +363,18 @@ def test_real_ocr_on_a_scan_that_instructs_the_ai(world):
     _, answers = read(world, "scan.pdf", scan, roll="R41")
     said = answers["Q1a"]["student_text"]
     assert "SYN" in said and tries_to_instruct(said) and not tries_to_instruct(answers["Q1b"]["student_text"])
+
+
+# ---------- the name on the sheet ----------
+def test_the_students_name_is_shown_to_faculty_and_not_sent_to_the_ai(world, ocr, monkeypatch):
+    from backend.app.services import text_evaluator
+    sent = []
+    monkeypatch.setattr(text_evaluator, "_default_llm", lambda prompt: sent.append(str(prompt)) or "{}")
+    sub, answers = read(world, "s.png", encoded(page(ocr, "Name: Made Up Person  Roll 12", A, B)))
+    assert texts(answers) == BOTH
+    assert all(r["region_ref"]["above_first_number"] == "Name: Made Up Person  Roll 12" for r in answers.values())
+    assert not any(r["needs_review"] for r in answers.values())
+    alice = world["alice"]
+    assert alice.post(f"/submissions/{sub['id']}/confirm-ocr").status_code == 200
+    assert alice.post(f"/submissions/{sub['id']}/evaluate", params={"sync": "true"}).status_code == 202
+    assert sent and not any("Made Up Person" in prompt for prompt in sent)

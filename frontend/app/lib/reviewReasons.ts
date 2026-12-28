@@ -18,6 +18,8 @@ const LABELS: Record<string, string> = {
   QUOTE_NOT_IN_ANSWER: "The AI quoted words that are not in the answer",
   LOW_OCR_CONFIDENCE: "The handwriting was hard to read",
   UNCERTAIN_QUESTION_MAPPING: "Unsure which question this answer belongs to",
+  QUESTION_NUMBER_DOUBTFUL: "A number on the sheet may be a question number or part of an answer: check where this answer starts and ends",
+  ANSWER_MAY_START_ABOVE: "There is a long text above the first question number: the first answer may start there",
   LOW_OVERALL_CONFIDENCE: "Low overall confidence",
   RESPONSE_FLAGGED_AT_EXTRACTION: "Flagged when the sheet was read",
   CONFLICTING_EVIDENCE: "The AI gave conflicting evidence",

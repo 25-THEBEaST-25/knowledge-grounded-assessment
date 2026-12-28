@@ -15,6 +15,14 @@ on that sheet gets ``mapping_confidence`` capped at ``MISSING_QUESTION_MAPPING_C
 below the review threshold, so each one is flagged UNCERTAIN_QUESTION_MAPPING for faculty to check
 instead of being trusted. Marks are not affected; only review flags and confidence bands are.
 
+Doubtful question numbers. Whether "2." starts answer 2 or is the second point of a list is decided for the whole sheet
+(``question_numbers``). Where that stays unclear, the answers around it get the same capped confidence and the flag
+QUESTION_NUMBER_DOUBTFUL.
+
+Text above the first question number of the first page is a heading, usually with the student's name. It is no part of an answer
+and goes to no AI provider; it is kept in ``above_first_number`` and shown to faculty. A long one may be the start of an answer
+whose number was not read: ANSWER_MAY_START_ABOVE.
+
 Where an answer is on the sheet. Each region says on which page (or in which picture of a DOCX sheet) text of the answer
 was read. Its ``bands`` are the strips of that page which belong to this answer and to nothing else: from its marker down
 to the next marker, or to the end of the page. visual_evaluator.answer_images sends only these strips to the AI provider,
@@ -24,14 +32,18 @@ nowhere on the sheet (its answer may then stand inside any strip).
 """
 from dataclasses import dataclass, field
 from statistics import median
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from backend.app.services.ocr_service import OCRLine, OCRResult, union_bbox
+from backend.app.services.ocr_service import OCRLine, OCRResult, group_rows, union_bbox
 from backend.app.services.pipeline_service import build_answer_evidence
-from backend.app.services.segmentation_service import SegmentationResult, normalize_question_id, segment_answers
+from backend.app.services import question_numbers
+from backend.app.services.segmentation_service import (
+    DOUBTFUL_MAPPING_CONFIDENCE, SegmentationResult, build_segments, normalize_question_id, normalized_ids)
 
 # Same value segmentation gives an answer found without any marker: plausible, never a confident match.
-MISSING_QUESTION_MAPPING_CONFIDENCE = 0.5
+MISSING_QUESTION_MAPPING_CONFIDENCE = DOUBTFUL_MAPPING_CONFIDENCE
+# A name, roll number, date and subject fit in this many words.
+MAX_HEADING_WORDS = 20
 # Boxes around handwriting reach a little into the next line: up to this share of the page's usual line height is accepted.
 MAX_LINE_OVERLAP = 0.34
 
@@ -75,11 +87,24 @@ def _bands(markers: List[Tuple[int, str]], lines: Sequence[OCRLine], height: int
     return out
 
 
+def _mid_row(lines: Sequence[OCRLine]) -> Set[int]:
+    """The lines with other writing on their left: OCR often reads one written row as several boxes. Typed lines have no
+    boxes, and none of them is in the middle of a row."""
+    if not any(any(line.bbox) for line in lines):
+        return set()
+    first = {id(row[0]) for row in group_rows(list(lines))}
+    return {i for i, line in enumerate(lines) if id(line) not in first}
+
+
 class AnswerSheetMapper:
-    """Accumulates answers page by page, in page order."""
+    """Accumulates answers page by page, in page order. Nothing is decided before the whole sheet is known: answers()."""
 
     def __init__(self, expected_question_ids: Optional[Sequence[str]]):
         self._expected = list(expected_question_ids or [])
+        self._pending: List[Callable[[], None]] = []
+        self._texts: List[Tuple[List[str], Set[int]]] = []  # of each page read: its lines, and which are in the middle of a row
+        self._decision: Optional[question_numbers.Decision] = None
+        self.above_first_number = ""
         self._parts: Dict[str, Dict] = {}
         self._numbers: set = set()  # the questions whose number was found, with or without text after it
         self._open: Optional[str] = None  # the answer that was last on the page before
@@ -102,7 +127,32 @@ class AnswerSheetMapper:
 
     def add_page(self, page_no: int, ocr: OCRResult, size: Optional[List[int]] = None) -> None:
         """`size`: width and height of the image the OCR boxes are measured in. Without it no strip is recorded."""
-        seg_result = segment_answers(ocr.text, expected_question_ids=self._expected)
+        at = self._remember(ocr)
+        self._pending.append(lambda: self._map_page(at, page_no, ocr, size))
+
+    def _remember(self, ocr: OCRResult) -> int:
+        lines = ocr.text.splitlines()
+        self._texts.append((lines, _mid_row(ocr.lines) if len(ocr.lines) == len(lines) else set()))
+        return len(self._texts) - 1
+
+    def _segments(self, at: int, unmarked: Optional[str] = None) -> SegmentationResult:
+        if self._decision is None:
+            self._decision = question_numbers.decide([lines for lines, _ in self._texts], normalized_ids(self._expected),
+                                                     [mid_row for _, mid_row in self._texts])
+        d = self._decision
+        found = build_segments(self._texts[at][0], d.markers[at], d.replaced[at], d.doubtful, normalized_ids(self._expected),
+                               unmarked)
+        if at == 0 and d.markers[0] and found.unassigned_preamble:
+            first = next(s for s in found.segments if s.question_id == d.markers[0][0][1])
+            first.text = first.text.removeprefix(found.unassigned_preamble).strip()
+            self.above_first_number = found.unassigned_preamble
+            if len(found.unassigned_preamble.split()) > MAX_HEADING_WORDS:
+                self._part(normalize_question_id(first.question_id))["flags"].append("ANSWER_MAY_START_ABOVE")
+        return found
+
+    def _map_page(self, at: int, page_no: int, ocr: OCRResult, size: Optional[List[int]]) -> None:
+        # A page without any number goes on with the answer before it.
+        seg_result = self._segments(at, unmarked=self._open)
         evidence = build_answer_evidence(seg_result.segments, ocr)
         self._numbers |= {normalize_question_id(qid) for _, qid in seg_result.markers}
         bands = _bands(seg_result.markers, ocr.lines, size[1]) if size and seg_result.markers else {}
@@ -141,8 +191,7 @@ class AnswerSheetMapper:
 
     def add_unread_page(self) -> None:
         """A page that could not be read: the answer before it may go on there."""
-        if self._open:
-            self._uncertain(self._open)
+        self._pending.append(lambda: self._uncertain(self._open) if self._open else None)
 
     def add_document(self, parts: Sequence[DocumentPart]) -> None:
         """A whole DOCX sheet. It has no pages: text and pictures follow each other, so an answer goes on until the next
@@ -150,7 +199,7 @@ class AnswerSheetMapper:
         lines = [line for part in parts if part.ocr for line in part.ocr.lines]
         whole = OCRResult(text="\n".join(line.text for line in lines), lines=lines,
                           mean_confidence=sum(line.confidence for line in lines) / len(lines) if lines else 0.0)
-        seg_result = segment_answers(whole.text, expected_question_ids=self._expected)
+        seg_result = self._segments(self._remember(whole))
         evidence = build_answer_evidence(seg_result.segments, whole)
         self._numbers |= {normalize_question_id(qid) for _, qid in seg_result.markers}
         regions = self._document_regions(parts, [(at, normalize_question_id(qid)) for at, qid in seg_result.markers])
@@ -187,6 +236,10 @@ class AnswerSheetMapper:
             at += len(lines)
         return regions
 
+    def _map(self) -> None:
+        while self._pending:
+            self._pending.pop(0)()
+
     def regions_without_text(self, key: str) -> List[Dict]:
         """Where the question number was found although no text of an answer was: there may be a drawing. Call answers() first."""
         a = self._parts.get(key)
@@ -196,6 +249,11 @@ class AnswerSheetMapper:
         """Detected answers keyed by normalized question id (e.g. ``Q1a``); undetected ones are absent.
         Called once every page has been added: the missing-question cap is decided for the whole sheet,
         so an answer whose marker is on a later page is not mistaken for a missing one."""
+        self._map()
+        doubtful = {normalize_question_id(qid) for qid in self._decision.doubtful} if self._decision else set()
+        for key in doubtful & set(self._parts):
+            self._uncertain(key)
+            self._part(key)["flags"].append("QUESTION_NUMBER_DOUBTFUL")
         detected = {key for key, a in self._parts.items() if a["detected"]}
         missing = [qid for qid in (normalize_question_id(q) for q in self._expected) if qid not in detected]
         if {normalize_question_id(q) for q in self._expected} - self._numbers:
