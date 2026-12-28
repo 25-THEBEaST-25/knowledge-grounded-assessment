@@ -19,6 +19,8 @@ from typing import List, Optional, Protocol, Sequence
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 
+from backend.app.services import page_quality
+
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +155,8 @@ def preprocess_for_ocr(image: np.ndarray) -> np.ndarray:
       while preserving aspect ratio gives the detector more pixels to work
       with. Never downscales.
     - **Autocontrast** (``OCR_AUTOCONTRAST``, default on): stretches the
-      pixel value histogram (1% cutoff at each end) so faint pencil or a
+      pixel value histogram (1% cutoff at each end, less on a page with
+      only a few words: ``page_quality.stretch_cutoff``) so faint pencil or a
       washed-out phone photo gets real black/white separation. Cheap and,
       unlike a fixed threshold, self-adjusting per image.
     - **Median denoise** (``OCR_DENOISE``, default OFF): can help with
@@ -171,7 +174,9 @@ def preprocess_for_ocr(image: np.ndarray) -> np.ndarray:
     img = Image.fromarray(image)
 
     if _env_bool("OCR_AUTOCONTRAST", True):
-        img = ImageOps.autocontrast(img, cutoff=1)
+        cutoff = page_quality.stretch_cutoff(np.asarray(img.convert("L")))
+        if cutoff:
+            img = ImageOps.autocontrast(img, cutoff=cutoff)
 
     if _env_bool("OCR_DENOISE", False):
         img = img.filter(ImageFilter.MedianFilter(size=3))
