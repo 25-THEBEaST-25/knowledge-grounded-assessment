@@ -2,7 +2,7 @@
 from typing import Dict, List
 
 from backend.app.db import models as m
-from backend.app.services import instructions, policy, replacements, review_service, text_evaluator
+from backend.app.services import evaluation_graph, instructions, policy, replacements, review_service, text_evaluator
 
 
 def response_view(db, r: m.StudentResponse) -> Dict:
@@ -95,6 +95,7 @@ def _history(db, r: m.StudentResponse) -> List[Dict]:
         out.append({"plan_id": str(p.id), "status": p.status, "current": not p.superseded, "at": p.created_at,
                     "model": prov.get("model") or (res.model if res else None),
                     "prompt_version": prov.get("prompt_version"), "readings_differ": review_service.recorded_differences(p),
+                    "workflow": evaluation_graph.recorded_steps(t.input_ref for t in p.tasks),
                     "errors": [t.error for t in p.tasks if t.error][:3]})
     return out
 

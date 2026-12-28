@@ -9,6 +9,8 @@ from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 
+from backend.app.services.prompt_data import RULES, as_data, tries_to_instruct
+
 logger = logging.getLogger(__name__)
 
 _client = None
@@ -105,7 +107,7 @@ def _raise_as_unavailable(exc: Exception) -> None:
     ) from exc
 
 
-def _call_gemini(model_name: str, contents):
+def _call_gemini(model_name: str, contents, rules: Optional[str] = None):
     """Call Gemini with a small bounded retry for transient failures
     (429 / 5xx / DEADLINE_EXCEEDED-style timeouts), exponential backoff
     between attempts, and translation of the final failure into
@@ -114,14 +116,16 @@ def _call_gemini(model_name: str, contents):
 
     ``contents`` is whatever ``generate_content`` accepts -- a plain prompt
     string, or a list of ``genai_types.Part`` (text + image) for the visual
-    fallback in ``evaluate_answer``.
+    fallback in ``evaluate_answer``. ``rules`` is the system instruction: what we tell the model, kept apart from
+    ``contents``, which holds text that other people wrote. With rules, the reply must be JSON.
     """
+    config = {"config": genai_types.GenerateContentConfig(system_instruction=rules, response_mime_type="application/json")} if rules else {}
     attempts = _MAX_RETRIES + 1
     last_exc: Optional[Exception] = None
 
     for attempt in range(attempts):
         try:
-            return get_client().models.generate_content(model=model_name, contents=contents)
+            return get_client().models.generate_content(model=model_name, contents=contents, **config)
         except GeminiUnavailableError:
             raise  # e.g. missing API key -- not a provider call, never retried
         except Exception as exc:
@@ -294,19 +298,19 @@ CRITICAL SECURITY AND EVALUATION CONSTRAINTS:
 6. Your awarded score must NEVER exceed {authoritative_max}.
 {ocr_caveat}
 <question>
-{question}
+{as_data(question)}
 </question>
 
 <model_answer>
-{model_answer}
+{as_data(model_answer)}
 </model_answer>
 
 <faculty_rubric>
-{json.dumps(rubric, indent=2)}
+{as_data(json.dumps(rubric, indent=2, ensure_ascii=False))}
 </faculty_rubric>
 
 <student_answer_data>
-{student_answer}
+{as_data(student_answer)}
 </student_answer_data>
 
 Evaluate:
@@ -339,7 +343,7 @@ Return ONLY valid JSON in this exact structure:
         ]
     else:
         contents = prompt
-    response = _call_gemini(model_name, contents)
+    response = _call_gemini(model_name, contents, rules=RULES)
 
     raw_text = response.text.strip() if response and response.text else ""
     logger.debug("Gemini response text: %s", raw_text)
@@ -352,7 +356,11 @@ Return ONLY valid JSON in this exact structure:
         if raw_text.startswith("json"):
             raw_text = raw_text[4:].strip()
 
-    data = _extract_json(raw_text)
+    # JSON inside other text may be the student's own words, quoted: not searched for in the reply to such an answer.
+    try:
+        data = json.loads(raw_text) if tries_to_instruct(student_answer) else _extract_json(raw_text)
+    except json.JSONDecodeError:
+        raise GeminiUnavailableError("AI evaluation returned an invalid result. Please mark this answer yourself.") from None
 
     if not isinstance(data, dict):
         raise RuntimeError("Gemini output is not a valid JSON object.")

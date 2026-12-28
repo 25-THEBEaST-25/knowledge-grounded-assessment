@@ -22,7 +22,7 @@ For the design, see [docs/architecture.md](../docs/architecture.md); for the wor
 ```bash
 python3 -m venv backend/.venv
 source backend/.venv/bin/activate          # Windows: backend\.venv\Scripts\activate
-pip install -r backend/requirements.txt
+pip install -r backend/requirements.txt -c backend/requirements.lock
 pip install -r backend/requirements-dev.txt   # adds pytest and httpx for the test suite
 ```
 

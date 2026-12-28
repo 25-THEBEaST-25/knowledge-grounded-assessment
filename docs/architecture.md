@@ -219,7 +219,8 @@ frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e
 | `pipeline_service` | Per-question OCR evidence (confidence, bounding box); also the standalone handwritten pipeline |
 | `pdf_utils` | Render PDF pages to PNG (pypdfium2) |
 | `document_sandbox`, `document_worker` | Run the PDF and DOCX parsers in a child process with time and memory limits |
-| `orchestrator` | Classify each response, persist an evaluation plan and tasks, run the TEXT evaluator (two readings), hand the evidence they agree on to the engine |
+| `evaluation_graph` | The order of the evaluation steps as a LangGraph graph, and the validated state between them |
+| `orchestrator` | The steps of the graph: classify each response, persist an evaluation plan and tasks, run the TEXT evaluator (two readings), hand the evidence they agree on to the engine |
 | `rag_service` | Chunking, Gemini embeddings, Qdrant indexing and scoped retrieval |
 | `text_evaluator` | Build the Gemini prompt; validate the JSON evidence it returns |
 | `consensus_judge` | Fixed rules that compare the two readings; any difference means no AI proposal |
@@ -663,8 +664,8 @@ retrieval `UNAVAILABLE` at once.
 
 **Use in the workflow** (`text_evaluator.build_prompt`): the prompt contains the question, the
 approved model answer, the rubric criteria (code, description, expected concepts), the retrieved
-context labelled `[S1]`…, and the student answer. The student answer and retrieved context are wrapped
-in `<student_answer_data>` and `<approved_context>` and declared untrusted data, never instructions.
+context labelled `[S1]`…, and the student answer. Each is wrapped in its own tags and declared untrusted data, never
+instructions. The rules themselves are sent separately, as the system instruction.
 When the OCR confidence is below 1.0, the prompt says recognition errors are not conceptual
 mistakes, but missing content must not be invented.
 
@@ -681,7 +682,7 @@ is rejected as malformed, rather than scoring the missing criteria as 0.
 
 ### 9.1 Orchestrator (`orchestrator.py`)
 
-For each response, `evaluate_response`:
+For each response, `evaluate_response` runs the workflow of `evaluation_graph.py` ([ai-workflow.md](ai-workflow.md)), which:
 
 1. Returns early (`ALREADY_EVALUATED`) if the current plan is `DONE`, unless `force=true` or the question or model answer
    changed since. While the question waits for approval it does nothing, and an earlier proposal stays.
@@ -938,15 +939,10 @@ How CO levels and mapping strengths combine into PO and PSO attainment, and whet
 is the college's policy. Nobody has decided it, so SNAPTIX does not calculate it. Once decided, it needs no new marks: the
 matrix (`outcome_mappings`) and the CO levels ([§4](#course-outcome-attainment)) are there.
 
-### 15.2 LangGraph orchestration (planned)
+### 15.2 LangGraph
 
-The current orchestrator is a deterministic, sequential Python function. A LangGraph-based orchestrator
-could model planning, retrieval, evaluation and scoring as graph nodes with explicit retry and
-human-in-the-loop edges. Constraints any such change must keep:
-
-- The persisted `evaluation_plans` / `evaluation_tasks` / `evaluation_results` trace remains the source of truth.
-- Marks are still computed only by `assessment_engine`, never by a model.
-- Faculty OCR confirmation and faculty review remain mandatory gates.
+The evaluation of one answer is a LangGraph workflow since this version: [ai-workflow.md](ai-workflow.md). The stages before
+and after it (reading a sheet, a person's confirmation, decision and publication) stay ordinary transactions on purpose.
 
 ### 15.3 Multimodal evaluation (planned)
 

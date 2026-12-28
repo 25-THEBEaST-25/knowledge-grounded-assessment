@@ -52,7 +52,7 @@ class FakeGemini:
         self.answer, self.calls = answer, 0
         self.models = self
 
-    def generate_content(self, model, contents):
+    def generate_content(self, model, contents, config=None):
         self.calls += 1
         out = self.answer(contents)
         if isinstance(out, Exception):
