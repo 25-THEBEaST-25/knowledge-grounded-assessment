@@ -52,7 +52,8 @@ def alembic(action: str, revision: str) -> None:
     getattr(command, action)(cfg, revision)
 
 
-CHECKED = {  # columns whose values a CHECK limits (0014)
+CHECKED = {  # columns whose values a CHECK limits (0014, 0015)
+    ("course_plans", "po_method"): ("weighted_mean", "scaled_strength"),
     ("course_plans", "level1_percent"): (3.25, 4.25), ("course_plans", "level2_percent"): (5.25, 6.25),
     ("course_plans", "level3_percent"): (7.25, 8.25), ("programme_outcomes", "kind"): ("PO", "PSO"),
     ("outcome_mappings", "strength"): (1, 3)}
