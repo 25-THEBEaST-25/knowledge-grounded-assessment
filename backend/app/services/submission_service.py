@@ -11,17 +11,18 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, instructions, orchestrator, policy, replacements, review_service, storage
+from backend.app.services import answer_sheet, audit, content_lock, docx_utils, instructions, orchestrator, policy, replacements, review_service, storage
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.materials_service import max_upload_bytes
 from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text
-from backend.app.services.pdf_utils import render_pdf_pages
 from backend.app.services.answer_mapping import AnswerSheetMapper, MappedAnswer
+from backend.app.services.answer_sheet import SheetReading, extension
 
 logger = logging.getLogger(__name__)
 
-ALLOWED = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
-_MAGIC = {".pdf": b"%PDF", ".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".jpeg": b"\xff\xd8"}
+ALLOWED = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+           ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+_MAGIC = {".pdf": b"%PDF", ".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".jpeg": b"\xff\xd8", ".docx": b"PK\x03\x04"}
 
 
 class SubmissionError(ValueError):
@@ -85,11 +86,6 @@ EVALUATION_ALREADY_RUNNING_ERROR = ("An evaluation of this submission is already
                                     "finish; its results will appear on the review page.")
 
 
-def _ext(name: str) -> str:
-    i = name.rfind(".")
-    return name[i:].lower() if i >= 0 else ""
-
-
 class QuestionsChangedError(SubmissionError):
     """The sheet may answer questions that were corrected since (the API answers 409)."""
 
@@ -103,7 +99,7 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
     `answers_current_questions`: the uploader says so; needed only if students were ever shown other questions."""
     if assessment.status != APPROVED:
         raise SubmissionError(NOT_APPROVED_ERROR)
-    ext = _ext(filename)
+    ext = extension(filename)
     if ext not in ALLOWED:
         raise SubmissionError(f"Unsupported file type {ext or filename!r}. Allowed: {', '.join(sorted(ALLOWED))}")
     if not content:
@@ -112,6 +108,11 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
         raise SubmissionError("File exceeds the upload size limit.")
     if not content.startswith(_MAGIC[ext]):
         raise SubmissionError("File content does not match its extension.")
+    if ext == ".docx":  # any ZIP file starts the same way, and a student may be able to upload only once
+        try:
+            docx_utils.check(content)
+        except ValueError as exc:
+            raise SubmissionError(str(exc)) from exc
     if not roll_no.strip():
         raise SubmissionError("roll_no is required.")
     for label, value, limit in (("Roll number", roll_no.strip(), 50), ("Student name", student_name.strip(), 200),
@@ -184,7 +185,13 @@ def _new_student(db: Session, roll_no: str, name: str) -> m.Student:
 
 
 def _pages(sub: m.Submission, content: bytes) -> List[bytes]:
-    return render_pdf_pages(content) if _ext(sub.filename) == ".pdf" else [content]
+    return answer_sheet.page_images(sub.filename, content)
+
+
+def _read(sub: m.Submission, content: bytes, ocr_fn: Callable[[bytes], OCRResult]) -> SheetReading:
+    if extension(sub.filename) == ".docx":
+        return answer_sheet.read_docx(content, ocr_fn)
+    return answer_sheet.read_pages(_pages(sub, content), ocr_fn, content if extension(sub.filename) == ".pdf" else None)
 
 
 def _will_reextract(sub: m.Submission, force: bool) -> bool:
@@ -285,14 +292,14 @@ def run_claimed_processing(db: Session, submission_id, *, ocr_fn: Callable[[byte
     except ValueError:
         return _reading_failed(db, sub, actor, "Answer sheet storage path is invalid.", "invalid_storage_path")
     try:
-        pages = [ocr_fn(img) for img in _pages(sub, content)]
+        sheet = _read(sub, content, ocr_fn)
     except (OCRUnavailableError, InvalidImageError, ValueError) as exc:
         return _reading_failed(db, sub, actor, str(exc)[:500])  # honest failure; retry later
 
     _hold_claim(db, sub)
     if review_service.hold_assessment(db, sub.assessment_id) != APPROVED:  # withdrawn since the claim
         return _reading_failed(db, sub, actor, WAITING_FOR_APPROVAL_ERROR, "waiting_for_approval")
-    return _store_answers(db, sub, pages, actor, mode)
+    return _store_answers(db, sub, sheet, actor, mode)
 
 
 def _hold_claim(db: Session, sub: m.Submission) -> None:
@@ -311,7 +318,7 @@ def _reading_failed(db: Session, sub: m.Submission, actor: str, error: str, reas
     return {"status": "FAILED", "error": error}
 
 
-def _store_answers(db: Session, sub: m.Submission, pages: List[OCRResult], actor: str, mode: str) -> Dict:
+def _store_answers(db: Session, sub: m.Submission, sheet: SheetReading, actor: str, mode: str) -> Dict:
     """One answer row per approved question. The caller holds the submission and the assessment."""
     questions = list(db.scalars(select(m.SubQuestion).join(m.Question)
                                 .where(m.Question.assessment_id == sub.assessment_id)
@@ -321,8 +328,7 @@ def _store_answers(db: Session, sub: m.Submission, pages: List[OCRResult], actor
     questions.sort(key=lambda sq: not sq.approved)
     approved = [sq for sq in questions if sq.approved]
     mapper = AnswerSheetMapper([sq.full_id for sq in questions])
-    for page_no, ocr in enumerate(pages, start=1):
-        mapper.add_page(page_no, ocr)
+    sheet.map_into(mapper)
     found = mapper.answers()
 
     stored = {r.subquestion_id: r for r in db.scalars(select(m.StudentResponse).where(m.StudentResponse.submission_id == sub.id)
@@ -344,17 +350,16 @@ def _store_answers(db: Session, sub: m.Submission, pages: List[OCRResult], actor
     if replaced:
         audit.log(db, actor, "submission.answers_replaced", "submission", sub.id, {"answers": replaced})
     for sq, new in to_write:
-        db.add(_new_response(sub, sq, new))
+        db.add(_new_response(sub, sq, new, sheet, mapper.regions_without_text(sq.full_id)))
 
-    confidences = [p.mean_confidence for p in pages]
-    sub.ocr_confidence = round(sum(confidences) / len(confidences), 4) if confidences else 0.0
+    sub.ocr_confidence = sheet.confidence()
     sub.ocr_review_confirmed = False  # already reset by the claim; kept so this transaction asserts it too
     sub.status = "NEEDS_REVIEW"
     db.flush()
     if db.scalar(select(m.AssessmentResult.id).where(m.AssessmentResult.submission_id == sub.id)):
         review_service.recompute_submission_result(db, sub.id)  # its totals follow the answers stored now
     audit.log(db, actor, "submission.extracted", "submission", sub.id,
-              {"pages": len(pages), "subquestions": len(approved), "written": [sq.full_id for sq, _ in to_write],
+              {"pages": len(sheet.parts), "reading": sheet.record(), "subquestions": len(approved), "written": [sq.full_id for sq, _ in to_write],
                "not_approved": sorted(sq.full_id for sq in questions if not sq.approved and sq.full_id in found)})
     db.flush()
     return {"status": sub.status, "responses": len(approved), "ocr_confidence": sub.ocr_confidence}
@@ -378,18 +383,25 @@ def _flag_difference(old: m.StudentResponse, new: Optional[MappedAnswer]) -> Non
         old.review_reasons = [*(old.review_reasons or []), reason]
 
 
-def _new_response(sub: m.Submission, sq: m.SubQuestion, a: Optional[MappedAnswer]) -> m.StudentResponse:
+def _new_response(sub: m.Submission, sq: m.SubQuestion, a: Optional[MappedAnswer], sheet: SheetReading,
+                  marker_only: List[Dict]) -> m.StudentResponse:
+    """Whatever is uncertain about the sheet counts for each of its answers: writing that was not read may belong to any."""
+    flags = sheet.flags()
     if a is None:
+        found_number = ["NUMBER_WITHOUT_TEXT"] if marker_only else []
         return m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text="", detected=False,
-                                 needs_review=True, review_reasons=["ANSWER_NOT_FOUND"])
+                                 region_ref={"regions": marker_only, "reading": sheet.record()},
+                                 needs_review=True, review_reasons=["ANSWER_NOT_FOUND", *found_number, *flags])
     reasons = []
     if a.ocr_confidence < policy.ocr_flag_threshold():
         reasons.append("LOW_OCR_CONFIDENCE")
     if a.mapping_confidence < policy.review_threshold():
         reasons.append("UNCERTAIN_QUESTION_MAPPING")
+    reasons += [*a.flags, *flags]
     return m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text=a.text, detected=True,
                              ocr_confidence=a.ocr_confidence, mapping_confidence=a.mapping_confidence,
-                             region_ref={"regions": a.regions}, needs_review=bool(reasons), review_reasons=reasons)
+                             region_ref={"regions": a.regions, "reading": {**sheet.record(), "answer_flags": a.flags}},
+                             needs_review=bool(reasons), review_reasons=reasons)
 
 
 def _refuse_correction_if_busy(status: Optional[str]) -> None:

@@ -107,6 +107,7 @@ def test_an_empty_top_of_the_next_page_does_not_hide_the_answer(tmp_path, monkey
     ocr(("SYN then ACK", 200, 240), ("window", 600, 640)),  # no question number on the page
     ocr(("Q1(a) SYN", 200, 240, 50, 350), ("Q1(b) window", 200, 240, 400, 700)),  # two answers side by side
     ocr(("Q1(a) SYN", 200, 240), ("a tall stroke", 300, 700), ("Q1(b) window", 600, 640)),  # it reaches into the next one
+    ocr(("Name: Asha R001", 40, 300), ("Q1(a) SYN", 200, 240), ("Q1(b) window", 600, 640)),  # the name reaches into it
 ])
 def test_an_uncertain_boundary_gives_no_pictures(tmp_path, monkeypatch, reading):
     assert images_of(tmp_path, monkeypatch, [ONE_PAGE], [reading]) == []
