@@ -25,9 +25,51 @@ def ocr_flag_threshold() -> float:
     return _f("CONF_OCR_FLAG", 0.80)
 
 
+# Page quality (page_quality.py). Below one of these a page is flagged for a person; nothing is refused or marked by them.
+def page_min_long_side() -> float:
+    """Pixels of the longer side: below this, handwriting is only a few pixels high."""
+    return _f("PAGE_MIN_LONG_SIDE", 600)
+
+
+def page_min_brightness() -> float:
+    """Median brightness (0-255): below this the paper itself is dark."""
+    return _f("PAGE_MIN_BRIGHTNESS", 80)
+
+
+def page_min_contrast() -> float:
+    """Brightness between paper and the darkest marks (0-255): below this the writing is faint."""
+    return _f("PAGE_MIN_CONTRAST", 60)
+
+
+def page_min_ink() -> float:
+    """The same difference, below which there is no writing at all, only paper."""
+    return _f("PAGE_MIN_INK", 20)
+
+
+def page_min_sharpness() -> float:
+    """Steepest brightness step between neighbouring pixels, as a share of the contrast: below this the page is blurred."""
+    return _f("PAGE_MIN_SHARPNESS", 0.15)
+
+
+def pdf_text_min_unread_words() -> float:
+    """Words of a PDF page's text layer that OCR did not read, from which on the sheet may be flagged..."""
+    return _f("PDF_TEXT_MIN_UNREAD_WORDS", 5)
+
+
+def pdf_text_max_unread_share() -> float:
+    """...if they are also more than this share of the layer's words."""
+    return _f("PDF_TEXT_MAX_UNREAD_SHARE", 0.2)
+
+
 def second_reading_enabled() -> bool:
     """Whether the AI reads each answer twice. Only a clear "off" turns this check off: a typo or an empty value does not."""
     return os.getenv("SECOND_READING_ENABLED", "").strip().lower() not in {"0", "false", "no", "off"}
+
+
+def visual_evaluation_enabled() -> bool:
+    """Whether pictures of a student's answer may be sent to the AI provider. The opposite of the setting above: only a clear
+    "on" turns this on, so a typo or an empty value sends nothing."""
+    return os.getenv("VISUAL_EVALUATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 @dataclass

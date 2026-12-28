@@ -135,22 +135,15 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def evaluate(inp: EvalInput, llm: Optional[LLM] = None) -> tuple[EvaluatorOutput, Dict]:
-    """Returns validated evidence plus diagnostics. Raises EvaluatorOutputError on bad output,
-    GeminiUnavailableError (from the reused layer) on provider failure -- never fabricates.
-
-    diagnostics["unverified_quotes"] lists criteria whose "evidence" is not in the student's answer: the model claimed
-    words the student did not write. Marks are still calculated by the rules; the answer is flagged for review."""
-    prompt = build_prompt(inp)
-    raw = (llm or _default_llm)(prompt)
+def checked_output(raw: str, criteria: Sequence[Dict], context: Sequence[Dict]) -> tuple[EvaluatorOutput, List[str]]:
+    """The model's answer, validated: one decision for every criterion, no invented citations. Also returns the codes it
+    made up, which are dropped. Shared with visual_evaluator."""
     try:
-        data = evaluation_service._extract_json(raw)
-        out = EvaluatorOutput.model_validate(data)
+        out = EvaluatorOutput.model_validate(evaluation_service._extract_json(raw))
     except (ValueError, ValidationError, KeyError, TypeError, RuntimeError) as exc:  # _extract_json raises RuntimeError on non-JSON
         raise EvaluatorOutputError("Evaluator returned invalid structured output.") from exc
-
-    allowed_refs = {c["ref"] for c in inp.context}
-    allowed_codes = {c["code"] for c in inp.criteria}
+    allowed_refs = {c["ref"] for c in context}
+    allowed_codes = {c["code"] for c in criteria}
     dropped = []
     kept = []
     for c in out.criteria:
@@ -162,6 +155,18 @@ def evaluate(inp: EvalInput, llm: Optional[LLM] = None) -> tuple[EvaluatorOutput
     missing = sorted(allowed_codes - {c.code for c in kept})
     if missing:  # an incomplete answer would score the missing criteria as 0: treat it as malformed
         raise EvaluatorOutputError(f"Evaluator returned no decision for rubric criteria {', '.join(missing)}.")
-    unverified = sorted(c.code for c in kept if c.evidence.strip() and not quote_in_answer(c.evidence, inp.student_answer))
-    return EvaluatorOutput(criteria=kept), {"dropped_codes": dropped, "unverified_quotes": unverified,
-                                            "prompt_version": PROMPT_VERSION, "prompt_sha256": sha256(prompt)}
+    return EvaluatorOutput(criteria=kept), dropped
+
+
+def evaluate(inp: EvalInput, llm: Optional[LLM] = None) -> tuple[EvaluatorOutput, Dict]:
+    """Returns validated evidence plus diagnostics. Raises EvaluatorOutputError on bad output,
+    GeminiUnavailableError (from the reused layer) on provider failure -- never fabricates.
+
+    diagnostics["unverified_quotes"] lists criteria whose "evidence" is not in the student's answer: the model claimed
+    words the student did not write. Marks are still calculated by the rules; the answer is flagged for review."""
+    prompt = build_prompt(inp)
+    raw = (llm or _default_llm)(prompt)
+    out, dropped = checked_output(raw, inp.criteria, inp.context)
+    unverified = sorted(c.code for c in out.criteria if c.evidence.strip() and not quote_in_answer(c.evidence, inp.student_answer))
+    return out, {"dropped_codes": dropped, "unverified_quotes": unverified,
+                 "prompt_version": PROMPT_VERSION, "prompt_sha256": sha256(prompt)}
