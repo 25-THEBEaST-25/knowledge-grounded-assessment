@@ -133,7 +133,7 @@ test("an unpublished result disappears, and another student's results never appe
   await expect(classmate.getByText(title)).toHaveCount(0);
 
   const withdrawn = await page.request.post(`${API_URL}/submissions/${sid}/unpublish`, {
-    headers: await csrf(page.request), data: { reason: "Q1a was marked against the wrong rubric line" },
+    headers: await csrf(page.request), data: { reason: "Q1a was marked against the wrong rubric line", message: "Your marks are being checked again." },
   });
   expect(withdrawn.status(), await withdrawn.text()).toBe(200);
   await student.reload();

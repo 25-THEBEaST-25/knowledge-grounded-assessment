@@ -17,7 +17,7 @@ from backend.app.db.session import new_session
 from backend.app.services import audit, materials_service, rag_service, storage
 from backend.app.services import submission_service as subs
 from backend.tests.account_helpers import client, csrf, db_engine, fast_hashing, login, make_user  # noqa: F401
-from backend.tests.assessment_helpers import MODEL_ANSWERS, HashEmbedder, png
+from backend.tests.assessment_helpers import MODEL_ANSWERS, png
 from backend.tests.test_assessment_access import build_assessment, world  # noqa: F401
 from backend.tests.test_content_lock import NEW_PAPER, aid, locked, show_questions, stored, upload, without_sheets
 from backend.tests.test_student_portal import access
@@ -68,15 +68,17 @@ def slow_file(gate, monkeypatch):
 
 @pytest.fixture()
 def slow_indexing(gate, monkeypatch, db_engine):
-    """An approval stops at the gate while it talks to the embedding service: it has the assessment row by then."""
+    """An approval stops at the gate while it writes to the vector store: it has the assessment row by then."""
     if db_engine.dialect.name != "postgresql":
         pytest.skip("needs row locks")
 
-    class Slow(HashEmbedder):
-        def embed(self, texts):
-            gate()
-            return super().embed(texts)
-    monkeypatch.setattr(rag_service.get_rag(), "embedder", Slow())
+    index = rag_service.index_assessment
+
+    def slow(*args):
+        gate()
+        return index(*args)
+    slow.without_gate = index
+    monkeypatch.setattr(rag_service, "index_assessment", slow)
 
 
 def sheet(who, assessment_id, roll="R100", seed=50, name="sheet.png"):
@@ -146,12 +148,12 @@ def test_an_approval_in_progress_delays_no_other_assessment(world, gate, pool, s
 
 def build_assessment_without_indexing(who, title, gate) -> str:
     """The approval inside build_assessment must not stop at the gate."""
-    rag, slow = rag_service.get_rag(), rag_service.get_rag().embedder
-    rag.embedder = HashEmbedder()
+    slow = rag_service.index_assessment
+    rag_service.index_assessment = slow.without_gate
     try:
         return build_assessment(who, title, "R050", seed=5)["id"]
     finally:
-        rag.embedder = slow
+        rag_service.index_assessment = slow
 
 
 def test_a_sheet_does_not_wait_for_a_material_upload_to_the_same_assessment(world, gate, pool, slow_file):

@@ -39,6 +39,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "review_outdated": marks["review_outdated"], "ai_marks_before_limit": marks["ai_marks_before_limit"],
         "ai_outdated": marks["ai_outdated"], "no_evaluator": review_service.without_evaluator(plan),
         "readings": _readings_view(plan, results, r.text), "readings_differ": review_service.differing_criteria(plan),
+        "texts_version": review_service.texts_version(sq, r),
         "changed_since_review": review_service.changed_since_review(db, r, sq, reviews[-1] if marks["reviewed"] else None),
         "plan": ({"id": str(plan.id), "type": plan.response_type, "status": plan.status,
                   "tasks": [{"evaluator": t.evaluator, "status": t.status, "reason": t.reason, "attempts": t.attempts,

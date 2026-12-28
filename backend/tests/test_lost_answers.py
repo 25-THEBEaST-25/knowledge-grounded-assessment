@@ -130,6 +130,13 @@ def accept(w, sid):
             assert w["alice"].post(f"/responses/{r['id']}/review", json={"action": "ACCEPT"}).status_code == 200
 
 
+def decide_again(w, sid, full_id="Q1a"):
+    """A person confirms the marks after a text changed."""
+    r = next(r for r in view(w, sid)["responses"] if r["subquestion"] == full_id)
+    body = {"action": "MODIFY", "final_marks": r["final_marks"], "comment": "Checked again: the same marks"}
+    assert w["alice"].post(f"/responses/{r['id']}/review", json=body).status_code == 200
+
+
 def publish(w, sid):
     return w["alice"].post(f"/submissions/{sid}/publish")
 
@@ -577,6 +584,9 @@ def test_a_result_is_not_published_with_marks_for_an_unapproved_question(world):
     assert r.status_code == 409 and "Q1a" in r.json()["detail"] and "approv" in r.json()["detail"], r.text
     assert result(sid)[4] is False
     approve(world)
+    r = publish(world, sid)
+    assert r.status_code == 409 and "Q1a (model answer)" in r.json()["detail"], r.text  # the marks were for the earlier one
+    decide_again(world, sid)
     assert publish(world, sid).status_code == 200
 
 

@@ -169,6 +169,11 @@ def test_a_result_is_not_published_while_a_model_answer_is_empty(world):
 
     assert edit(world, model_answer="SYN, SYN-ACK, ACK.").status_code == 200
     assert approve(world).status_code == 200
+    r = publish(world)
+    assert r.status_code == 409 and "Q1a (model answer)" in r.json()["detail"]  # the marks were for the earlier one
+    decided = world["alice"].post(f"/responses/{world['X']['responses'][0]}/review",
+                                  json={"action": "MODIFY", "final_marks": 4, "comment": "Checked again: the same marks"})
+    assert decided.status_code == 200
     assert publish(world).status_code == 200
 
 

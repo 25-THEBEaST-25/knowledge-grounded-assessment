@@ -182,7 +182,7 @@ def test_two_published_results_of_one_student_are_listed_and_not_changed(world, 
 
 def test_the_owner_ends_it_by_unpublishing_one_with_a_reason(world, report):
     second = second_published_sheet(world)
-    r = world["alice"].post(f"/submissions/{second}/unpublish", json={"reason": "The other sheet counts"})
+    r = world["alice"].post(f"/submissions/{second}/unpublish", json={"reason": "The other sheet counts", "message": "Your result is being checked again."})
     assert r.status_code == 200, r.text
     assert [x["final_total"] for x in student_result(world)] == [6]
     assert "0 students have more than one published result" in report()

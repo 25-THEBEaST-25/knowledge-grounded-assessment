@@ -521,6 +521,6 @@ def test_the_real_way_from_review_to_attainment(world):
     assert co1(w) == ("calculated", 1, 1, 100, 3)
     assert w["sam"].get("/students/me/progress").json()["results"][0]["percent"] == 100
     assert w["sue"].get("/students/me/progress").json() == {"results": []}
-    assert w["alice"].post(f"/submissions/{sid}/unpublish", json={"reason": "A mistake."}).status_code == 200
+    assert w["alice"].post(f"/submissions/{sid}/unpublish", json={"reason": "A mistake.", "message": "Your marks are being checked again."}).status_code == 200
     assert co1(w)[0] == "no_data"
     assert w["sam"].get("/students/me/progress").json() == {"results": []}

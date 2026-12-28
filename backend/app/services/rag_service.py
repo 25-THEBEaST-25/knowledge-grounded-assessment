@@ -5,7 +5,7 @@ assessment is ever retrieved. If Qdrant/embeddings are unavailable we say so
 import logging
 import os
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Protocol, Sequence
 
 from backend.app.db import models as m
@@ -108,28 +108,61 @@ def _assessment_filter(assessment_id: str, scopes: Optional[Sequence[str]] = Non
     return Filter(must=must)
 
 
-def collect_chunks(db, assessment: m.Assessment, read_text: Callable[[m.Document], str]) -> List[ChunkRecord]:
-    """Only APPROVED items become chunks."""
+class _EmbeddedAhead:
+    """Embeds `texts` at once and gives those vectors later. A text that was not among them is embedded when asked for. After
+    a failure it does not try again: the caller would wait for the provider a second time, now holding rows."""
+
+    def __init__(self, embedder: Embedder, texts: Sequence[str]):
+        self._embedder, self._vectors, self._error = embedder, {}, None
+        try:
+            self._add(texts)
+        except Exception as exc:
+            self._error = exc
+
+    def _add(self, texts: Sequence[str]) -> None:
+        new = [t for t in dict.fromkeys(texts) if t not in self._vectors]
+        if new:
+            self._vectors.update(zip(new, self._embedder.embed(new)))
+
+    def embed(self, texts: Sequence[str]) -> List[List[float]]:
+        if self._error is not None:
+            raise self._error
+        self._add(texts)
+        return [self._vectors[t] for t in texts]
+
+
+def embed_ahead(db, assessment: m.Assessment, rag: Optional[RAG], read_text: Callable[[m.Document], str]) -> Optional[RAG]:
+    """Ask the embedding service, which can take a minute, for what approving this assessment now would index, before the
+    approval takes any row. Give the result to index_assessment()."""
+    if rag is None:
+        return None
+    chunks = collect_chunks(db, assessment, read_text, approving=True)
+    return replace(rag, embedder=_EmbeddedAhead(rag.embedder, [c.text for c in chunks]))
+
+
+def collect_chunks(db, assessment: m.Assessment, read_text: Callable[[m.Document], str], *,
+                   approving: bool = False) -> List[ChunkRecord]:
+    """Only APPROVED items become chunks. `approving`: those an approval now would approve."""
     out: List[ChunkRecord] = []
     for q in db.query(m.Question).filter_by(assessment_id=assessment.id):
         for sq in q.subquestions:
-            if not sq.approved:
+            if not (sq.text.strip() and sq.model_answer is not None if approving else sq.approved):
                 continue
             if sq.text:
                 out.append(ChunkRecord(f"Question {sq.full_id}: {sq.text}", "question", sq.full_id, None, "question_paper"))
             ma = sq.model_answer
-            if ma and ma.approved:
+            if ma and (approving or ma.approved):
                 for c in chunk_text(ma.text):
                     out.append(ChunkRecord(c, "model_answer", sq.full_id,
                                            str(ma.source_document_id) if ma.source_document_id else None,
                                            f"model_answer {sq.full_id}", ma.version))
-            if sq.rubric and sq.rubric.approved:
+            if sq.rubric and (approving or sq.rubric.approved):
                 text = "; ".join(f"{c.code}: {c.description} ({c.max_marks:g})" for c in sq.rubric.criteria)
                 out.append(ChunkRecord(f"Rubric {sq.full_id}: {text}", "rubric", sq.full_id, None, f"rubric {sq.full_id}"))
     for doc in db.query(m.Document).filter(
         m.Document.assessment_id == assessment.id,
         m.Document.kind.in_(["reference", "notes", "lecture_notes", "pyq"]),
-        m.Document.approved == True,
+        *(() if approving else (m.Document.approved.is_(True),)),
     ):
         for c in chunk_text(read_text(doc)):
             out.append(ChunkRecord(c, doc.kind, GLOBAL_SCOPE, str(doc.id), doc.filename, doc.version))

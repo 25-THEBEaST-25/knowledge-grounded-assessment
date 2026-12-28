@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 
 from backend.app import origins
 from backend.app.api.accounts import router as accounts_router
@@ -100,6 +101,14 @@ app = FastAPI(
 async def validation_error(_request, exc: RequestValidationError):
     """FastAPI's default 422 without the submitted values: echoing Infinity or NaN back is itself a server error."""
     return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]}, status_code=422)
+
+
+@app.exception_handler(DataError)
+async def unstorable_value(_request, exc: DataError):
+    """PostgreSQL refused a value: too long, out of range, or with a NUL. It came with the request (request bodies refuse a
+    NUL earlier, schemas/request_body.py; this also covers addresses and forms). The transaction was rolled back."""
+    logger.warning("The database refused a value: %s", type(exc.orig).__name__)
+    return JSONResponse({"detail": "A value in this request cannot be stored. Nothing was saved."}, status_code=422)
 
 
 class UnhandledErrorMiddleware:

@@ -135,7 +135,9 @@ export interface ResponseView {
   review_outdated: { final_marks: number; max_marks: number | null } | null;
   /** "question", "model answer": changed after the AI evaluated this answer. Its marks are kept but cannot be accepted. */
   ai_outdated: string[];
-  /** "question", "model answer", "answer": changed after a person decided the marks, which still count. */
+  /** Names the texts on this page. Sent back with a review: 409 if one has changed since. */
+  texts_version: string;
+  /** "question", "model answer", "answer": changed after a person decided the marks. Publishing waits for a new decision. */
   changed_since_review: string[];
   /** The evaluation ran, but no AI evaluator exists for this type of answer: there are no AI marks. */
   no_evaluator: boolean;
@@ -244,11 +246,11 @@ export const wf = {
     ),
   dashboard: (id: string) => call<Dashboard>(`/assessments/${id}/dashboard`),
   submission: (sid: string) => call<SubmissionView>(`/submissions/${sid}`),
-  review: (rid: string, b: { action: string; final_marks?: number; comment?: string; max_marks?: number }) => call<ResponseView>(`/responses/${rid}/review`, json(b)),
+  review: (rid: string, b: { action: string; final_marks?: number; comment?: string; max_marks?: number; ai_marks?: number | null; texts_version?: string }) => call<ResponseView>(`/responses/${rid}/review`, json(b)),
   correctText: (rid: string, text: string) => call(`/responses/${rid}/text`, { ...json({ text }), method: "PATCH" }),
   publish: (sid: string) => call(`/submissions/${sid}/publish`, { method: "POST" }),
   /** Withdraw a published result for a correction; the reason is recorded in the audit log. */
-  unpublish: (sid: string, reason: string) => call(`/submissions/${sid}/unpublish`, json({ reason })),
+  unpublish: (sid: string, reason: string, message: string) => call(`/submissions/${sid}/unpublish`, json({ reason, message })),
   pageUrl: async (sid: string, page: number): Promise<string> => {
     const res = await authedFetch(`/submissions/${sid}/page/${page}`);
     if (!res.ok) throw new WorkflowError(res.status, "Could not load the answer-sheet page.");

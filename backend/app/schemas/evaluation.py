@@ -4,9 +4,10 @@ from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field
 
 from backend.app.schemas.evaluator_contracts import CriterionScoreResult, EvaluationTrace
+from backend.app.schemas.request_body import RequestBody
 
 
-class EvaluationRequest(BaseModel):
+class EvaluationRequest(RequestBody):
     question: str
     student_answer: str
     model_answer: str

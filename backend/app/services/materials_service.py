@@ -8,6 +8,7 @@ import threading
 import uuid
 from typing import Dict, List, Optional
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
@@ -408,8 +409,17 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
                 "check that the file is still in storage (and OCR is available for scanned PDFs), then try again."
             ) from exc
 
+    rag = rag_service.get_rag()
+    if not any("MODEL_ANSWER_EMPTY" in row["issues"] for row in review_status(db, assessment.id)):  # else refused below
+        rag = rag_service.embed_ahead(db, assessment, rag, lambda d: ref_texts[d.id])
+
     content_lock.hold(db, assessment.id)  # no question changes between reading it here and showing it to students
+    db.expire_all()  # what was read above, before waiting for the row, may be outdated
     db.refresh(assessment)  # an edit it waited for returned it to DRAFT; a stale status would leave it there
+    if db.scalar(select(m.Document.id).where(m.Document.assessment_id == assessment.id, m.Document.kind.in_(REFERENCE_KINDS),
+                                             m.Document.id.not_in(ref_texts)).limit(1)):
+        raise MaterialError("A document was uploaded while the approval was being prepared. Nothing was approved. Check it, "
+                            "then approve again.")
     rows = review_status(db, assessment.id)
     empty = [row["full_id"] for row in rows if "MODEL_ANSWER_EMPTY" in row["issues"]]
     if empty:
@@ -478,7 +488,7 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
                 subject=subj_code,
             )
 
-    index = rag_service.index_assessment(db, assessment, rag_service.get_rag(), lambda d: ref_texts[d.id])
+    index = rag_service.index_assessment(db, assessment, rag, lambda d: ref_texts[d.id])
     for d in db.query(m.Document).filter_by(assessment_id=assessment.id):
         d.index_status = index["status"]
     audit.log(db, actor, "assessment.approved", "assessment", assessment.id,

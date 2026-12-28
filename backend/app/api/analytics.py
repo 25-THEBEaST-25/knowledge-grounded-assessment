@@ -6,13 +6,14 @@ See services/course_plans.py and services/attainment.py."""
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.api import access
 from backend.app.api.access import Caller
 from backend.app.db.session import get_db
+from backend.app.schemas.request_body import RequestBody
 from backend.app.services import attainment, course_plans as plans
 
 router = APIRouter(tags=["Analytics"])
@@ -40,11 +41,11 @@ def _change(db: Session, fn, *a, view=plans.view):
     return view(db, plan)
 
 
-class PlanIn(BaseModel):
+class PlanIn(RequestBody):
     subject_id: str
 
 
-class RuleIn(BaseModel):
+class RuleIn(RequestBody):
     """All four or nothing. No defaults: the values are the college's policy."""
     target_percent: float = Field(strict=True, allow_inf_nan=False)
     level1_percent: float = Field(strict=True, allow_inf_nan=False)
@@ -52,7 +53,7 @@ class RuleIn(BaseModel):
     level3_percent: float = Field(strict=True, allow_inf_nan=False)
 
 
-class OutcomeIn(BaseModel):
+class OutcomeIn(RequestBody):
     code: str
     description: str
 
@@ -61,7 +62,7 @@ class ProgrammeOutcomeIn(OutcomeIn):
     kind: Literal["PO", "PSO"]
 
 
-class OutcomePatch(BaseModel):
+class OutcomePatch(RequestBody):
     """Fields left out are unchanged; the defaults are never used (exclude_unset)."""
     code: str = ""
     description: str = ""
@@ -71,13 +72,13 @@ class ProgrammeOutcomePatch(OutcomePatch):
     kind: Literal["PO", "PSO"] = "PO"
 
 
-class MappingIn(BaseModel):
+class MappingIn(RequestBody):
     course_outcome_id: str
     programme_outcome_id: str
     strength: Optional[int] = Field(strict=True, ge=1, le=3)  # required; null removes the mapping
 
 
-class QuestionIn(BaseModel):
+class QuestionIn(RequestBody):
     course_outcome_id: Optional[str]  # required; null unmaps the question
 
 
