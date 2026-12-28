@@ -7,6 +7,9 @@ Only published results of a student's current sheet count (review_service.publis
     share                = students at or above the target / students with at least one such question
     level                = the highest cut-off the share reaches, else 0
 
+A very old result can hold an answer whose marks nobody decided. That student is left out of the CO and counted as `undecided`:
+without the question the percentage would flatter them, and 0 for it would be a mark nobody gave.
+
 The target and the cut-offs are what faculty entered in the plan. Without them, or without results, there is no figure at
 all: None, never 0. PO/PSO attainment is not calculated: its formula is the college's policy, and nobody has decided it."""
 from math import fsum
@@ -37,7 +40,8 @@ def _level(share: float, rule: Dict) -> int:
 
 def _figures(rule: Optional[Dict], questions: set, results: Iterable[PublishedResult]) -> Dict:
     """For the questions of one CO."""
-    out = {"status": "calculated", "questions": len(questions), "students": None, "reached": None, "share_percent": None, "level": None}
+    out = {"status": "calculated", "questions": len(questions), "students": None, "reached": None, "share_percent": None, "level": None,
+           "undecided": None}
     if rule is None:
         return {**out, "status": "rule_not_set"}
     if not questions:
@@ -45,8 +49,10 @@ def _figures(rule: Optional[Dict], questions: set, results: Iterable[PublishedRe
     answers: Dict = {}
     for result in results:
         answers.setdefault(result.submission.student_id, []).extend(
-            a for a in result.answers if a.question.id in questions and a.final_marks is not None)
-    percentages = [p for p in (_percent_of(a) for a in answers.values()) if p is not None]
+            a for a in result.answers if a.question.id in questions)
+    decided = [a for a in answers.values() if all(x.final_marks is not None for x in a)]
+    out["undecided"] = len(answers) - len(decided)
+    percentages = [p for p in (_percent_of(a) for a in decided) if p is not None]
     if not percentages:
         return {**out, "status": "no_data"}
     reached = sum(p >= rule["target_percent"] - _SAME for p in percentages)

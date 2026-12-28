@@ -150,8 +150,9 @@ that subject which they own at that moment. In it they enter:
 policy. Until the rule is entered there are no attainment figures. After that, for each CO:
 
 1. A student's final marks on the CO's questions are added up and divided by the maximum for those questions.
-2. The student reaches the target if this percentage is at least the target mark.
-3. The share is the number of students who reached it, divided by the students with at least one such question.
+2. The student reaches the target if this percentage is at least the target mark. A student with an answer whose marks nobody
+   decided, possible only in very old results, is left out of the CO, and the page says how many were.
+3. The share is the number of students who reached it, divided by the other students with at least one such question.
 4. The level is the highest cut-off the share reaches, or 0 if it reaches none.
 
 Only published results of current sheets count. The figures are calculated whenever they are asked for and are not stored, so

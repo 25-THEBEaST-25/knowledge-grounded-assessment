@@ -115,6 +115,35 @@ test("from outcomes, mapped questions and a rule to the level a course outcome r
   await expect(section.getByRole("list", { name: "Questions not mapped to a CO" })).toContainText("Q1b");
 });
 
+test("students whose marks nobody decided are left out, and the page says how many", async ({ page, request }) => {
+  await signInFaculty(page, "Dr. Attain");
+  const quiz = await approvedAssessment(request);
+  await newPlan(page);
+  await addCourseOutcome(page, "CO1", "Explain connection set-up");
+  await addCourseOutcome(page, "CO2", "Compare flow control schemes");
+  await page.getByLabel(`CO of Q1a in ${quiz.title}`).selectOption({ label: "CO1: Explain connection set-up" });
+  await page.getByLabel(`CO of Q1b in ${quiz.title}`).selectOption({ label: "CO2: Compare flow control schemes" });
+  await enterRule(page, ["50", "40", "60", "80"]);
+  await publishedWith(request, quiz.id, 4);
+  await page.reload();
+  await expect(attained(page, "CO1")).toContainText("1 of 1 student");
+  await expect(page.getByText("left out")).toHaveCount(0);
+
+  // Only an old version could publish such a result, so the server's answer is changed on its way to the page.
+  await page.route("**/course-plans/*/attainment", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.outcomes[0].undecided = 2;
+    body.outcomes[1] = { ...body.outcomes[1], status: "no_data", students: null, reached: null, share_percent: null, level: null, undecided: 1 };
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(attained(page, "CO1")).toContainText("1 of 1 student");
+  await expect(attained(page, "CO1")).toContainText("2 students left out: nobody decided the marks of one of their answers.");
+  await expect(attained(page, "CO2")).toContainText("No data yet");
+  await expect(attained(page, "CO2")).toContainText("1 student left out: nobody decided the marks of one of their answers.");
+});
+
 test("the CO to PO and PSO matrix is kept as entered, and no PO attainment is claimed", async ({ page, request }) => {
   await signInFaculty(page, "Dr. Matrix");
   await createAssessment(request);

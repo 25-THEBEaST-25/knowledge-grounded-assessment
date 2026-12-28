@@ -29,8 +29,9 @@ export interface PlanQuestion { id: string; question: string; text: string; max_
 export interface PlanAssessment { id: string; title: string; questions: PlanQuestion[] }
 export interface Questions { assessments: PlanAssessment[] }
 
-/** The figures exist only when the status is `calculated`. Level 0 is then a real level, not a missing one. */
-export type Figures = { questions: number } & (
+/** The figures exist only when the status is `calculated`. Level 0 is then a real level, not a missing one. `undecided`: students
+ * left out because nobody decided the marks of one of their answers; null when nothing could be calculated for anybody. */
+export type Figures = { questions: number; undecided: number | null } & (
   | { status: "rule_not_set" | "no_questions" | "no_data"; students: null; reached: null; share_percent: null; level: null }
   | { status: "calculated"; students: number; reached: number; share_percent: number; level: 0 | 1 | 2 | 3 }
 );

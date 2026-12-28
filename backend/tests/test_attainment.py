@@ -17,7 +17,7 @@ from backend.tests.test_assessment_access import Account, accept_all, world  # n
 from backend.tests.test_course_plans_api import add_outcome, add_questions, map_question, new_assessment, new_plan, plan_audit, set_role, w  # noqa: F401 (fixture)
 
 START = datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc)
-NOTHING = {"students": None, "reached": None, "share_percent": None, "level": None}
+NOTHING = {"students": None, "reached": None, "share_percent": None, "level": None, "undecided": None}
 
 
 def sheet(assessment: str, roll: str, marks: dict, *, published=True, status="FINAL", at=0, maxima=None, rubric=None) -> str:
@@ -242,10 +242,40 @@ def test_a_replaced_sheet_does_not_count(mapped):
     assert co1(mapped) == ("calculated", 1, 1, 100, 3)
 
 
-def test_the_latest_review_decides_and_an_undecided_answer_is_left_out(mapped):
+@pytest.mark.parametrize("q1a, q1b", [(4, None), (0, None), (None, None)])
+def test_a_student_with_an_undecided_answer_is_left_out_of_that_co_and_counted(mapped, q1a, q1b):
+    """Very old results can lack a review. 4 of 4 without the other question would flatter the student, and 0 for it would be
+    a mark nobody gave: neither figure exists, and the page says that somebody is missing."""
+    set_rule(mapped, 50, 40, 60, 80)
+    mark(mapped, "R1", q1a, q1b)
+    out = attainment(mapped)["outcomes"][0]
+    assert (figures(out), out["undecided"]) == (("no_data", None, None, None, None), 1)
+    mark(mapped, "R2", 0, 1)
+    mark(mapped, "R3", 4, 2)
+    out = attainment(mapped)
+    for row in (out["outcomes"][0], out["assessments"][0]["outcomes"][0]):
+        assert (figures(row), row["undecided"]) == (("calculated", 2, 1, 50, 1), 1)
+
+
+def test_an_undecided_answer_leaves_the_student_in_the_other_cos_and_assessments(mapped):
+    second = new_assessment(mapped["alice"], "Quiz A2")
+    q = add_questions(second, Q1=6)["Q1"]
+    map_question(mapped["alice"], mapped["plan"], q, mapped["co"])
+    map_question(mapped["alice"], mapped["plan"], mapped["qa"]["Q1b"], add_outcome(mapped["alice"], mapped["plan"], "CO2"))
+    set_rule(mapped, 50, 40, 60, 80)
+    mark(mapped, "R1", None, 2)
+    sheet(second, "R1", {q: 6})
+    out = attainment(mapped)
+    assert [(figures(o), o["undecided"]) for o in out["outcomes"]] == [
+        (("no_data", None, None, None, None), 1), (("calculated", 1, 1, 100, 3), 0)]  # over both assessments CO1 lacks an answer
+    assert [(a["title"], o["code"], figures(o), o["undecided"]) for a in out["assessments"] for o in a["outcomes"]] == [
+        ("Quiz A", "CO1", ("no_data", None, None, None, None), 1), ("Quiz A", "CO2", ("calculated", 1, 1, 100, 3), 0),
+        ("Quiz A2", "CO1", ("calculated", 1, 1, 100, 3), 0)]
+
+
+def test_the_latest_review_decides(mapped):
     set_rule(mapped, 100, 40, 60, 80)
-    mark(mapped, "R1", 4, None)  # very old results can lack a review: no marks, not 0
-    mark(mapped, "R2", None, None)
+    mark(mapped, "R1", 4, 2)
     assert co1(mapped) == ("calculated", 1, 1, 100, 3)
     with new_session() as db:
         r = db.query(m.StudentResponse).join(m.Submission).join(m.Student).filter(
@@ -253,7 +283,7 @@ def test_the_latest_review_decides_and_an_undecided_answer_is_left_out(mapped):
         review(db, r.id, 1, 4, at=5)
         review(db, r.id, 3, 4, at=3)
         db.commit()
-    assert co1(mapped)[1:3] == (1, 0)  # 1 of 4, decided last
+    assert co1(mapped)[1:3] == (1, 0)  # Q1a: 1 of 4, decided last
 
 
 def test_a_result_published_with_an_older_maximum_counts_as_published(mapped):
