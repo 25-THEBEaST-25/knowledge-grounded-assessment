@@ -9,12 +9,13 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from functools import partial
+from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, consensus_judge, evaluation_graph, evaluation_service, policy, rag_service, review_service, text_evaluator
+from backend.app.services import audit, consensus_judge, evaluation_graph, evaluation_service, policy, rag_service, review_service, text_evaluator, visual_evaluator
 from backend.app.services.assessment_engine import CriterionSpec, EvidenceItem, score_response
 from backend.app.services.evaluation_graph import EvaluationState, Reading, ReadingFailure
 from backend.app.services.evaluation_service import GeminiUnavailableError
@@ -64,7 +65,7 @@ def create_plan(db: Session, resp: m.StudentResponse, sq: m.SubQuestion) -> m.Ev
     plan = m.EvaluationPlan(response_id=resp.id, response_type=rtype, status="PENDING")
     db.add(plan)
     db.flush()
-    needed = (_needed_for_mixed(reasons) | {"TEXT"}) if rtype == "MIXED" else {rtype}  # conceptual part always attempted
+    needed = _kinds(rtype, reasons)
     for ev in sorted(needed):
         impl = ev in IMPLEMENTED
         db.add(m.EvaluationTask(
@@ -76,8 +77,10 @@ def create_plan(db: Session, resp: m.StudentResponse, sq: m.SubQuestion) -> m.Ev
     return plan
 
 
-def _needed_for_mixed(reasons: List[str]) -> set:
-    return {r.split(":")[0] for r in reasons if r.split(":")[0] in {"MATH", "CODE", "VISUAL", "MCQ"}}
+def _kinds(rtype: str, reasons: List[str]) -> set:
+    if rtype != "MIXED":
+        return {rtype}
+    return {"TEXT"} | {r.split(":")[0] for r in reasons if r.split(":")[0] in {"MATH", "CODE", "VISUAL", "MCQ"}}  # the conceptual part always
 
 
 @dataclass(frozen=True)
@@ -99,7 +102,8 @@ class Work:
     task: Optional[m.EvaluationTask] = None  # the one that reads the answer
     retrieval: Optional[rag_service.Retrieval] = None
     criteria: List[Dict] = field(default_factory=list)
-    inp: Optional[text_evaluator.EvalInput] = None
+    pictures: List[visual_evaluator.AnswerImage] = field(default_factory=list)  # not empty: the AI looks at them
+    read: Optional[Callable[[], tuple[text_evaluator.EvaluatorOutput, Dict]]] = None  # one call to the AI
 
 
 def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.LLM] = None, force: bool = False,
@@ -145,13 +149,32 @@ def _check_material(_state: EvaluationState, run: Run) -> Dict:
         flags.append("MODEL_ANSWER_NOT_APPROVED")
     elif not has_visible_text(ma.text):
         flags.append("MODEL_ANSWER_EMPTY")
-    if not run.resp.detected or not run.resp.text.strip():
+    run.work.pictures = _pictures(run)
+    if not run.work.pictures and (not run.resp.detected or not run.resp.text.strip()):  # a drawing needs no text
         flags.append("ANSWER_NOT_FOUND")
     return {"flags": flags, "blocked": bool(flags)}
 
 
+def _pictures(run: Run) -> List[visual_evaluator.AnswerImage]:
+    """The pictures of this answer, if the question asks for a drawing and pictures may be sent to the AI provider."""
+    if not policy.visual_evaluation_enabled() or "VISUAL" not in _kinds(*classify_response(run.sq.text, run.resp.text)):
+        return []
+    return visual_evaluator.answer_images(run.sub, run.resp)
+
+
+def _look_at_pictures(plan: m.EvaluationPlan) -> None:
+    """The visual evaluator sees the drawing and the text that was read, so it does the text evaluator's part as well."""
+    for t in list(plan.tasks):
+        if t.evaluator == "TEXT":
+            plan.tasks.remove(t)
+        elif t.evaluator == "VISUAL":
+            t.status, t.reason = "PENDING", "question asks for a diagram/drawing; the AI looks at the pictures of this answer"
+
+
 def _plan_evaluation(state: EvaluationState, run: Run) -> Dict:
     plan = run.work.plan = create_plan(run.db, run.resp, run.sq)
+    if run.work.pictures:
+        _look_at_pictures(plan)
     audit.log(run.db, run.actor, "plan.created", "evaluation_plan", plan.id, {"type": plan.response_type})
     if state.blocked:  # nothing to mark, or nothing to mark it against: no evaluator runs and no marks are proposed
         for t in plan.tasks:
@@ -162,7 +185,8 @@ def _plan_evaluation(state: EvaluationState, run: Run) -> Dict:
     run.work.task = next((t for t in plan.tasks if t.status == "PENDING"), None)
     return {"plan_id": str(plan.id), "has_evaluator": run.work.task is not None,
             "read_twice": run.work.task is not None and policy.second_reading_enabled(),
-            "flags": ["EVALUATOR_NOT_IMPLEMENTED"] if any(t.status == "NOT_IMPLEMENTED" for t in plan.tasks) else []}
+            "flags": (["EVALUATOR_NOT_IMPLEMENTED"] if any(t.status == "NOT_IMPLEMENTED" for t in plan.tasks) else [])
+            + (["JUDGED_FROM_PICTURE"] if run.work.pictures else [])}  # always a closer look: no text to check a claim against
 
 
 def _retrieve_context(_state: EvaluationState, run: Run) -> Dict:
@@ -172,8 +196,14 @@ def _retrieve_context(_state: EvaluationState, run: Run) -> Dict:
     work.retrieval = rag_service.retrieve(rag_service.get_rag(), str(run.sub.assessment_id), sq.full_id, f"{sq.text}\n{resp.text}"[:2000])
     work.criteria = [{"code": c.code, "description": c.description, "max_marks": c.max_marks,
                       "expected_concepts": c.expected_concepts or [c.description]} for c in sq.rubric.criteria]
-    work.inp = text_evaluator.EvalInput(question=sq.text, student_answer=resp.text, model_answer=sq.model_answer.text,
-                                        criteria=work.criteria, context=work.retrieval.chunks, ocr_confidence=resp.ocr_confidence)
+    given = {"question": sq.text, "model_answer": sq.model_answer.text, "criteria": work.criteria, "context": work.retrieval.chunks}
+    llm = run.llm
+    if work.pictures:
+        seen = visual_evaluator.VisualInput(**given, images=work.pictures, ocr_text=resp.text)
+        work.read = partial(visual_evaluator.evaluate, seen, llm and (lambda prompt, _pictures: llm(prompt)))
+    else:
+        work.read = partial(text_evaluator.evaluate, text_evaluator.EvalInput(
+            **given, student_answer=resp.text, ocr_confidence=resp.ocr_confidence), llm)
     return {"flags": _instructions_to_the_ai(resp.text, sq.model_answer.text, work.retrieval.chunks)}
 
 
@@ -187,7 +217,7 @@ def _instructions_to_the_ai(answer: str, model_answer: str, chunks: List[Dict]) 
 def _read(run: Run, number: int) -> Dict:
     """One separate call to the AI. It is given the same input as the other one and nothing of what that one said."""
     try:
-        out, diagnostics = text_evaluator.evaluate(run.work.inp, run.llm)
+        out, diagnostics = run.work.read()
     except (text_evaluator.EvaluatorOutputError, GeminiUnavailableError) as exc:
         provider = isinstance(exc, GeminiUnavailableError)
         task = run.work.task

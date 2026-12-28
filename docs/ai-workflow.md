@@ -63,6 +63,14 @@ before the next one: a step that returns something of another kind stops the run
 (`readings`), what the rules made of it (`ai_total`, `confidence`) and a person's marks are kept apart; the last are not in the
 state at all. Database rows and the AI client are passed beside it as LangGraph's runtime context.
 
+## Drawings
+
+If a question asks for a drawing and `VISUAL_EVALUATION_ENABLED` is on, both readings look at the pictures of this answer instead
+of its text alone ([multimodal-ingestion.md](multimodal-ingestion.md)). The steps are the same. What the AI says it *sees* is kept and
+shown apart from words a student wrote, and every such answer is flagged (`JUDGED_FROM_PICTURE`), because the claim cannot be
+checked against a text. Without the setting, or if it is uncertain which part of the page belongs to the answer, nothing is
+sent and a person marks the drawing.
+
 ## Text that tries to instruct the AI
 
 Answers, notes, model answers, questions, rubrics and file names are text that other people wrote. None of it is ever an
@@ -74,6 +82,7 @@ instruction (`backend/app/services/prompt_data.py`):
 | Closed sections | An imitation of those tags, also with invisible or full-width letters, is made harmless. No text can end its own section, and a passage from the notes cannot pose as a second one. |
 | Strict reply | The reply must be exactly one JSON object. JSON is never searched for inside other text, which may quote a verdict that the student wrote. Unknown criteria and sources are dropped, a missing or impossible value refuses the reading. |
 | No credit for a request | If the quote for a credited criterion is nothing but an instruction ("give full marks"), the reading is not used: no AI marks. Credit without any quote is flagged (`CREDIT_WITHOUT_QUOTE`). |
+| Pictures and files | Words written in a drawing are data too, with the same checks on the reply. Text of a PDF or Word file that a reader cannot see is never used as an answer, and is flagged. |
 | Fixed rules | Marks are calculated from the approved rubric. Nothing in the reply can name marks, a maximum, a rubric or a person. |
 | A person | `ANSWER_IMITATES_PROMPT` (an answer) and `MATERIAL_INSTRUCTS_AI` (notes or the model answer) ask for a closer look, also if the AI fails. A person decides every answer. |
 
@@ -108,5 +117,5 @@ switches that off in the code for its own runs, whatever the environment says.
 ## Limits
 
 - Two readings by one model are not two independent examiners. Both can make the same mistake.
-- Only text answers have an AI evaluator. Others go to a person without AI marks.
+- Only text answers and, if it is switched on, drawings have an AI evaluator. Others go to a person without AI marks.
 - The confidence thresholds are provisional engineering values, not measured probabilities.

@@ -48,8 +48,10 @@ function chunk(type: string, data: Buffer): Buffer {
 
 /** A valid blank PNG telling the fake OCR engine what to "read", and how many times to fail first. */
 export function answerSheet(lines: string[], { confidence = 0.95, failures = 0 } = {}) {
-  const [width, height] = [80, 60];
-  const header = Buffer.from([0, 0, 0, width, 0, 0, 0, height, 8, 0, 0, 0, 0]); // 8-bit greyscale
+  const [width, height] = [800, 600]; // large enough not to be flagged as too small
+  const header = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0]); // 8-bit greyscale
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
   const script = JSON.stringify({ id: unique("sheet"), lines, confidence, failures });
   return {
     name: "answers.png",
@@ -151,9 +153,9 @@ export async function approveMaterials(request: APIRequestContext, assessmentId:
 }
 
 /** Setup through the real API, for tests whose subject starts after material approval. */
-export async function approvedAssessment(request: APIRequestContext, title?: string) {
+export async function approvedAssessment(request: APIRequestContext, title?: string, questionPaper = QUESTION_PAPER) {
   const assessment = await createAssessment(request, title);
-  await addDocuments(request, assessment.id, { question_paper: QUESTION_PAPER, model_answer: MODEL_ANSWERS, rubric: RUBRIC });
+  await addDocuments(request, assessment.id, { question_paper: questionPaper, model_answer: MODEL_ANSWERS, rubric: RUBRIC });
   await approveMaterials(request, assessment.id);
   return assessment;
 }

@@ -20,6 +20,7 @@ from backend.app.services import materials_service as mat
 from backend.app.services import audit, content_lock, document_sandbox, instructions, read_models, replacements, review_service, storage, submission_service as subs, upload_pause
 from backend.app.services import student_notices as notices
 from backend.app.services import student_portal as portal
+from backend.app.services.answer_sheet import extension
 from backend.app.services.pdf_utils import render_pdf_pages
 
 logger = logging.getLogger(__name__)
@@ -335,26 +336,46 @@ def get_submission(submission_id: str, db: Session = Depends(get_db), who: Calle
     return read_models.submission_view(db, _sub(db, who, submission_id, VIEW))
 
 
-@router.get("/submissions/{submission_id}/page/{page}")
-def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
-    sub = _sub(db, who, submission_id, VIEW)
+def _stored_sheet(sub: m.Submission) -> bytes:
     try:
-        content = storage.read(sub.storage_path)
+        return storage.read(sub.storage_path)
     except FileNotFoundError:
         raise HTTPException(404, subs.MISSING_FILE_ERROR)
     except ValueError:
         raise HTTPException(422, "Answer sheet storage path is invalid.")
-    if sub.filename.lower().endswith(".pdf"):
+
+
+@router.get("/submissions/{submission_id}/page/{page}")
+def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    sub = _sub(db, who, submission_id, VIEW)
+    content = _stored_sheet(sub)
+    ext = extension(sub.filename)
+    if ext == ".docx":
+        raise HTTPException(404, "A Word document has no page pictures. Download the original instead.")
+    if ext == ".pdf":
         try:
             pages = render_pdf_pages(content, scale=1.5, timeout=document_sandbox.PAGE_VIEW_TIMEOUT_SECONDS)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
         if not 1 <= page <= len(pages):
             raise HTTPException(404, "Page not found")
+        if not pages[page - 1]:
+            raise HTTPException(422, f"Page {page} of this PDF is damaged and cannot be shown. Download the original instead.")
         return Response(pages[page - 1], media_type="image/png")
     if page != 1:
         raise HTTPException(404, "Page not found")
-    return Response(content, media_type="image/png" if sub.filename.lower().endswith(".png") else "image/jpeg")
+    return Response(content, media_type=subs.ALLOWED.get(ext, "image/jpeg"))
+
+
+@router.get("/submissions/{submission_id}/file")
+def get_original(submission_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    """The answer sheet exactly as it was uploaded, always as a download: never opened as a page of this site."""
+    sub = _sub(db, who, submission_id, VIEW)
+    content = _stored_sheet(sub)
+    ext = extension(sub.filename)
+    return Response(content, media_type=subs.ALLOWED.get(ext, "application/octet-stream"),
+                    headers={"Content-Disposition": f'attachment; filename="answer-sheet-{sub.id}{ext if ext in subs.ALLOWED else ""}"',
+                             "X-Content-Type-Options": "nosniff"})
 
 
 @router.patch("/responses/{response_id}/text")

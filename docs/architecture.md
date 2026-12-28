@@ -217,7 +217,10 @@ frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e
 | `answer_mapping` | Joins the answers of a sheet across its pages, with OCR and mapping confidence |
 | `segmentation_service` | Deterministic question-marker detection (`Q1`, `Q.1`, `Question 1`, `1(a)`, OCR misreads) |
 | `pipeline_service` | Per-question OCR evidence (confidence, bounding box); also the standalone handwritten pipeline |
-| `pdf_utils` | Render PDF pages to PNG (pypdfium2) |
+| `pdf_utils` | Render PDF pages to PNG (pypdfium2); their text layers |
+| `docx_utils` | Text, tables and pictures of a DOCX in reading order |
+| `answer_sheet`, `page_quality` | Read a sheet page by page, with what went wrong on each ([details](multimodal-ingestion.md)) |
+| `visual_evaluator` | Evidence from the pictures of one answer; off unless `VISUAL_EVALUATION_ENABLED` is on |
 | `document_sandbox`, `document_worker` | Run the PDF and DOCX parsers in a child process with time and memory limits |
 | `evaluation_graph` | The order of the evaluation steps as a LangGraph graph, and the validated state between them |
 | `orchestrator` | The steps of the graph: classify each response, persist an evaluation plan and tasks, run the TEXT evaluator (two readings), hand the evidence they agree on to the engine |
@@ -561,7 +564,7 @@ The operational detail for each step is in [assessment-workflow.md](assessment-w
 1. **Validation:** a supported extension, non-empty, under `MAX_UPLOAD_MB` (default 15), not a duplicate (SHA-256 per
    assessment and kind).
 2. **Text extraction** (`ingestion_service`): PDF text layer via pypdf, DOCX via python-docx, TXT as-is,
-   and PNG/JPEG via OCR. If a PDF has no text layer, its pages are rendered with pypdfium2 and passed to OCR. The PDF and DOCX
+   and PNG/JPEG via OCR. PDF pages without a text layer are rendered with pypdfium2 and passed to OCR, and so are the pictures of a DOCX. The PDF and DOCX
    parsers run in a child process with time and memory limits (`document_sandbox`).
 3. **Structuring:**
    - `question_paper` / `pyq` / `model_answer`: `segmentation_service.segment_answers` splits the text by
@@ -575,14 +578,15 @@ The operational detail for each step is in [assessment-workflow.md](assessment-w
 
 ### 6.2 Student answer sheets
 
-`submission_service` accepts PDF, PNG and JPEG. It checks the extension **and** the file's magic
+`submission_service` accepts PDF, DOCX, PNG and JPEG. It checks the extension **and** the file's magic
 bytes, the size limit, and that the assessment is `MATERIALS_APPROVED`.
 
 Processing (`process_submission`):
 
 1. Read the stored file. A missing file or invalid path marks the submission `FAILED` with a
    recovery message, before any existing data is deleted.
-2. Render each PDF page to an image (a single image is one page).
+2. Render each PDF page to an image (a single image is one page). A Word document gives typed text, which skips step 3, and
+   pictures. One page that cannot be read is flagged and the others are kept ([details](multimodal-ingestion.md)).
 3. **OCR** each page with `ocr_service.extract_text` (PaddleOCR 3.x):
    - The engine is imported lazily; if PaddleOCR is not installed, an `OCRUnavailableError` is raised.
    - The EXIF orientation tag (set by phone cameras) is applied to the decoded pixels, so OCR reads the page
@@ -595,6 +599,7 @@ Processing (`process_submission`):
 5. **Evidence:** `pipeline_service.build_answer_evidence` computes per-answer OCR confidence and the answer's bounding box.
 6. One `student_responses` row is written per approved subquestion (a further reading keeps corrected and reviewed answers), with text, OCR confidence (mean across
    pages), mapping confidence (minimum), page and bbox regions, and review reasons:
+   - Flags of the whole sheet, such as `PAGE_BLURRED:2` or `DOCX_HIDDEN_TEXT` ([list](multimodal-ingestion.md#flags)).
    - `ANSWER_NOT_FOUND` — no text was mapped to this subquestion.
    - `LOW_OCR_CONFIDENCE` — below `CONF_OCR_FLAG` (default 0.80).
    - `UNCERTAIN_QUESTION_MAPPING` — below `CONF_REVIEW_RECOMMENDED` (default 0.75). When any approved
@@ -693,8 +698,8 @@ For each response, `evaluate_response` runs the workflow of `evaluation_graph.py
    to label the response `TEXT`, `MATH`, `CODE`, `VISUAL`, `MCQ` or `MIXED`. It persists an
    `evaluation_plans` row and one `evaluation_tasks` row per needed evaluator. Earlier plans are marked
    `superseded`.
-4. Runs every `PENDING` task. Only the **TEXT** evaluator is implemented. `MATH`, `CODE`, `VISUAL` and
-   `MCQ` tasks are recorded as `NOT_IMPLEMENTED` and add the `EVALUATOR_NOT_IMPLEMENTED` flag; no marks are
+4. Runs every `PENDING` task. The **TEXT** evaluator is always there. The **VISUAL** one takes its place for drawings if it is
+   switched on and the pictures of the answer are certain ([multimodal-ingestion.md](multimodal-ingestion.md)). Other tasks are recorded as `NOT_IMPLEMENTED` and add the `EVALUATOR_NOT_IMPLEMENTED` flag; no marks are
    simulated. For `MIXED` responses the TEXT task always runs for the conceptual part.
    The TEXT evaluator is called **twice**, separately, with one and the same input; the second call does not see
    the first result. If either call fails, the task fails and nothing of it is stored.
@@ -909,7 +914,7 @@ Request handling conventions in `api/assessments.py`:
 These are the architectural limits of the current implementation. The full technical-debt list is
 in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technical-debt).
 
-- **Only the TEXT evaluator exists** in the workflow. MATH, CODE, VISUAL and MCQ responses are routed
+- **There are evaluators for text and, if switched on, for drawings.** MATH, CODE and MCQ responses are routed
   and labelled `NOT_IMPLEMENTED`; faculty must mark them.
 - **Two readings, one model.** The consensus judge compares two readings by the same Gemini model; a mistake made in both
   passes it. Nothing about its effect has been measured.
@@ -944,12 +949,10 @@ matrix (`outcome_mappings`) and the CO levels ([§4](#course-outcome-attainment)
 The evaluation of one answer is a LangGraph workflow since this version: [ai-workflow.md](ai-workflow.md). The stages before
 and after it (reading a sheet, a person's confirmation, decision and publication) stay ordinary transactions on purpose.
 
-### 15.3 Multimodal evaluation (planned)
+### 15.3 More evaluators (planned)
 
-Specialised evaluators for MATH, CODE, VISUAL (diagram) and MCQ answers, and sending cropped answer
-regions to a multimodal model. The orchestrator already creates `NOT_IMPLEMENTED` tasks for these types
-and `student_responses.region_ref` already stores page and bounding-box references, so new evaluators
-can plug into the existing plan/task/evidence structure.
+MATH, CODE and MCQ answers have no evaluator: a person marks them. The workflow records such tasks as `NOT_IMPLEMENTED`, so a new
+evaluator with the output of `text_evaluator` can take their place.
 
 ### 15.4 Other planned improvements
 

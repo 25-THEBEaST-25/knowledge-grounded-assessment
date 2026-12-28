@@ -61,9 +61,10 @@ def _evidence_view(e: m.Evidence, code: str, raw: Dict, answer: str) -> Dict:
     for an evaluation from before quotes were required); `rationale` is model-generated reasoning; `source_refs` name
     the retrieved, faculty-approved passages it relied on."""
     entry = next((c for c in raw.get("criteria", []) if c.get("code") == code), {})
-    checked = "prompt_version" in raw  # older evaluations asked for a quote or a paraphrase
+    seen = raw.get("evidence_kind") == "seen"  # a description of the picture (visual_evaluator), not a quote
+    checked = "prompt_version" in raw and not seen  # older evaluations asked for a quote or a paraphrase
     return {"status": e.status, "text": e.evidence_text, "confidence": e.confidence, "source_refs": e.source_refs,
-            "rationale": entry.get("rationale", ""),
+            "rationale": entry.get("rationale", ""), "seen": seen, "ocr_quote": raw.get("ocr_quotes", {}).get(code, ""),
             "quote_in_answer": (text_evaluator.quote_in_answer(e.evidence_text, answer)
                                 if checked and e.evidence_text.strip() else None)}
 
@@ -79,7 +80,9 @@ def _readings_view(plan, results: List[m.EvaluationResult], answer: str) -> List
     return [{"reading": raw["reading"],
              "criteria": [{"code": c["code"], "status": c["status"], "text": c["evidence"], "rationale": c["rationale"],
                            "confidence": c["confidence"], "source_refs": c["source_refs"],
-                           "quote_in_answer": text_evaluator.quote_in_answer(c["evidence"], answer) if c["evidence"].strip() else None}
+                           "seen": raw.get("evidence_kind") == "seen", "ocr_quote": raw.get("ocr_quotes", {}).get(c["code"], ""),
+                           "quote_in_answer": (text_evaluator.quote_in_answer(c["evidence"], answer)
+                                               if c["evidence"].strip() and raw.get("evidence_kind") != "seen" else None)}
                           for c in raw["criteria"]]} for raw in raws]
 
 

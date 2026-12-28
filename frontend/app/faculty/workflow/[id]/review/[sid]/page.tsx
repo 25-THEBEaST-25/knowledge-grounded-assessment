@@ -4,7 +4,7 @@
 
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Check, Loader2, RefreshCw, Send } from "lucide-react";
+import { AlertTriangle, Check, Download, Loader2, RefreshCw, Send } from "lucide-react";
 import { AppShell } from "../../../../../components/AppShell";
 import { SessionBar } from "../../../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../../../components/ui/Card";
@@ -83,14 +83,82 @@ function PageImage({ sid, page }: { sid: string; page: number }) {
   );
 }
 
+/** The uploaded file itself: a Word sheet has no page pictures, and a damaged page cannot be shown. */
+function OriginalSheet({ sid, filename }: { sid: string; filename: string }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  async function download() {
+    setBusy(true);
+    setErr("");
+    try {
+      const url = await wf.originalUrl(sid);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000); // the browser has started the download by then
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not download the original answer sheet.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button type="button" disabled={busy} onClick={() => void download()} className={`${primaryButton} bg-slate-800 hover:bg-slate-700`}>
+        {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+        Download the original
+      </button>
+      {err && <p role="alert" className="mt-2 text-sm text-rose-700">{err}</p>}
+    </>
+  );
+}
+
+const partName = (p: { kind: string; number: number }) =>
+  p.kind === "typed" ? "Typed text" : `${p.kind === "page" ? "Page" : "Picture"} ${p.number}`;
+
+/** How each part of the sheet was read and what went wrong. Stays after an evaluation has replaced the review reasons. */
+function SheetReading({ r }: { r: ResponseView }) {
+  const reading = r.region_ref.reading;
+  if (!reading) return null;
+  const flags = [...new Set([...(reading.answer_flags ?? []), ...reading.flags])];
+  return (
+    <div data-testid="sheet-reading" className="mt-4 text-sm leading-6 text-slate-900">
+      {flags.length > 0 && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950">
+          <p className="font-semibold">Compare this answer with the original:</p>
+          <ul className="list-disc pl-5">
+            {flags.map((flag) => <li key={flag}>{reasonLabel(flag)}</li>)}
+          </ul>
+        </div>
+      )}
+      <details className="mt-2">
+        <summary className="cursor-pointer font-medium">How this sheet was read</summary>
+        <ul className="mt-1">
+          {reading.parts.map((p, i) => (
+            <li key={i}>
+              {partName(p)}: {p.method === "typed" ? "taken from the document" : p.confidence === null
+                ? "not read" : `read by OCR (confidence ${pct(p.confidence)})`}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
 function ResponsePanel({
   sid,
+  filename,
   r,
   locked,
   onDone,
   onTextSaved,
 }: {
   sid: string;
+  filename: string;
   r: ResponseView;
   /** The result is published: nothing can change until it is unpublished (the server refuses too). */
   locked: boolean;
@@ -105,7 +173,11 @@ function ResponsePanel({
   const [textErr, setTextErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [showReadings, setShowReadings] = useState(false);
-  const page = r.region_ref.regions?.[0]?.page ?? 1;
+  const regions = r.region_ref.regions ?? [];
+  const page = regions[0]?.page ?? 1;
+  const isWord = filename.toLowerCase().endsWith(".docx");
+  const places = [...new Set(regions.map((x) => x.typed ? "typed text" : `picture ${x.picture}`))];
+  const allTyped = regions.length > 0 && regions.every((x) => x.typed);
 
   const canAccept = hasProposal(r) && !r.model_answer_empty && r.ai_outdated.length === 0;
   const failed = failureReason(r);
@@ -157,11 +229,15 @@ function ResponsePanel({
       <div className="min-w-0 space-y-4">
         <Card>
           <CardHeader
-            title={`Answer sheet · page ${page}`}
-            subtitle="Original upload. The extracted answer region is on this page."
+            title={isWord ? "Answer sheet · Word document" : `Answer sheet · page ${page}`}
+            subtitle={isWord
+              ? `Read from: ${places.join(", ") || "nothing found for this question"}. Open the original beside the text below.`
+              : "Original upload. The extracted answer region is on this page."}
           />
           <CardBody>
-            <PageImage sid={sid} page={page} />
+            {!isWord && <PageImage sid={sid} page={page} />}
+            <div className={isWord ? "" : "mt-3"}><OriginalSheet sid={sid} filename={filename} /></div>
+            <SheetReading r={r} />
           </CardBody>
         </Card>
 
@@ -171,11 +247,13 @@ function ResponsePanel({
             subtitle={
               r.extraction_edited
                 ? "Corrected by faculty"
-                : "Review the OCR output and correct any handwriting recognition errors."
+                : allTyped
+                  ? "Typed by the student. Check that it is complete and belongs to this question."
+                  : "Review the OCR output and correct any handwriting recognition errors."
             }
             action={
               <div className="flex flex-wrap gap-2">
-                <Badge variant="neutral">OCR {pct(r.ocr_confidence)}</Badge>
+                <Badge variant="neutral">{allTyped ? "Typed text" : `OCR ${pct(r.ocr_confidence)}`}</Badge>
                 <Badge variant="neutral">
                   Mapping {pct(r.mapping_confidence)}
                 </Badge>
@@ -986,6 +1064,7 @@ export default function ReviewPage({
         <ResponsePanel
           key={cur.id + cur.student_text + cur.reviews.length}
           sid={sid}
+          filename={sub?.filename ?? ""}
           r={cur}
           locked={!!res?.published || !!sub?.replaced_by}
           onDone={() => {

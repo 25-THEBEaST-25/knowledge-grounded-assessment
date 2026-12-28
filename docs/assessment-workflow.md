@@ -106,7 +106,7 @@ faculty account that is a member of the assessment; the student endpoint needs t
    replaced, and the store of the older one-sheet tool skips texts it has. That store is filled only after the approval was
    saved. If the database gives up waiting for another change (deadlock, lock timeout), the reply is 503, nothing is
    approved, and the approval can be repeated.
-4. **Answer-sheet upload.** Allowed only after approval. PDF, PNG and JPEG are accepted; the file's content
+4. **Answer-sheet upload.** Allowed only after approval. PDF, Word (`.docx`), PNG and JPEG are accepted ([what is read](multimodal-ingestion.md)); the file's content
    must match its extension (magic bytes), and the size must be under `MAX_UPLOAD_MB`. A student row is
    created from the roll number if needed. Re-uploading the same file for the same student is idempotent.
 5. **OCR extraction.** Runs in the background. See [OCR extraction and confidence handling](#ocr-extraction-and-confidence-handling).
@@ -137,7 +137,7 @@ Implemented in `submission_service.process_submission`, using `ocr_service` (Pad
 
 1. The stored file is read first. If it is missing or its path is invalid, the submission becomes `FAILED`
    with a recovery message. The whole sheet is read before any stored answer is touched.
-2. PDF pages are rendered to images (pypdfium2); an image file is one page.
+2. PDF pages are rendered to images (pypdfium2); an image file is one page. A Word document gives its typed text and pictures.
 3. Each page is OCR'd. Preprocessing (upscale, autocontrast, optional denoise) applies only to the copy given
    to the OCR engine. Lines are sorted into reading order, and results are cached by image hash.
 4. The page text is segmented at the markers of **every** subquestion of the assessment, giving a mapping confidence
@@ -792,7 +792,7 @@ student/document text is delimited as untrusted data.
 
 - **Papers with a choice ("answer any two") are not supported.** Every approved question counts towards the total. The page
   says so where faculty create an assessment. The students' instructions can still say it, but no mark is calculated from them.
-- Only the TEXT evaluator exists. MATH/CODE/VISUAL/MCQ responses are routed and labelled `NOT_IMPLEMENTED`
+- Drawings have an AI evaluator only if it is switched on. MATH/CODE/MCQ responses are routed and labelled `NOT_IMPLEMENTED`
   (no marks simulated); they require faculty marking.
 - The two readings come from one model with one prompt. They are not independent examiners, and how often they differ, or
   agree on a mistake, has not been measured.

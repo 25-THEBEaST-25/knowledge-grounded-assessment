@@ -20,7 +20,8 @@ REFERENCE = b"Reference notes: TCP uses sequence numbers and acknowledgements. W
 
 
 def png(seed: int = 0) -> bytes:
-    img = Image.new("RGB", (80, 60), (255, 255, 255))
+    """A page large enough not to be flagged as too small (page_quality)."""
+    img = Image.new("RGB", (800, 600), (255, 255, 255))
     img.putpixel((seed % 80, seed % 60), (0, 0, 0))
     b = io.BytesIO()
     img.save(b, format="PNG")

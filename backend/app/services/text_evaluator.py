@@ -168,7 +168,7 @@ def parse_reply(raw: str) -> Dict:
 
 def checked_output(raw: str, criteria: Sequence[Dict], context: Sequence[Dict]) -> tuple[EvaluatorOutput, List[str]]:
     """The model's answer, validated: one decision for every criterion, no invented citations. Also returns the codes it
-    made up, which are dropped."""
+    made up, which are dropped. Shared with visual_evaluator."""
     try:
         out = EvaluatorOutput.model_validate(parse_reply(raw))
     except (ValueError, ValidationError, RecursionError) as exc:

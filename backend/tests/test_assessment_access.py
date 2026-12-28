@@ -114,6 +114,7 @@ def routes(x: dict) -> list:
         ("view", "GET", f"/assessments/{a}/members", {}),
         ("view", "GET", f"/submissions/{s}", {}),
         ("view", "GET", f"/submissions/{s}/page/1", {}),
+        ("view", "GET", f"/submissions/{s}/file", {}),
         ("grade", "POST", f"/submissions/{s}/process", {"params": {"sync": "true", "force": "true"}}),
         ("grade", "POST", f"/submissions/{s}/confirm-ocr", {}),
         ("grade", "POST", f"/submissions/{s}/evaluate", {"params": {"sync": "true"}}),

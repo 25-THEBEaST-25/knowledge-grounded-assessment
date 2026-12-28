@@ -89,7 +89,7 @@ every mark explainable, traceable and faculty-approved.
 - **RAG retrieval:** approved material is embedded with Gemini and stored in Qdrant. Retrieval is filtered to
   the same assessment and question, and sources are cited as `[S1]`, `[S2]`, ... If Qdrant is unavailable,
   this is reported as `UNAVAILABLE`, never hidden.
-- **Answer-sheet processing:** PDF/PNG/JPEG upload with content validation, PaddleOCR extraction, and
+- **Answer-sheet processing:** PDF/DOCX/PNG/JPEG upload with content validation, PaddleOCR extraction, and
   question-wise mapping. OCR and mapping confidence, and page and bounding-box references, are stored per answer.
 - **Faculty OCR confirmation:** evaluation cannot start until faculty have reviewed (and, if needed, corrected)
   the extracted text.
@@ -399,6 +399,7 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [docs/proposed-system.md](docs/proposed-system.md) | Proposed system: workflow, who decides what, advantages and limitations |
 | [docs/literature-survey.md](docs/literature-survey.md) | Literature survey (draft; sources to be checked by the team): related research, comparison and the gap SNAPTIX addresses |
 | [docs/existing-systems.md](docs/existing-systems.md) | Existing system analysis: how answers are marked today, comparison with SNAPTIX (draft, sources to be checked) |
+| [docs/multimodal-ingestion.md](docs/multimodal-ingestion.md) | What is read from PDF, Word and image files, the flags faculty see, and the limits |
 | [docs/handwriting-validation.md](docs/handwriting-validation.md) | Handwriting OCR and answer-mapping benchmark: dataset format, metrics, validation plan |
 | [backend/README.md](backend/README.md) | Backend setup, configuration, API, curl walkthrough, tests |
 | [frontend/README.md](frontend/README.md) | Frontend setup and route overview |

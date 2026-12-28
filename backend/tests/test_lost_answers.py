@@ -471,7 +471,7 @@ def test_an_empty_sheet_stores_empty_answers_once_and_later_text_fills_them(worl
     sid = new_sheet(world)
     process(world, sid)
     assert answers(world, sid) == {"Q1a": "", "Q1b": ""}
-    assert all(r["review_reasons"] == ["ANSWER_NOT_FOUND"] for r in view(world, sid)["responses"])
+    assert all(r["review_reasons"] == ["ANSWER_NOT_FOUND", "PAGE_BLANK:1"] for r in view(world, sid)["responses"])
     blank = stored(sid)
     process(world, sid)
     assert stored(sid) == blank

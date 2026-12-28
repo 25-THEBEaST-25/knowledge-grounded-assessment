@@ -41,7 +41,7 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | Request bodies were read completely before the caller was checked | Every writing request without a staff session and its CSRF token is refused before its body is read; HTTP 413 above twice `MAX_UPLOAD_MB` (at least 2 MB) | `http_limits.py` |
 | Small PDF declaring a huge page (a 188-byte file used about 2 GB) | Render scale reduced to stay within the OCR image limits | `services/document_worker.py` |
 | Rare image formats, where most Pillow advisories are | Only JPEG, PNG and WebP are decoded | `services/ocr_service.py` |
-| DOCX that unpacks to a huge size | Refused above 100 MB unpacked | `services/ingestion_service.py` |
+| DOCX that unpacks to a huge size | Refused above 100 MB unpacked; its pictures are checked for size before they are decoded, and linked ones are never fetched | `services/docx_utils.py`, `services/document_worker.py` |
 | PDF or DOCX built to keep a parser busy (a 64 KB DOCX froze the API for 15 s, a 2 KB PDF rendered for over 2 minutes) | Parsed in a child process without server secrets: 30 s to read text, 120 s to render (30 s for the page view), 2 GB memory on Linux and macOS, two at a time | `services/document_sandbox.py` |
 | One slow upload blocked every other request | Uploads run in worker threads. One never waits for an upload to, or an approval of, another assessment, except that scanned material is read one file at a time | `api/assessments.py`, `api/materials.py` |
 | `Infinity` as marks made an assessment unreadable | Refused with 422; validation errors no longer echo submitted values | `api/assessments.py`, `main.py` |
@@ -128,7 +128,10 @@ Audit rows and reviews are never deleted or updated by the application.
   the time limit applies.
 - **Git history is public and permanent.** A file that is cleaned or deleted later stays readable in earlier commits and clones.
 - **Uploaded answer sheets are stored unencrypted** and have no retention period.
-- **Answer text and reference material are sent to Google Gemini.** Check this against institutional policy before
+- **An uploaded Word sheet can be downloaded by faculty as it is.** It is always sent as a download, never shown by the
+  site, but SNAPTIX does not scan it: open it in Word's protected view.
+- **Answer text and reference material are sent to Google Gemini**, and pictures of answers too if
+  `VISUAL_EVALUATION_ENABLED` is switched on (off by default). Check this against institutional policy before
   using real student data.
 - `/docs` and `/openapi.json` are public and describe the API.
 - `docker-compose.yml` uses `qdrant/qdrant:latest`, a public development password, and Qdrant without an API key.
