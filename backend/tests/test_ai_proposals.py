@@ -13,7 +13,7 @@ import pytest
 
 from backend.app.db import models as m
 from backend.app.db.session import new_session
-from backend.app.services import orchestrator, text_evaluator
+from backend.app.services import orchestrator, review_service, submission_service, text_evaluator
 from backend.tests.account_helpers import client, db_engine, fast_hashing  # noqa: F401 (fixtures)
 from backend.tests.assessment_helpers import fake_llm_factory, png
 from backend.tests.test_assessment_access import accept_all, world  # noqa: F401 (fixture)
@@ -252,3 +252,45 @@ def test_students_are_told_none_of_this(world):
     assert publish(world).status_code == 200
     shown = world["sam"].get("/students/me/results").text
     assert "outdated" not in shown and "changed" not in shown and "no_evaluator" not in shown and NEW_ANSWER not in shown
+
+
+# ---------- evaluated again while a person accepts ----------
+def test_accept_never_saves_marks_that_another_evaluation_has_replaced(world, monkeypatch):
+    """ACCEPT read 4 marks, then an evaluation that proposes 2 committed: the person accepted neither the 2 nor marks nobody
+    proposes any more. The races that need row locks are in test_evaluation_concurrency_postgres.py."""
+    rid = uuid.UUID(answer(world)["id"])
+    hold = review_service._hold_submission_unless_processing
+
+    def evaluated_meanwhile(db, submission_id):
+        db.commit()
+        with new_session() as other:
+            orchestrator.evaluate_response(other, rid, llm=fake_llm_factory({"C2": "MISSING"}), force=True)
+            other.commit()
+        hold(db, submission_id)
+
+    monkeypatch.setattr(review_service, "_hold_submission_unless_processing", evaluated_meanwhile)
+    refused = review(world, action="ACCEPT")
+    assert refused.status_code == 409 and "evaluated again" in refused.json()["detail"], refused.text
+    monkeypatch.setattr(review_service, "_hold_submission_unless_processing", hold)
+    r = answer(world)
+    assert not r["reviewed"] and r["ai_marks"] == 2
+    assert review(world, action="ACCEPT").status_code == 200 and answer(world)["final_marks"] == 2
+
+
+def test_accept_never_saves_marks_for_a_text_that_was_corrected_meanwhile(world, monkeypatch):
+    """The AI's 4 marks were for the text before the correction. Nobody has judged the new one."""
+    rid = uuid.UUID(answer(world)["id"])
+    hold = review_service._hold_submission_unless_processing
+
+    def corrected_meanwhile(db, submission_id):
+        db.commit()
+        with new_session() as other:
+            submission_service.correct_response_text(other, rid, "I do not know.", "system")
+            other.commit()
+        hold(db, submission_id)
+
+    monkeypatch.setattr(review_service, "_hold_submission_unless_processing", corrected_meanwhile)
+    refused = review(world, action="ACCEPT")
+    assert refused.status_code == 409 and "has no AI marks" in refused.json()["detail"], refused.text
+    r = answer(world)
+    assert r["student_text"] == "I do not know." and not r["reviewed"] and r["reviews"] == []

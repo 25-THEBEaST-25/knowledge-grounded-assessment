@@ -277,6 +277,68 @@ def test_review_racing_an_uncommitted_process_claim_waits_then_is_refused(pg):
         assert db.query(m.HumanReview).filter_by(response_id=rid).count() == 0
 
 
+@pytest.mark.parametrize("statuses, new_marks", [({"C2": "MISSING"}, 2), ({}, 4)], ids=["other marks", "the same marks"])
+def test_accept_racing_an_uncommitted_evaluation_waits_then_accepts_only_the_marks_it_was_sent_for(pg, statuses, new_marks):
+    """A running evaluation holds the answer, not the submission (its claim is committed already): with the submission row
+    alone the review would still read the earlier 4 marks, and save them after the evaluation had replaced them by 2."""
+    sid, rid = _evaluated(pg)
+    with new_session() as db:
+        subs.claim_evaluation(db, sid)
+        db.commit()
+    out = _race(lambda db: orchestrator.evaluate_response(db, rid, llm=fake_llm_factory(statuses), force=True),
+                lambda db: review_service.record_review(db, rid, reviewer="Dr. Rao", action="ACCEPT", final_marks=None))
+    with new_session() as db:
+        assert review_service.response_marks(db, db.get(m.StudentResponse, rid))["ai_marks"] == new_marks
+        accepted = [(h.ai_marks, h.final_marks) for h in db.query(m.HumanReview).filter_by(response_id=rid)]
+    if new_marks == 4:
+        assert "error" not in out and accepted == [(4, 4)], out
+    else:
+        assert isinstance(out.get("error"), review_service.ReviewConflictError) and "evaluated again" in str(out["error"]), out
+        assert accepted == []
+
+
+@pytest.mark.parametrize("action, marks", [("MODIFY", 3), ("ACCEPT", None)])
+def test_a_review_does_not_wait_for_the_ai_provider(pg, action, marks):
+    """The evaluation refers to the answer from its first insert on, for as long as the provider takes. A review must wait
+    only for the short step at the end that stores the new marks, not for the provider."""
+    sid, rid = _evaluated(pg)
+    with new_session() as db:
+        subs.claim_evaluation(db, sid)
+        db.commit()
+    asked, answer_now = threading.Event(), threading.Event()
+
+    def slow_llm(prompt):
+        asked.set()
+        assert answer_now.wait(20)
+        return fake_llm_factory({"C2": "MISSING"})(prompt)
+
+    def evaluate():
+        with new_session() as db:
+            orchestrator.evaluate_response(db, rid, llm=slow_llm, force=True)
+            db.commit()
+
+    def review():
+        with new_session() as db:
+            review_service.record_review(db, rid, reviewer="Dr. Rao", action=action, final_marks=marks, comment="Checked")
+            db.commit()
+
+    running, evaluated = _in_thread(evaluate)
+    assert asked.wait(10)
+    try:
+        t, out = _in_thread(review)
+        t.join(5)
+        waited = t.is_alive()
+    finally:
+        answer_now.set()
+        running.join(20)
+        t.join(20)
+    assert not waited, "the review waited for the AI provider"
+    assert "error" not in out and "error" not in evaluated, (out, evaluated)
+    with new_session() as db:  # decided first, evaluated afterwards: the person's marks stand, the new proposal is shown beside them
+        now = review_service.response_marks(db, db.get(m.StudentResponse, rid))
+        assert (now["final_marks"], now["ai_marks"]) == (marks or 4, 2)
+
+
 def test_confirmation_racing_an_uncommitted_process_claim_waits_then_is_refused(pg):
     sid = uuid.UUID(submit(pg, setup_assessment(pg)))
     run(pg, str(sid), evaluate="false")
