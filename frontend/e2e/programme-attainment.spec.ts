@@ -179,7 +179,7 @@ test("the analytics page shows a programme and the courses side by side, for the
   const student = await (await browser.newContext()).newPage();
   await signInStudent(student, unique("R"));
   await student.goto("/faculty/analytics");
-  await expect(alerts(student).filter({ hasText: "Only faculty accounts" }).first()).toBeVisible();
+  await expect(alerts(student).filter({ hasText: "Your account cannot do this." }).first()).toBeVisible();
 });
 
 test("on a phone neither page scrolls sideways", async ({ page }) => {

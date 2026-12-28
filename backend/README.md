@@ -338,7 +338,7 @@ Every write answers with the plan (for a question: with the list of questions) a
 Attainment is calculated from **published results of current answer sheets** when it is asked for, and not stored. How:
 [architecture.md](../docs/architecture.md#course-outcome-attainment). The routes for terms, programmes, PO and PSO
 attainment, distributions, students and reports are listed
-[there](../docs/architecture.md#programme-outcome-attainment-distribution-and-reports) too.
+[there](../docs/architecture.md#programme-outcome-attainment-distribution-and-reports).
 
 ### Standalone tools (earlier milestones, nothing stored in the database)
 
