@@ -808,7 +808,7 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
 
 ## 15. Future architectural extensions
 
-> Everything in this section is **planned**. None of it is implemented.
+> Everything in this section is **planned** or waits for a decision. None of it is implemented.
 
 ### 15.1 PO and PSO attainment (not decided)
 
