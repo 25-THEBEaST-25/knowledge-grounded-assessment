@@ -42,7 +42,8 @@ SNAPTIX is an AI-assisted academic assessment and learning-analytics platform. T
 1. Faculty set up an assessment from a question paper, model answers, a rubric and reference material.
 2. Students' handwritten answer sheets are scanned and uploaded.
 3. The system extracts each answer with OCR and maps it to its question. Faculty confirm the extracted text.
-4. Gemini then judges each rubric criterion against the approved material and quotes its evidence.
+4. Gemini then judges each rubric criterion against the approved material and quotes its evidence. It does this twice,
+   separately; if the two readings differ, SNAPTIX proposes no marks for that answer.
 5. A deterministic engine calculates the marks.
 6. Faculty review every answer before results are published to students.
 
@@ -95,6 +96,9 @@ every mark explainable, traceable and faculty-approved.
   evaluator runs and why.
 - **Gemini evaluation (text answers):** Gemini returns a status (`SATISFIED`, `PARTIAL`, `MISSING`, `INCORRECT`,
   `UNCERTAIN`) and quoted evidence for each rubric criterion. Student text is treated as untrusted data.
+- **Two readings and a consensus judge:** Gemini reads each answer twice, separately, and fixed rules compare the readings.
+  If any criterion differs there are no AI marks (never 0 and never an average): faculty see both readings side by side and
+  decide. Two readings by one model are not two independent examiners. Can be switched off (`SECOND_READING_ENABLED`).
 - **Deterministic rubric scoring:** Python calculates marks from the statuses and the approved rubric. Maxima
   are enforced, partial credit is applied only where the rubric allows it, and double-awarding is blocked.
 - **Confidence policy:** OCR, mapping and evaluator confidence are combined conservatively. Low confidence and
@@ -160,7 +164,7 @@ flowchart LR
 
 The backend is organised as API routers → services → SQLAlchemy models. The key services are material
 ingestion, submission processing (OCR and mapping), the orchestrator (planning), RAG, the Gemini text evaluator,
-the deterministic assessment engine, review and audit.
+the consensus judge, the deterministic assessment engine, review and audit.
 
 See **[docs/architecture.md](docs/architecture.md)** for the full architecture, with diagrams of components,
 the database, request flow and status lifecycles.
@@ -174,14 +178,15 @@ the database, request flow and status lifecycles.
 5. OCR extraction and question mapping
 6. Faculty OCR confirmation
 7. RAG-based reference retrieval
-8. Gemini evaluation (criterion evidence only)
+8. Gemini evaluation (criterion evidence only, two readings compared by rules)
 9. Rubric-based deterministic scoring
 10. Faculty review
 11. Result publishing
 12. Student result access
 
-If Gemini fails, the affected answer is given zero *proposed* marks and flagged `EVALUATOR_FAILED`. It cannot
-be published until faculty re-run the evaluation or mark it manually.
+If Gemini fails, the affected answer gets **no** AI marks and is flagged `EVALUATOR_FAILED`. It cannot be published until
+faculty re-run the evaluation or mark it manually. If the two readings differ, it gets no AI marks either
+(`READINGS_DIFFER`), and faculty mark it.
 
 See **[docs/assessment-workflow.md](docs/assessment-workflow.md)** for each step, confidence handling,
 evidence tracking and failure recovery.
@@ -331,6 +336,8 @@ on every push and pull request to `main`.
   faculty as `NOT_IMPLEMENTED`; no marks are simulated for them.
 - **Handwriting accuracy is unvalidated.** No genuine handwriting set has been evaluated. The demo sheet is
   synthetic printed text.
+- **Two readings, one model.** The consensus judge finds answers on which Gemini disagrees with itself. A mistake made in
+  both readings passes it, and its effect has not been measured.
 - **Provisional thresholds.** Confidence thresholds are engineering defaults, not calibrated values.
 - **No email or single sign-on.** Accounts are invite-only; invitation and reset codes are handed over by the
   person who creates them. There is no college SSO and no multi-factor sign-in.
