@@ -73,7 +73,8 @@ class ScriptedOCR:
 
 def scripted_gemini(_model: str, prompt: str):
     """A criterion is SATISFIED when its last word appears in the answer, else MISSING: correcting the OCR text
-    therefore changes the marks. `[gemini-fails:N]` in an answer makes its first N calls fail."""
+    therefore changes the marks. `[gemini-fails:N]` in an answer makes its first N calls fail. `[readings-differ]` makes
+    every second reading of that answer find the first criterion MISSING."""
     answer = re.search(r"<student_answer_data>\n(.*)\n</student_answer_data>", prompt, re.S).group(1)
     time.sleep(STEP_SECONDS)
     fails = re.search(r"\[gemini-fails:(\d+)\]", answer)
@@ -90,6 +91,12 @@ def scripted_gemini(_model: str, prompt: str):
                     "evidence": key if met else "",  # an exact quote, as the prompt asks
                     "rationale": f"The answer uses '{key}'." if met else f"The answer does not mention '{key}'.",
                     "confidence": 0.95, "source_refs": refs[:1]})
+    if "[readings-differ]" in answer:
+        with _lock:
+            _failures[f"reading:{answer}"] += 1
+            second = _failures[f"reading:{answer}"] % 2 == 0
+        if second:
+            out[0].update(status="MISSING", evidence="", rationale="The second reading does not find it.")
     return SimpleNamespace(text=json.dumps({"criteria": out}))
 
 

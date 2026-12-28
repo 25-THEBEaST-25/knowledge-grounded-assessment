@@ -1,9 +1,10 @@
 """Human review (OSM-style) + submission roll-up. AI results are never overwritten:
 reviews are append-only and the latest one defines the final marks."""
+from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from sqlalchemy import and_, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from backend.app.db import models as m
 from backend.app.services import audit, content_lock, replacements, text_evaluator
@@ -119,6 +120,10 @@ def latest_review(db: Session, response_id) -> Optional[m.HumanReview]:
             .order_by(m.HumanReview.created_at.desc(), m.HumanReview.id.desc()).first())
 
 
+# Option for a query of many questions whose question_maximum() is needed: otherwise each asks for its rubric.
+WITH_RUBRICS = selectinload(m.SubQuestion.rubric).selectinload(m.Rubric.criteria)
+
+
 def question_maximum(sq: m.SubQuestion) -> Optional[float]:
     """What an answer to this question is out of: the maximum it states, else the total of its rubric. Never read from an
     evaluation, which can fail, propose nothing or not have run yet. None if the question has neither."""
@@ -156,7 +161,7 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
             "ai_marks_before_limit": awarded if awarded is not None and awarded > max_marks + 1e-9 else None,
             "review_outdated": ({"final_marks": review.final_marks, "max_marks": review.max_marks}
                                 if review is not None and not counts else None),
-            "ai_outdated": outdated_inputs(db, plan, sq) if awarded is not None else [],
+            "ai_outdated": outdated_inputs(db, plan, sq) if awarded is not None or differing_criteria(plan) else [],
             "reviewed": counts, "evaluator_confidence": conf,
             "overall_confidence": round(min(resp.ocr_confidence, resp.mapping_confidence, conf), 4)}
 
@@ -187,6 +192,64 @@ def _maxima_as_published(questions: Dict, by_score: Dict, max_total: float) -> D
     return next((maxima for maxima in (now, stated, smaller) if abs(sum(maxima.values()) - max_total) < 1e-3), stated)
 
 
+# ---------- published marks of many students at once ----------
+@dataclass(frozen=True)
+class PublishedAnswer:
+    question: m.SubQuestion
+    final_marks: Optional[float]  # None: a very old result in which nobody decided them
+    max_marks: float
+
+
+@dataclass
+class PublishedResult:
+    submission: m.Submission
+    final_total: Optional[float]
+    max_total: float
+    answers: List[PublishedAnswer]
+
+
+def is_current() -> ColumnElement:
+    """Condition on submissions: the sheet that counts, the last one of its student in its assessment, as
+    replacements.sheets() orders them. An earlier one never counts, not even if it was published in a version that allowed two."""
+    later = aliased(m.Submission)
+    return ~select(later.id).where(
+        later.assessment_id == m.Submission.assessment_id, later.student_id == m.Submission.student_id,
+        or_(later.created_at > m.Submission.created_at, and_(later.created_at == m.Submission.created_at, later.id > m.Submission.id)),
+    ).exists()
+
+
+def published_results(db: Session, *which) -> List[PublishedResult]:
+    """Published results of current sheets, by the time the sheet was uploaded, with every answer's marks as the student sees
+    them. `which`: conditions on submissions. The number of queries is the same for one student and for a whole class.
+    Each query asks for published results itself, so marks of one that is unpublished meanwhile are never read."""
+    shown = select(m.Submission.id).join(m.AssessmentResult, m.AssessmentResult.submission_id == m.Submission.id).where(
+        m.AssessmentResult.published.is_(True), is_current(), *which)
+    out = {sub.id: PublishedResult(sub, final_total, max_total, []) for sub, final_total, max_total in db.execute(
+        select(m.Submission, m.AssessmentResult.final_total, m.AssessmentResult.max_total)
+        .join(m.AssessmentResult, m.AssessmentResult.submission_id == m.Submission.id)
+        .where(m.Submission.id.in_(shown)).order_by(m.Submission.created_at, m.Submission.id))}
+    by_score = dict(db.execute(
+        select(m.CriterionScore.response_id, func.sum(m.CriterionScore.max_marks))
+        .join(m.StudentResponse, m.StudentResponse.id == m.CriterionScore.response_id)
+        .where(m.StudentResponse.submission_id.in_(shown)).group_by(m.CriterionScore.response_id)).all())
+    final = dict(db.execute(  # in this order the latest review of an answer is the one that stays: latest_review()
+        select(m.HumanReview.response_id, m.HumanReview.final_marks)
+        .join(m.StudentResponse, m.StudentResponse.id == m.HumanReview.response_id)
+        .where(m.StudentResponse.submission_id.in_(shown)).order_by(m.HumanReview.created_at, m.HumanReview.id)).all())
+    answers: Dict = {}
+    for submission_id, response_id, question in db.execute(
+            select(m.StudentResponse.submission_id, m.StudentResponse.id, m.SubQuestion)
+            .join(m.SubQuestion, m.SubQuestion.id == m.StudentResponse.subquestion_id)
+            .where(m.StudentResponse.submission_id.in_(shown)).options(WITH_RUBRICS)):
+        answers.setdefault(submission_id, {})[response_id] = question
+    for submission_id, questions in answers.items():
+        if submission_id not in out:
+            continue
+        maxima = _maxima_as_published(questions, by_score, out[submission_id].max_total)
+        out[submission_id].answers = [PublishedAnswer(q, final.get(rid), maxima[rid]) for rid, q in questions.items()]
+    return list(out.values())
+
+
 def current_plan(db: Session, response_id) -> Optional[m.EvaluationPlan]:
     return db.query(m.EvaluationPlan).filter_by(response_id=response_id, superseded=False).first()
 
@@ -194,13 +257,25 @@ def current_plan(db: Session, response_id) -> Optional[m.EvaluationPlan]:
 def _proposes_marks(plan: Optional[m.EvaluationPlan]) -> bool:
     """True only when an evaluator judged the current text. A FAILED plan (provider error, timeout, quota, malformed
     output, or blocked by a missing answer or rubric) proposes nothing, and neither does a DONE one whose only evaluators
-    do not exist yet (a calculation, code, a drawing): it is never read as 0 marks."""
-    return plan is not None and plan.status == "DONE" and any(t.status == "DONE" for t in plan.tasks)
+    do not exist yet (a calculation, code, a drawing) or whose two readings differ: it is never read as 0 marks."""
+    return (plan is not None and plan.status == "DONE" and any(t.status == "DONE" for t in plan.tasks)
+            and not recorded_differences(plan))
+
+
+def recorded_differences(plan: Optional[m.EvaluationPlan]) -> List[str]:
+    """The criteria on which the two readings of this evaluation differed, as the consensus judge recorded them. Empty when
+    they agreed, and for an evaluation with one reading."""
+    return sorted({code for t in (plan.tasks if plan else ()) for code in (t.input_ref or {}).get("readings_differ") or ()})
+
+
+def differing_criteria(plan: Optional[m.EvaluationPlan]) -> List[str]:
+    """The same for an evaluation of the current text: a corrected answer has to be read again first."""
+    return recorded_differences(plan) if plan is not None and plan.status == "DONE" else []
 
 
 def without_evaluator(plan: Optional[m.EvaluationPlan]) -> bool:
     """The evaluation finished, but there is no AI evaluator for this type of answer."""
-    return plan is not None and plan.status == "DONE" and not _proposes_marks(plan)
+    return plan is not None and plan.status == "DONE" and not any(t.status == "DONE" for t in plan.tasks)
 
 
 def fingerprints(sq: m.SubQuestion) -> Dict[str, str]:
@@ -321,6 +396,11 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
             if reason:
                 raise ReviewError(f"there are no AI marks to accept: the AI evaluation of this answer failed ({reason}). "
                                   "Evaluate it again, or decide the marks yourself with MODIFY or REJECT and a comment")
+            differing = differing_criteria(current_plan(db, resp.id))
+            if differing:
+                raise ReviewError(f"there are no AI marks to accept: the two AI readings of this answer differ on "
+                                  f"{', '.join(differing)}. Compare them, then decide the marks yourself with MODIFY or REJECT "
+                                  "and a comment")
             if without_evaluator(current_plan(db, resp.id)):
                 raise ReviewError("there are no AI marks to accept: there is no AI evaluator for this type of answer. Decide "
                                   "the marks yourself with MODIFY or REJECT and a comment")

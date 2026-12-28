@@ -146,7 +146,7 @@ def test_the_ai_never_marks_against_an_empty_model_answer(world, monkeypatch):
     assert world["alice"].post(f"/submissions/{other}/evaluate", params={"sync": "true"}).status_code == 202
     a = answer(world, "Q1a", other)
     assert a["ai_marks"] is None and a["plan"]["status"] == "FAILED" and "MODEL_ANSWER_EMPTY" in a["review_reasons"]
-    assert answer(world, "Q1b", other)["ai_marks"] == 2 and len(prompts) == 1  # only Q1b reached the AI
+    assert answer(world, "Q1b", other)["ai_marks"] == 2 and len(prompts) == 2 and prompts[0] == prompts[1]  # only Q1b reached the AI, read twice
 
 
 def test_marks_from_before_are_kept_but_cannot_be_accepted_or_published(world):

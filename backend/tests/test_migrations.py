@@ -52,11 +52,19 @@ def alembic(action: str, revision: str) -> None:
     getattr(command, action)(cfg, revision)
 
 
+CHECKED = {  # columns whose values a CHECK limits (0014)
+    ("course_plans", "level1_percent"): (3.25, 4.25), ("course_plans", "level2_percent"): (5.25, 6.25),
+    ("course_plans", "level3_percent"): (7.25, 8.25), ("programme_outcomes", "kind"): ("PO", "PSO"),
+    ("outcome_mappings", "strength"): (1, 3)}
+
+
 def _value(column: sa.Column, i: int, parents: dict, dialect: str):
+    if (column.table.name, column.name) in CHECKED:
+        return CHECKED[column.table.name, column.name][i]
     if column.name == "id":  # SQLite stores Uuid as 32 hex characters, which reflection reports as CHAR(32)
         return uuid.uuid4() if dialect == "postgresql" else uuid.uuid4().hex
     if column.foreign_keys:
-        target = next(iter(column.foreign_keys)).column.table.name
+        target = next(f.column.table.name for f in column.foreign_keys if f.column.name == "id")
         if column.nullable and i == 1:
             return None
         return parents[target][i]
@@ -563,3 +571,23 @@ def test_0012_adds_an_empty_table_and_the_downgrade_removes_only_it(db_url):
     assert after.pop("replacement_permissions") == [] and after == before
     alembic("downgrade", "0011")
     assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0014: course plans ----------
+COURSE_PLAN_TABLES = {"course_plans", "course_outcomes", "programme_outcomes", "outcome_mappings", "question_outcomes"}
+
+
+def test_0014_adds_five_empty_tables_and_the_downgrade_removes_only_them(db_url):
+    alembic("upgrade", "0013")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0014")
+    assert version(db_url) == "0014"
+    after = snapshot(db_url)
+    assert {t for t in after if t not in before} == COURSE_PLAN_TABLES
+    assert all(after.pop(t) == [] for t in COURSE_PLAN_TABLES) and after == before
+    assert {t: s for t, s in schema(db_url).items() if t in shape} == shape
+    alembic("downgrade", "0013")
+    assert snapshot(db_url) == before and schema(db_url) == shape
+    alembic("upgrade", "0014")
+    assert version(db_url) == "0014"

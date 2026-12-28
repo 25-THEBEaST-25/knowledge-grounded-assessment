@@ -16,7 +16,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
     result = results[0] if results else None
     raw_by_result = {x.id: (x.raw_output or {}) for x in results}
     criteria = []
-    unevaluated = review_service.without_evaluator(plan)  # its stored rows are placeholders, not a judgement
+    unevaluated = review_service.without_evaluator(plan) or review_service.differing_criteria(plan)  # stored rows are no judgement
     for c in (sq.rubric.criteria if sq.rubric else []):
         s = scores.get(c.id)
         e = ev_by_id.get(s.evidence_id) if s and s.evidence_id else None
@@ -38,6 +38,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "final_marks": marks["final_marks"], "reviewed": marks["reviewed"], "criteria": criteria,
         "review_outdated": marks["review_outdated"], "ai_marks_before_limit": marks["ai_marks_before_limit"],
         "ai_outdated": marks["ai_outdated"], "no_evaluator": review_service.without_evaluator(plan),
+        "readings": _readings_view(plan, results, r.text), "readings_differ": review_service.differing_criteria(plan),
         "texts_version": review_service.texts_version(sq, r),
         "changed_since_review": review_service.changed_since_review(db, r, sq, reviews[-1] if marks["reviewed"] else None),
         "plan": ({"id": str(plan.id), "type": plan.response_type, "status": plan.status,
@@ -67,6 +68,21 @@ def _evidence_view(e: m.Evidence, code: str, raw: Dict, answer: str) -> Dict:
                                 if checked and e.evidence_text.strip() else None)}
 
 
+def _readings_view(plan, results: List[m.EvaluationResult], answer: str) -> List[Dict]:
+    """Both separate readings of the current text, for the person who decides to compare. Empty if it was read once, or not since the
+    text was corrected. From the validated output, so a reading that judged a criterion twice shows both."""
+    if plan is None or plan.status != "DONE":
+        return []
+    tasks = {t.id for t in plan.tasks}
+    raws = sorted((x.raw_output for x in results if x.task_id in tasks and (x.raw_output or {}).get("reading")),
+                  key=lambda raw: raw["reading"])
+    return [{"reading": raw["reading"],
+             "criteria": [{"code": c["code"], "status": c["status"], "text": c["evidence"], "rationale": c["rationale"],
+                           "confidence": c["confidence"], "source_refs": c["source_refs"],
+                           "quote_in_answer": text_evaluator.quote_in_answer(c["evidence"], answer) if c["evidence"].strip() else None}
+                          for c in raw["criteria"]]} for raw in raws]
+
+
 def _history(db, r: m.StudentResponse) -> List[Dict]:
     """Every evaluation run of this answer, newest first: superseded ones stay, for the audit of how a mark came about."""
     plans = (db.query(m.EvaluationPlan).filter_by(response_id=r.id).order_by(m.EvaluationPlan.created_at.desc()).all())
@@ -78,7 +94,7 @@ def _history(db, r: m.StudentResponse) -> List[Dict]:
         prov = (res.raw_output or {}).get("provenance", {}) if res else {}
         out.append({"plan_id": str(p.id), "status": p.status, "current": not p.superseded, "at": p.created_at,
                     "model": prov.get("model") or (res.model if res else None),
-                    "prompt_version": prov.get("prompt_version"),
+                    "prompt_version": prov.get("prompt_version"), "readings_differ": review_service.recorded_differences(p),
                     "errors": [t.error for t in p.tasks if t.error][:3]})
     return out
 

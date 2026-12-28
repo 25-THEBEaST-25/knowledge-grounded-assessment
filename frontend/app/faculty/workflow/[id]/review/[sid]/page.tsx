@@ -9,6 +9,7 @@ import { AppShell } from "../../../../../components/AppShell";
 import { SessionBar } from "../../../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../../../components/ui/Card";
 import { Badge } from "../../../../../components/ui/Badge";
+import { JudgedEvidence, ReadingsTable } from "../../../../../components/ReadingsTable";
 import { SheetTaskCard } from "../../../../../components/SheetTaskCard";
 import { reasonLabel } from "../../../../../lib/reviewReasons";
 import { wf, type ResponseView, type SubmissionView } from "../../../../../lib/workflowApi";
@@ -21,15 +22,6 @@ const bandVariant = (b: string) =>
     : b === "REVIEW_RECOMMENDED"
       ? "review"
       : "danger";
-
-const statusVariant = (s: string) =>
-  s === "SATISFIED"
-    ? "live"
-    : s === "PARTIAL"
-      ? "review"
-      : s === "UNCERTAIN"
-        ? "neutral"
-        : "danger";
 
 // AI marks exist only after a successful evaluation: a FAILED one (provider error, quota, timeout, malformed output,
 // answer or rubric missing) proposes nothing, and a person decides with Modify or Reject.
@@ -111,6 +103,7 @@ function ResponsePanel({
   const [err, setErr] = useState("");
   const [textErr, setTextErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showReadings, setShowReadings] = useState(false);
   const page = r.region_ref.regions?.[0]?.page ?? 1;
 
   const canAccept = hasProposal(r) && !r.model_answer_empty && r.ai_outdated.length === 0;
@@ -160,7 +153,7 @@ function ResponsePanel({
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
         <Card>
           <CardHeader
             title={`Answer sheet · page ${page}`}
@@ -226,7 +219,7 @@ function ResponsePanel({
         </Card>
       </div>
 
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
         <Card>
           <CardHeader
             title={`${r.subquestion} · ${r.question_text.slice(0, 90)}`}
@@ -254,6 +247,15 @@ function ResponsePanel({
               </div>
             )}
 
+            {r.readings_differ.length > 0 ? (
+              <>
+                <p data-testid="readings-differ" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+                  <strong>The AI read this answer twice, and its readings differ on {r.readings_differ.join(", ")}.</strong> It
+                  proposes no marks. Compare the readings with the answer sheet, then decide the marks yourself.
+                </p>
+                <ReadingsTable criteria={r.criteria} readings={r.readings} differ={r.readings_differ} />
+              </>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="text-left text-sm font-semibold text-slate-950">
@@ -275,44 +277,7 @@ function ResponsePanel({
                       </td>
                       <td className="py-3 pr-3 text-sm leading-6 text-slate-900">
                         {c.evidence ? (
-                          <>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Badge variant={statusVariant(c.evidence.status)}>
-                                {c.evidence.status}
-                              </Badge>
-                              <span className="font-medium text-slate-800">
-                                {pct(c.evidence.confidence)} confidence
-                              </span>
-                            </div>
-                            <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Student&apos;s words, as quoted by the AI</p>
-                            {c.evidence.text ? (
-                              <blockquote className="mt-1 whitespace-pre-wrap border-l-2 border-slate-300 pl-2 text-sm leading-6 text-slate-950" data-testid={`quote-${c.code}`}>
-                                {c.evidence.text}
-                              </blockquote>
-                            ) : (
-                              <p className="mt-1 text-sm text-slate-600">None quoted.</p>
-                            )}
-                            {c.evidence.quote_in_answer === false && (
-                              <p className="mt-1" data-testid={`quote-check-${c.code}`}>
-                                <Badge variant="danger">Not found in the answer: check it against the sheet</Badge>
-                              </p>
-                            )}
-                            {c.evidence.quote_in_answer === true && (
-                              <p className="mt-1 text-xs text-emerald-700" data-testid={`quote-check-${c.code}`}>Found in the answer text</p>
-                            )}
-                            {c.evidence.rationale && (
-                              <>
-                                <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">AI reasoning (generated, not evidence)</p>
-                                <p className="mt-1 text-sm italic leading-6 text-slate-700" data-testid={`rationale-${c.code}`}>{c.evidence.rationale}</p>
-                              </>
-                            )}
-                            {c.evidence.source_refs.length > 0 && (
-                              <p className="mt-2 break-words text-xs leading-5 text-slate-800">
-                                <strong>Approved sources it relied on:</strong>{" "}
-                                {c.evidence.source_refs.join(", ")}
-                              </p>
-                            )}
-                          </>
+                          <JudgedEvidence evidence={c.evidence} testId={c.code} />
                         ) : (
                           <span className="font-medium text-slate-800">
                             No evidence available
@@ -333,6 +298,20 @@ function ResponsePanel({
                 </tbody>
               </table>
             </div>
+            )}
+
+            {r.readings.length > 0 && r.readings_differ.length === 0 && (
+              <details className="mt-3" data-testid="readings-agree" onToggle={(e) => setShowReadings(e.currentTarget.open)}>
+                <summary className="cursor-pointer text-sm font-semibold text-slate-950">
+                  Read twice by the AI: both readings agree on every criterion
+                </summary>
+                {showReadings && (
+                  <div className="mt-2">
+                    <ReadingsTable criteria={r.criteria} readings={r.readings} differ={[]} />
+                  </div>
+                )}
+              </details>
+            )}
 
             <div className="mt-4 rounded-lg border border-slate-300 bg-slate-50 p-3">
               {r.ai_marks !== null ? (
@@ -341,7 +320,7 @@ function ResponsePanel({
                 </p>
               ) : (
                 <p className="text-base font-semibold text-slate-950" data-testid="no-ai-marks">
-                  No AI marks{failed ? ": the AI evaluation failed" : r.no_evaluator ? ": there is no AI evaluator for this type of answer" : " yet"} (out of {r.max_marks})
+                  No AI marks{failed ? ": the AI evaluation failed" : r.no_evaluator ? ": there is no AI evaluator for this type of answer" : r.readings_differ.length > 0 ? ": the two AI readings differ" : " yet"} (out of {r.max_marks})
                 </p>
               )}
               {r.ai_marks_before_limit !== null && (
@@ -352,8 +331,8 @@ function ResponsePanel({
               )}
               {r.ai_outdated.length > 0 && (
                 <p role="alert" data-testid="ai-outdated" className="mt-1 text-sm leading-6 text-rose-900">
-                  The {r.ai_outdated.join(" and the ")} changed after the AI evaluated this answer, so these AI marks cannot be
-                  accepted. Evaluate again, or decide the marks yourself with Modify or Reject and a comment.
+                  The {r.ai_outdated.join(" and the ")} changed after the AI evaluated this answer
+                  {r.ai_marks !== null ? ", so these AI marks cannot be accepted" : ", so its readings no longer apply"}. Evaluate again, or decide the marks yourself with Modify or Reject and a comment.
                 </p>
               )}
               {r.changed_since_review.length > 0 && (
@@ -530,6 +509,8 @@ function ResponsePanel({
               <p className="mt-2 text-xs leading-5 text-slate-700">
                 {r.model_answer_empty && hasProposal(r)
                   ? "These AI marks cannot be accepted: the question has no model answer."
+                  : r.readings_differ.length > 0
+                  ? "There are no AI marks to accept: the two AI readings differ. Decide the marks yourself with Modify or Reject and a comment."
                   : r.ai_outdated.length > 0
                   ? "These AI marks cannot be accepted: they were made before the change above."
                   : r.no_evaluator
@@ -566,6 +547,7 @@ function ResponsePanel({
                     <li key={h.plan_id} className="rounded border border-slate-200 bg-slate-50 p-2">
                       <b>{h.status}</b>{h.current ? " (current)" : " (superseded)"} · {new Date(h.at).toLocaleString()}
                       {h.model && <> · {h.model}</>}{h.prompt_version && <> · {h.prompt_version}</>}
+                      {h.readings_differ.length > 0 && <> · readings differed on {h.readings_differ.join(", ")}: no AI marks</>}
                       {h.errors.map((e, i) => <p key={i} className="text-rose-800">{e}</p>)}
                     </li>
                   ))}
@@ -743,9 +725,13 @@ export default function ReviewPage({
     if (!latest) {
       sayAtTheEnd(""); // still running: the page keeps following it
     } else {
-      const failed = latest.responses.filter((r) => !hasProposal(r));
+      const differing = latest.responses.filter((r) => r.readings_differ.length > 0);
+      const failed = latest.responses.filter((r) => !hasProposal(r) && r.readings_differ.length === 0);
+      const toDecide = differing.length
+        ? `The two AI readings differ for ${differing.map((r) => r.subquestion).join(", ")}: compare them and decide those marks yourself.`
+        : "";
       if (failed.length) {
-        sayAtTheEnd("");
+        sayAtTheEnd(toDecide);
         setAlertMsg(
           `Evaluation finished, but ${failed.length} answer(s) could not be evaluated automatically ` +
           `(${failed.map((r) => r.subquestion).join(", ")}). Check each answer's evaluation plan below for the ` +
@@ -753,7 +739,7 @@ export default function ReviewPage({
           "or Reject and a comment. Results cannot be published until every answer is resolved."
         );
       } else {
-        sayAtTheEnd("Re-evaluation complete. Review the updated proposed marks.");
+        sayAtTheEnd(`Re-evaluation complete. Review the updated proposed marks.${toDecide && ` ${toDecide}`}`);
       }
     }
     setConfirming(false);
@@ -926,7 +912,7 @@ export default function ReviewPage({
         <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
           <span className="flex items-center gap-2">
             <AlertTriangle size={16} />
-            The AI marks of {outdated.join(", ")} were made before the question or its model answer changed.
+            The AI evaluation of {outdated.join(", ")} was made before the question or its model answer changed.
           </span>
           <button type="button" disabled={confirming || following} onClick={() => runEvaluation(false)} className={`${primaryButton} bg-indigo-700 hover:bg-indigo-800`}>
             {confirming ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}

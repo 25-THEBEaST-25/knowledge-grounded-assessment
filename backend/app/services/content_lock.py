@@ -99,11 +99,12 @@ def show_questions(db: Session, a: m.Assessment) -> None:
 def as_shown(rows: List[m.SubQuestion]) -> List[Dict]:
     """The approved questions as students read them: id, text and maximum marks."""
     return [{"id": sq.full_id, "text": sq.text, "max_marks": sq.max_marks}
-            for sq in sorted((sq for sq in rows if sq.approved), key=lambda sq: _natural(sq.full_id))]
+            for sq in sorted((sq for sq in rows if sq.approved), key=lambda sq: natural(sq.full_id))]
 
 
-def _natural(full_id: str) -> list:
-    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", full_id)]
+def natural(full_id: str) -> list:
+    """Sort key: Q2 before Q10."""
+    return [int(t) if t.isdecimal() else t for t in re.split(r"(\d+)", full_id)]
 
 
 def shown_now(db: Session, a: m.Assessment) -> Dict:

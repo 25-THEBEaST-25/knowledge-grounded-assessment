@@ -103,7 +103,8 @@ scripts/create-admin.sh admin@example.edu "Admin Name"   # asks for the password
 ```
 
 Then sign in at `/login`, invite faculty from `/admin`, and let each faculty member create their assessments. Codes
-are shown once: hand them over in person or through a private channel, since there is no email delivery yet.
+are shown once: hand them over in person or through a private channel, or configure
+[email delivery](#email-delivery-of-codes).
 
 ## Moving data from before accounts
 
@@ -114,7 +115,7 @@ Data created with the shared keys keeps working, but nobody can open it until it
    `DATABASE_URL=sqlite:////absolute/path/copy.db alembic -c backend/alembic.ini upgrade head` on it, and compare row
    counts with the original. Then `alembic -c backend/alembic.ini upgrade head` on the real one
    (`scripts/start.sh` refuses to start until this is done, and never runs it itself). The account migrations (`0003` to `0005`) only add tables and
-   columns; nothing existing is changed or deleted. Check with `alembic ... current`: `0013 (head)`.
+   columns; nothing existing is changed or deleted. Check with `alembic ... current`: `0014 (head)`.
    `0006` only lets the AI-mark columns be empty (a failed evaluation proposes no marks); no value changes.
    `0007` adds student settings (all off for existing assessments), the roster table and the uploader column.
    `0008` adds the maximum marks a review was given out of (empty for existing reviews); no value changes.
@@ -122,6 +123,7 @@ Data created with the shared keys keeps working, but nobody can open it until it
    `0010` adds when student uploads were interrupted (empty). It prints how many owners must check a deadline.
    `0011` adds the task of each new answer sheet (empty for existing ones), `0012` an empty table.
    `0013` fills in, from the audit log, since when uploads were interrupted; it prints how many deadlines remain to check.
+   `0014` adds five empty tables for course plans; no value changes.
    Then run `check-marks` and `check-results` (`python -m backend.app.cli ...`, both read-only) and settle what they list.
 2. Create the admin (`scripts/create-admin.sh`) and start the backend (`scripts/start.sh`).
 3. Invite each faculty member. On `/admin` → **Assessments and members**, make the right person **owner** of each

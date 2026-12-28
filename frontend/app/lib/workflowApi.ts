@@ -29,13 +29,22 @@ export async function authedFetch(path: string, init: RequestInit = {}): Promise
 
 export const NOT_SIGNED_IN = "Not signed in, or your session has ended: sign in again.";
 
-async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** FastAPI's list of what is wrong with a request, as text: "criteria 2, max marks: Input should be greater than 0". */
+function invalidFields(errors: { loc: (string | number)[]; msg: string }[]): string {
+  const field = (loc: (string | number)[]) => loc.slice(1) // without "body"
+    .map((part) => (typeof part === "number" ? ` ${part + 1}` : `, ${part.replaceAll("_", " ")}`)).join("").slice(2);
+  return `Please check the form. ${errors.map((e) => `${field(e.loc) || "form"}: ${e.msg}`).join("; ")}.`;
+}
+
+/** A JSON request. Used here and by coursePlans.ts. */
+export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await authedFetch(path, init);
   if (!res.ok) {
     let detail = "";
     try {
       const body = await res.json();
-      detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+      detail = typeof body.detail === "string" ? body.detail
+        : Array.isArray(body.detail) ? invalidFields(body.detail) : JSON.stringify(body.detail);
     } catch {
       /* non-JSON error body */
     }
@@ -48,7 +57,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-const json = (body: unknown): RequestInit => ({
+export const json = (body: unknown): RequestInit => ({
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
@@ -81,6 +90,15 @@ export interface AssessmentRow {
   id: string; title: string; status: string; subject: string; is_demo: boolean;
   my_role?: "owner" | "grader"; can_publish?: boolean;
 }
+/** Over the assessments this account owns or grades, current answer sheets only. */
+export interface FacultyOverviewNumbers {
+  assessments: number;
+  /** Not published, and not being read or evaluated right now. Includes `waiting_to_publish`: fully marked. */
+  sheets_waiting: number; waiting_to_publish: number;
+  results_published: number;
+  /** null: no published result to take a mean of. Never shown as 0. */
+  mean_percent: number | null;
+}
 /** The owner's permission for one new answer sheet of a student who already has one. */
 export interface OpenReplacement { closes_at: string; state: "open" | "paused"; reason: string; requested: boolean; hidden: boolean }
 export interface Dashboard {
@@ -100,6 +118,11 @@ export interface CriterionView {
    * rationale is model-generated reasoning; source_refs name the approved passages it relied on. */
   evidence: { status: string; text: string; confidence: number; source_refs: string[]; rationale: string; quote_in_answer: boolean | null } | null;
 }
+/** One of the two separate AI readings of an answer. A criterion occurs twice if the reading contradicted itself. */
+export interface ReadingView {
+  reading: number;
+  criteria: { code: string; status: string; text: string; rationale: string; confidence: number; source_refs: string[]; quote_in_answer: boolean | null }[];
+}
 export interface ResponseView {
   id: string; subquestion: string; question_text: string; model_answer: string | null; student_text: string;
   /** No visible model answer: AI marks compare with nothing and cannot be accepted, and the result cannot be published. */
@@ -118,6 +141,10 @@ export interface ResponseView {
   changed_since_review: string[];
   /** The evaluation ran, but no AI evaluator exists for this type of answer: there are no AI marks. */
   no_evaluator: boolean;
+  /** Both AI readings of the current text; empty if it was read once or not at all. */
+  readings: ReadingView[];
+  /** The criteria on which they differ. If there are any, there are no AI marks: a person decides. */
+  readings_differ: string[];
   /** What the AI's criteria add up to, when that is more than the question's maximum. */
   ai_marks_before_limit: number | null;
   criteria: CriterionView[];
@@ -128,7 +155,7 @@ export interface ResponseView {
     model: string; prompt_version: string; prompt_sha256: string; answer_sha256: string; evaluated_at: string;
     retrieval: { status: string; refs: string[] };
   } | null;
-  history: { plan_id: string; status: string; current: boolean; at: string; model: string | null; prompt_version: string | null; errors: string[] }[];
+  history: { plan_id: string; status: string; current: boolean; at: string; model: string | null; prompt_version: string | null; readings_differ: string[]; errors: string[] }[];
 }
 /** The questions and instructions an answer sheet was uploaded for. Recorded once, never changed. */
 export interface SheetTask {
@@ -157,7 +184,15 @@ export interface StudentResult {
   questions: { subquestion: string; question_text: string; final_marks: number; max_marks: number; comment: string; criteria: { description: string; max_marks: number }[] }[];
 }
 
+/** One published result of the student's current sheet, for GET /students/me/progress. A percentage is null when there is none. */
+export interface ProgressResult {
+  assessment_id: string; assessment: string; subject: string; submitted_at: string;
+  final_total: number | null; max_total: number; percent: number | null;
+  questions: { question: string; question_text: string; final_marks: number | null; max_marks: number; percent: number | null }[];
+}
+
 export interface RosterRow { roll_no: string; name: string; on_roster: boolean; has_account: boolean; submitted: boolean; replacement?: OpenReplacement }
+
 export interface StudentAccess {
   instructions: string; questions_visible: boolean; student_uploads_open: boolean; uploads_close_at: string | null;
   /** `paused`: open uploads stopped by a change of the faculty; the deadline moves by the time lost. */
@@ -183,10 +218,11 @@ export interface StudentNotice {
   details: { from?: string; to?: string; requested?: boolean; replacement_withdrawn?: boolean; submitted?: boolean; deadline?: string | null; moved?: boolean; deadline_moves?: boolean };
 }
 
-const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
+export const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
 
 export const wf = {
   list: () => call<AssessmentRow[]>("/assessments"),
+  facultyOverview: () => call<FacultyOverviewNumbers>("/faculty/overview"),
   create: (b: { subject_code: string; subject_name: string; title: string }) => call<{ id: string }>("/assessments", json(b)),
   get: (id: string) => call<AssessmentDetail>(`/assessments/${id}`),
   upload: (id: string, kind: string, file: File) => {
@@ -221,6 +257,8 @@ export const wf = {
     return URL.createObjectURL(await res.blob());
   },
   myResults: () => call<StudentResult[]>("/students/me/results"),
+  /** The student's own published results in date order of their answer sheets (services/attainment.py). */
+  myProgress: () => call<{ results: ProgressResult[] }>("/students/me/progress"),
   // Students: assigned assessments and their own upload (services/student_portal.py)
   myAssessments: () => call<MyAssessment[]>("/students/me/assessments"),
   myNotices: () => call<StudentNotice[]>("/students/me/notices"),

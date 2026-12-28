@@ -183,7 +183,7 @@ def test_evaluating_again_judges_only_what_changed_and_keeps_the_earlier_run(wor
     monkeypatch.setattr(text_evaluator, "_default_llm", fake_llm_factory({"C2": "MISSING"}, calls=prompts))
     out = evaluate(world).json()
     assert out["evaluated"] == 1 and out["skipped"] == 1
-    assert len(prompts) == 1 and NEW_ANSWER in prompts[0]
+    assert len(prompts) == 2 and all(NEW_ANSWER in p for p in prompts)  # two readings of the one answer
     r = answer(world)
     assert r["ai_marks"] == 2 and r["ai_outdated"] == [] and [h["current"] for h in r["history"]] == [True, False]
     assert review(world, action="ACCEPT").status_code == 200

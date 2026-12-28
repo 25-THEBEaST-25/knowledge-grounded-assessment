@@ -1,0 +1,110 @@
+# SNAPTIX
+
+SNAPTIX helps faculty mark handwritten answer sheets. The AI proposes marks, a person decides them, and students see only what has been published.
+
+## Language
+
+### People
+
+**Owner**:
+A faculty member responsible for an **Assessment**: its materials, **Roster**, team and results.
+_Avoid_: Creator, admin
+
+**Grader**:
+A faculty member added to an **Assessment** to mark it, who may publish results only if the **Owner** allows it.
+_Avoid_: Evaluator, reviewer
+
+**Roster**:
+The students assigned an **Assessment** by its **Owner**.
+_Avoid_: Class list, enrolment
+
+### Assessment
+
+**Assessment**:
+One test, with its questions, model answers, rubrics and instructions. Every question in it counts towards the total.
+_Avoid_: Exam, assignment
+
+**Approval**:
+The **Owner**'s statement that an **Assessment**'s questions and marking material are ready to use. A change to them ends it.
+_Avoid_: Confirmation, sign-off
+
+**Instructions correction**:
+A change to the instructions after a student has answered under them, made with a reason that students read.
+_Avoid_: Edit, update
+
+### Answer sheets
+
+**Answer sheet**:
+One uploaded set of a student's answers to an **Assessment**.
+_Avoid_: Submission, script, paper
+
+**Current sheet**:
+The one **Answer sheet** of a student that counts. Earlier ones are kept but never published.
+_Avoid_: Latest upload, active submission
+
+**Replacement permission**:
+The **Owner**'s permission for one student to send one new **Answer sheet** until a closing time.
+_Avoid_: Resubmission, reopening
+
+**Upload pause**:
+A time when students cannot upload because faculty changed or hid something, given back to them afterwards.
+_Avoid_: Closed uploads, freeze
+
+### Marks and results
+
+**AI proposal**:
+The marks the AI suggests for an answer it has judged. It never counts until a person accepts it. Where space is short, pages
+and documents may say "AI marks".
+_Avoid_: AI score
+
+**Final marks**:
+The marks a person decided for an answer.
+_Avoid_: Score, grade
+
+**Result**:
+A student's **Final marks** and total for their **Current sheet**.
+_Avoid_: Grade, report
+
+**Published result**:
+A **Result** the student can see. It cannot change while it is published.
+_Avoid_: Released marks
+
+**Unpublishing**:
+The **Owner**'s withdrawal of a **Published result** so that it can be corrected. The student is told.
+_Avoid_: Retracting, hiding
+
+### Outcomes
+
+**Course plan**:
+One faculty member's outcomes, mappings and attainment rule for one subject. It covers the **Assessments** in that subject which they own.
+_Avoid_: Syllabus, OBE setup
+
+**Course outcome (CO)**:
+Something students should be able to do after the course. A question assesses at most one.
+_Avoid_: Objective, learning goal
+
+**Programme outcome (PO)**:
+Something graduates of the whole degree should be able to do. A **Course outcome** may support several.
+_Avoid_: Graduate attribute
+
+**Programme-specific outcome (PSO)**:
+A **Programme outcome** that belongs to one branch of study.
+_Avoid_: Department outcome
+
+**Attainment rule**:
+The target mark and the cut-offs for levels 1, 2 and 3 that faculty enter in a **Course plan**.
+_Avoid_: Default thresholds, benchmark
+
+**CO attainment**:
+The level a **Course outcome** reached: the share of students who met the target mark, compared with the cut-offs.
+_Avoid_: CO score, average
+
+### AI evaluation
+
+**Reading**:
+One separate judgement of an answer against its rubric by the AI.
+_Avoid_: Pass, run, vote
+
+**Consensus judge**:
+The fixed rules that compare two **Readings**. If they differ there is no **AI proposal**, and a person decides.
+_Avoid_: AI judge, tie-breaker

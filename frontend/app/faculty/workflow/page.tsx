@@ -6,11 +6,13 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ClipboardList, Loader2, Plus } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
+import { FacultyOverview } from "../../components/FacultyOverview";
 import { SessionBar } from "../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../components/ui/Card";
 import { Badge, LiveBadge } from "../../components/ui/Badge";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { wf, type AssessmentRow } from "../../lib/workflowApi";
+import { useAccount } from "../../lib/session";
 
 export default function WorkflowHome() {
   const [rows, setRows] = useState<AssessmentRow[] | null>(null);
@@ -21,6 +23,8 @@ export default function WorkflowHome() {
     title: "",
   });
   const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState(0);
+  const { me } = useAccount();
 
   const load = useCallback(async () => {
     try {
@@ -57,6 +61,7 @@ export default function WorkflowHome() {
       });
 
       setForm({ subject_code: "", subject_name: "", title: "" });
+      setCreated((n) => n + 1);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create assessment");
@@ -89,6 +94,8 @@ export default function WorkflowHome() {
           {error}
         </div>
       )}
+
+      {me?.role === "faculty" && <FacultyOverview changes={created} />}
 
       <Card className="mb-6">
         <CardHeader

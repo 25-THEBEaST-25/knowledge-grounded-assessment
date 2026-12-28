@@ -86,9 +86,11 @@ carries.
 | `r001` and `R001` treated as two students | Roll numbers compared by `roll_key` (NFKC, trimmed, case-folded); the first form entered is kept for display | `db/models.py`, migration `0004` |
 | One faculty member reading or changing another's assessment (IDOR) | Every route that takes an assessment, submission, response or subquestion id resolves it to its assessment and checks the caller's membership there; non-members get 404, as for an id that does not exist. Ids in the URL, form or body grant nothing | `api/access.py`, `tests/test_assessment_access.py` |
 | Graders exceeding their role | Graders view, process, evaluate and review; publishing needs `can_publish`, which only an owner of the assessment grants (an admin may revoke it, never grant it); materials, answer-sheet uploads and members need ownership. Every membership and permission change is audited with the value before and after | `api/access.py`, `api/assessments.py` |
+| Another faculty member reading or changing a course plan | Subjects are shared by code, plans are not: every plan route looks the plan up by its id **and** its owner, so graders, co-owners of the same assessments and other faculty get 404; admins and students 403. Outcomes and questions named in a request must belong to that plan and to an assessment its owner owns now | `services/course_plans.py`, `api/analytics.py`, `tests/test_course_plans_api.py` |
+| Figures that outlive the right to see them | Attainment is calculated at each request from assessments the plan's owner owns at that moment, and only from published results of current sheets. It gives counts and levels, no student names or roll numbers; nor do the audit rows of a plan | `services/attainment.py`, `tests/test_attainment.py` |
 | Admins reading student work | Admins manage accounts and members but are not members, so they get 404 on answer sheets and marks. An admin who adds themselves as a member is in the audit log | `api/access.py`, `api/assessments.py` |
 | Guessing ownership for existing data | Nothing is assigned automatically: an assessment created before accounts (with the former shared key) has no owner until an admin assigns one (audited) | `api/assessments.py` |
-| A student reading another student's results | A student account sees only the student record linked to it at registration; `X-Student-Roll` is ignored | `api/assessments.py` |
+| A student reading another student's results | A student account sees only the student record linked to it at registration, in its results and in its progress; `X-Student-Roll` is ignored | `api/assessments.py`, `services/attainment.py` |
 | Free-text assessment ids on the older routes | `/handwritten`, `/evaluation` and `/materials` need the id of a real assessment the caller belongs to; `/handwritten/evaluate` and material approval need ownership, because they write approved material that later evaluations retrieve; every question sent must belong to the checked assessment | `api/handwritten.py`, `api/materials.py`, `api/evaluation.py` |
 | Evaluation traces shared between faculty | Each trace records its creator and assessment; it is shown only to its creator and the assessment's members; a trace stored without an owner, to nobody | `services/orchestrator_service.py`, `api/evaluation.py` |
 | Claimed reviewer names | For accounts, the reviewer and audit actor are the account (id and name); `X-Reviewer` is ignored. Names stay as historical snapshots | `services/audit.py`, `services/review_service.py` |
@@ -110,8 +112,9 @@ Audit rows and reviews are never deleted or updated by the application.
 
 ## Remaining risks
 
-- **No email, SSO or multi-factor sign-in.** Invitation and reset codes are handed over by whoever creates them, so
-  that channel must be private. A stolen password works until it is changed or the account is deactivated.
+- **No SSO or multi-factor sign-in.** Invitation and reset codes are handed over by whoever creates them, so that channel
+  must be private. If a mail server is configured (`SMTP_HOST`), they are emailed too: whoever reads that mailbox can use
+  them. A stolen password works until it is changed or the account is deactivated.
 - **A script injected into the frontend could act as the signed-in user.** It cannot read the HttpOnly cookie, but it
   could send requests with it. The Content Security Policy does not restrict scripts.
 - **Rate limiting covers wrong passwords and codes only.** Uploads, membership changes and paid Gemini calls are not
@@ -162,7 +165,7 @@ The full checklist, with backups and restores: [deployment.md](deployment.md).
 
 ## Larger changes, proposed separately
 
-- Institutional single sign-on and multi-factor sign-in; sending invitation and reset codes by email.
+- Institutional single sign-on and multi-factor sign-in.
 - A nonce-based script policy.
 - A worker service without file and network access for parsing files and OCR.
 - A hashed Python lockfile and scheduled dependency audits in CI.

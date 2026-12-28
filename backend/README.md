@@ -67,6 +67,7 @@ Never commit `.env`; it is ignored by `.gitignore`. Run `chmod 600 .env` so that
 | `GEMINI_MODEL` | `gemini-3.6-flash` | Generation model; override if unavailable for your project |
 | `GEMINI_TIMEOUT_MS` | `60000` | Per-request timeout |
 | `GEMINI_MAX_RETRIES` | `2` | Extra attempts for transient 429/5xx/timeout errors only; clamped to 0–5 |
+| `SECOND_READING_ENABLED` | `true` | Assessment workflow: Gemini reads each answer twice and rules compare the readings; if they differ there are no AI marks. Twice the calls. `false`: one reading |
 | `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model for RAG |
 | `DATABASE_URL` | SQLite fallback | `postgresql+psycopg://user:pass@host:5432/db` |
 | `QDRANT_URL` | unset | Unset means retrieval is reported `UNAVAILABLE` |
@@ -102,8 +103,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0013 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0014 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -143,6 +144,9 @@ NULL. Downgrading drops these records.
 
 `0012` adds the empty table `replacement_permissions`. Existing sheets are not linked to each other. Downgrading drops the
 table; which sheet replaced which is then only in the audit log.
+
+`0014` adds five empty tables for course plans (outcomes, their mappings and the attainment rule). No existing value changes.
+Downgrading drops them, with everything faculty entered in their plans.
 
 After upgrading, run `python -m backend.app.cli check-results` (read-only) too. It lists students with more than one published
 result in an assessment, which earlier versions allowed (the owner unpublishes the ones that do not count, with a reason), and
@@ -184,6 +188,8 @@ All Gemini calls go through `backend/app/services/evaluation_service.py` (`googl
 - Transient errors (429, 500, 502, 503, 504, timeouts) are retried up to `GEMINI_MAX_RETRIES` times (clamped to 0–5)
   with 1 s, 2 s, ... backoff. Permanent errors (bad key, malformed request, invalid model) are never retried. Once the
   provider has failed in an evaluation run, the run's remaining answers are not sent to it ("Not attempted").
+- Each answer is read twice, so an evaluation needs two calls per answer. `SECOND_READING_ENABLED=false` returns to one. See
+  [Two readings and the consensus judge](../docs/assessment-workflow.md#two-readings-and-the-consensus-judge).
 - Raw provider errors and stack traces are never returned to clients.
 - Embeddings for RAG use the same client with `EMBEDDING_MODEL`.
 
@@ -229,6 +235,9 @@ roll number linked to it at registration; nothing in the request (a roll number,
 
 The older `/handwritten`, `/evaluation` and `/materials` routes need an `assessment_id` of an assessment the account
 belongs to (see below).
+
+A course plan belongs to one faculty member and nobody else can open it: not the graders or other owners of the same
+assessments, not an admin (see [Course plans and analytics](#course-plans-and-analytics)).
 
 ### The first admin, and invitations
 
@@ -298,6 +307,32 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | DELETE | `/assessments/{id}/members/{user_id}` | Remove a member (owner: graders; admin: anyone) |
 
 `kind` is one of `question_paper`, `model_answer`, `rubric`, `reference`, `notes`, `lecture_notes`, `pyq`.
+
+### Course plans and analytics
+
+A faculty member has one course plan per subject. It covers the assessments of that subject which they **own at this
+moment**; being a grader is not enough. Only its owner can open a plan: everyone else gets 404 (admins and students 403).
+Every write answers with the plan (for a question: with the list of questions) as it is afterwards.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/course-plans` | The caller's plans, and the subjects they own an assessment in that have none yet |
+| POST | `/course-plans` | `{"subject_id"}`: create. 409 if there is one already |
+| GET / DELETE | `/course-plans/{id}` | Outcomes, CO-PO/PSO matrix and rule; delete with everything in it |
+| PATCH / DELETE | `/course-plans/{id}/rule` | The attainment rule: `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`, all four together; DELETE clears it. There are no default values |
+| POST | `/course-plans/{id}/outcomes` | `{"code", "description"}`: add a course outcome. 409 if the code is in use, whatever its case |
+| PATCH / DELETE | `/course-plans/{id}/outcomes/{oid}` | Change it, or remove it with its mappings; its questions become unmapped |
+| POST | `/course-plans/{id}/programme-outcomes` | `{"kind": "PO" \| "PSO", "code", "description"}` |
+| PATCH / DELETE | `/course-plans/{id}/programme-outcomes/{oid}` | Change or remove it |
+| PATCH | `/course-plans/{id}/mappings` | `{"course_outcome_id", "programme_outcome_id", "strength": 1 \| 2 \| 3 \| null}`: one cell of the matrix; null empties it |
+| GET | `/course-plans/{id}/questions` | The covered assessments with their questions and the CO of each, or null |
+| PATCH | `/course-plans/{id}/questions/{sqid}` | `{"course_outcome_id"}`: map a question to one CO; null unmaps it |
+| GET | `/course-plans/{id}/attainment` | CO attainment, for the plan and per assessment, with the number of students behind each level. `status` is `calculated`, `rule_not_set`, `no_questions` or `no_data`; the last three have no figures (null, never 0) |
+| GET | `/faculty/overview` | Over the assessments the caller is a member of: how many, sheets waiting for a person, results published, their mean percentage (null if none) |
+| GET | `/students/me/progress` | Student: percentages of their own published results, per assessment and per question, oldest first |
+
+Attainment is calculated from **published results of current answer sheets** when it is asked for, and not stored. How:
+[architecture.md](../docs/architecture.md#course-outcome-attainment). PO and PSO attainment is not calculated.
 
 ### Standalone tools (earlier milestones, nothing stored in the database)
 

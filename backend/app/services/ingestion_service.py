@@ -9,11 +9,9 @@ Pipeline:
        handwritten OCR text -- a second parser is not needed)
     -> best-effort marks extraction -> structured, faculty-reviewable result
 
-This is a stateless transform, not a persistence layer. The faculty-approved
-result is stored via the existing frontend local-assessment mechanism for
-this milestone (see knowledge_repository.py for the documented future
-integration point, per B5/B6 -- there is no live database or vector store
-behind this).
+This is a stateless transform, not a persistence layer: materials_service stores
+what the assessment workflow uses, and the older /materials endpoints keep
+theirs in knowledge_repository.
 """
 
 from __future__ import annotations

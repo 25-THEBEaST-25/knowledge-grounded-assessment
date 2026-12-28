@@ -10,6 +10,7 @@ import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { EmptyState } from "../components/ui/EmptyState";
 import { StatTile } from "../components/ui/StatTile";
 import { StudentNotices } from "../components/StudentNotices";
+import { StudentProgress } from "../components/StudentProgress";
 import { wf, type MyAssessment, type StudentNotice, type StudentResult } from "../lib/workflowApi";
 import { uploadsLabel } from "../lib/studentUploads";
 import { useAccount } from "../lib/session";
@@ -81,6 +82,7 @@ export default function StudentDashboard() {
               )}
             </CardBody>
           </Card>
+          <StudentProgress />
         </>
       )}
     </AppShell>
