@@ -44,6 +44,8 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | DOCX that unpacks to a huge size | Refused above 100 MB unpacked; its pictures are checked for size before they are decoded, and linked ones are never fetched | `services/docx_utils.py`, `services/document_worker.py` |
 | PDF or DOCX built to keep a parser busy (a 64 KB DOCX froze the API for 15 s, a 2 KB PDF rendered for over 2 minutes) | Parsed in a child process without server secrets: 30 s to read text, 120 s to render (30 s for the page view), 2 GB memory on Linux and macOS, two at a time | `services/document_sandbox.py` |
 | One slow upload blocked every other request | Uploads run in worker threads. One never waits for an upload to, or an approval of, another assessment, except that scanned material is read one file at a time | `api/assessments.py`, `api/materials.py` |
+| A script, a retry loop or a stolen session could upload files or start paid AI calls without end | One account may start 600 uploads, readings and evaluations an hour (students: 30 uploads), then 429; counted before the body is read. `HEAVY_REQUESTS_PER_HOUR`, `STUDENT_UPLOADS_PER_HOUR` | `usage_limits.py`, `tests/test_usage_limits.py` |
+| Stored answer sheets could be read by other accounts of the computer | New files are created for the server's account only (0600, folders 0700) | `services/storage.py` |
 | `Infinity` as marks made an assessment unreadable | Refused with 422; validation errors no longer echo submitted values | `api/assessments.py`, `main.py` |
 | Overlong names caused HTTP 500 | 422, or the stored file name is shortened | `submission_service.py`, `materials_service.py`, `storage.py` |
 | A NUL or half of an emoji (a lone surrogate) in any text caused HTTP 500, on the public sign-in too | Refused with 422 in every JSON body; other values that PostgreSQL refuses are answered with 422 | `schemas/request_body.py`, `main.py` |
@@ -118,8 +120,9 @@ Audit rows and reviews are never deleted or updated by the application.
   them. A stolen password works until it is changed or the account is deactivated.
 - **A script injected into the frontend could act as the signed-in user.** It cannot read the HttpOnly cookie, but it
   could send requests with it. The Content Security Policy does not restrict scripts.
-- **Rate limiting covers wrong passwords and codes only.** Uploads, membership changes and paid Gemini calls are not
-  throttled. The counters are per process and in memory. Everyone behind one address shares the address limit, so one
+- **Rate limits are per process and in memory**: a restart clears them. They cover wrong passwords and codes, and uploads,
+  readings and evaluations per account. Membership changes and reading are not limited, and there is no limit for all accounts
+  together. Everyone behind one address shares the address limit, so one
   person there can delay *new* sign-ins for as long as they keep trying wrong passwords.
   Uvicorn trusts `X-Forwarded-For` from 127.0.0.1, so programs on the server itself can avoid the limit; behind a proxy on
   another host, set `--forwarded-allow-ips`, or all users count as one address.
@@ -142,13 +145,13 @@ Audit rows and reviews are never deleted or updated by the application.
 
 ## Local file permissions
 
-Files are created readable by every account on the computer. On a shared or multi-user computer, restrict them (macOS and
+Stored answer sheets are created for the server's account only. `.env` and a SQLite database are not. On a shared or multi-user computer, restrict them (macOS and
 Linux, from the repository root):
 
 ```bash
 chmod 600 .env                    # Gemini key, database password
 chmod 600 snaptix_dev.db          # names, answers and marks
-chmod -R go-rwx storage           # uploaded answer sheets
+chmod -R go-rwx storage           # answer sheets stored before December 2026; newer ones are private already
 ls -l .env snaptix_dev.db         # expected: -rw-------
 ```
 

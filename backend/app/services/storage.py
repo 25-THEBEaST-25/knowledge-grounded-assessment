@@ -6,7 +6,7 @@ from pathlib import Path
 
 def root() -> Path:
     p = Path(os.getenv("STORAGE_DIR", "./storage")).resolve()
-    p.mkdir(parents=True, exist_ok=True)
+    p.mkdir(mode=0o700, parents=True, exist_ok=True)  # answer sheets: for this account of the computer only
     return p
 
 
@@ -43,10 +43,11 @@ def restore(rel_path: str, content: bytes) -> None:
     """Write a file, or rewrite a lost one, at its recorded path. Written to a temp file and renamed into place
     (atomic), so a failure never leaves a partial file behind."""
     full = _resolve(rel_path)
-    full.parent.mkdir(parents=True, exist_ok=True)
+    full.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = full.with_name(f"{full.name}.{uuid.uuid4().hex}.tmp")  # its own: two uploads may write the same file
     try:
-        tmp.write_bytes(content)
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+            f.write(content)
         os.replace(tmp, full)
     finally:
         tmp.unlink(missing_ok=True)
