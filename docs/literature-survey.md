@@ -122,7 +122,7 @@ For every source, **Limits** separates what the authors say from what we add ("O
 - **Limits:** our reading: the tasks were multiple-choice questions and resume ratings, not marking. The study compares
   different models; it does not measure two readings by one model.
 - **For SNAPTIX:** when two AI readings agree, that is weaker evidence than two examiners agreeing. The second reading
-  designed for SNAPTIX (issue #20) uses the same model twice. It can show that the model is unsure; it cannot show that
+  in SNAPTIX uses the same model twice. It can show that the model is unsure; it cannot show that
   the model is right.
 
 ### Rubric-based evaluation
@@ -329,8 +329,8 @@ For every source, **Limits** separates what the authors say from what we add ("O
 - **Limits:** our reading: it covers one course at one college, and its text and tables do not agree everywhere (for
   example, on which PO falls below the limit).
 - **For SNAPTIX:** supports mapping single questions to outcomes and counting the students who reach a target. It also
-  shows that the rule is a local choice, which is why SNAPTIX is designed to have faculty enter the target and cut-offs
-  and to suggest none.
+  shows that the rule is a local choice, which is why SNAPTIX has faculty enter the target and cut-offs and
+  suggests none.
 
 ## 3. Comparison table
 
@@ -402,7 +402,7 @@ colleges do not agree on the method (S18).
 | The model gives a status and quoted evidence per criterion, never a mark | S4, S5, S7 | How often the status is right |
 | Fixed rules calculate the marks from the approved rubric | S7, S12 | Whether the rule for partial credit matches faculty judgement |
 | Retrieval only from material approved for the assessment | S8, S9 | Whether retrieval improves the judgements at all |
-| Two separate readings compared by fixed rules; a difference goes to a person (issue #20) | S5, S6, S12 | How often both readings are wrong in the same way |
+| Two separate readings compared by fixed rules; a difference goes to a person | S5, S6, S12 | How often both readings are wrong in the same way |
 | A person reviews every answer, whatever the confidence | S13, S14, S15 | Whether reviewers notice wrong AI proposals |
 | Answers and passages are treated as untrusted data | S16, S17 | Resistance to injection, which has not been measured |
 | Faculty enter the attainment rule; SNAPTIX suggests no values | S18 | Each college's own policy |
