@@ -122,6 +122,7 @@ def ingest(
         document_type=result.document_type,
         rubric_criteria=rubric_out,
         sections_preview=result.sections_preview,
+        problems=result.problems,
         status="awaiting_review",
         filename=filename,
         size_bytes=len(content),
