@@ -8,13 +8,13 @@ from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import Field, field_validator
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from backend.app.api import access, accounts
 from backend.app.api.access import GRADE, MANAGE, PUBLISH, VIEW, Caller
 from backend.app.db import models as m
-from backend.app.db.session import get_db, new_session
+from backend.app.db.session import get_db, is_busy, new_session
 from backend.app.schemas.request_body import RequestBody
 from backend.app.services import materials_service as mat
 from backend.app.services import audit, content_lock, document_sandbox, instructions, read_models, replacements, review_service, storage, submission_service as subs, upload_pause
@@ -179,7 +179,8 @@ _upload_locks_guard = threading.Lock()  # only for the lookup, never while waiti
 
 @contextmanager
 def _upload_lock(kind: str, assessment_id):
-    """`kind`: "material" or "sheet". They share no duplicate check, so neither waits for the other."""
+    """`kind`: "material" or "sheet", which share no duplicate check, so neither waits for the other; or "share", for
+    copying approved material to the one-sheet tool."""
     key = (kind, _u(assessment_id))
     with _upload_locks_guard:
         lock = _upload_locks.setdefault(key, threading.Lock())
@@ -213,8 +214,23 @@ def edit_subquestion(assessment_id: str, subquestion_id: str, body: SubQuestionP
 
 @router.post("/assessments/{assessment_id}/approve")
 def approve(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
-    out = _wrap(mat.approve_assessment, db, _a(db, who, assessment_id, MANAGE), who.actor)
-    db.commit()
+    """Safe to repeat. 503: the database was busy, nothing was approved."""
+    a = _a(db, who, assessment_id, MANAGE)
+    try:
+        out, ref_texts = _wrap(mat.approve_assessment, db, a, who.actor)
+        db.commit()
+    except OperationalError as exc:
+        db.rollback()
+        if not is_busy(exc):
+            raise
+        logger.warning("Approval of %s gave up waiting for the database", assessment_id)
+        raise HTTPException(503, "Another change is being saved and took too long. Nothing was approved: approve again in a "
+                                 "moment.", headers={"Retry-After": "5"}) from None
+    try:
+        with _upload_lock("share", assessment_id):
+            mat.share_approved_material(db, a.id, ref_texts)
+    except Exception:  # the approval stands: only the older one-sheet tool lacks the newest text until the next one
+        logger.exception("Approved material of %s could not be shared with the one-sheet tool", assessment_id)
     return out
 
 
