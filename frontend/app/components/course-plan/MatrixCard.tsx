@@ -4,7 +4,7 @@ import { Card, CardBody, CardHeader } from "../ui/Card";
 import { coursePlans, type Mapping, type Plan, type Strength } from "../../lib/coursePlans";
 import type { Save } from "./shared";
 
-/** How strongly each CO supports each PO and PSO, as faculty entered it. Nothing is calculated from it. */
+/** How strongly each CO supports each PO and PSO, as faculty entered it. */
 export function MatrixCard({ plan, save, show }: { plan: Plan; save: Save; /** Show a choice before the server has answered. */ show: (m: Mapping[]) => void }) {
   const strengthOf = (co: string, po: string) => plan.mappings.find((x) => x.course_outcome_id === co && x.programme_outcome_id === po)?.strength;
   const choose = (co: string, po: string, name: string, strength: Strength | null) => void save(
@@ -56,8 +56,8 @@ export function MatrixCard({ plan, save, show }: { plan: Plan; save: Save; /** S
           </div>
         )}
         <p role="note" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
-          <b>PO and PSO attainment is not calculated.</b> How CO levels and these strengths combine is your college&apos;s decision,
-          and SNAPTIX has not been given it. The matrix is kept and shown as you entered it.
+          <b>PO and PSO attainment is calculated only by the method you choose.</b> How CO levels and these strengths combine is
+          your college&apos;s decision. The matrix is kept as you entered it.
         </p>
       </CardBody>
     </Card>

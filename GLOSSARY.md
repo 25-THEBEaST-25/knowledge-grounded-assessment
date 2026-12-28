@@ -76,7 +76,7 @@ _Avoid_: Retracting, hiding
 ### Outcomes
 
 **Course plan**:
-One faculty member's outcomes, mappings and attainment rule for one subject. It covers the **Assessments** in that subject which they own.
+One faculty member's outcomes, mappings and attainment rule for one subject in one **Term**. It covers the **Assessments** in that subject and term which they own.
 _Avoid_: Syllabus, OBE setup
 
 **Course outcome (CO)**:
@@ -98,6 +98,18 @@ _Avoid_: Default thresholds, benchmark
 **CO attainment**:
 The level a **Course outcome** reached: the share of students who met the target mark, compared with the cut-offs.
 _Avoid_: CO score, average
+
+**PO attainment**:
+The figure from 0 to 3 of a **Programme outcome**, calculated from the levels of its **Course outcomes** and their strengths by the method faculty choose.
+_Avoid_: PO score, PO level
+
+**Programme**:
+A degree programme as one faculty member entered it, to see their own **Course plans** of it together.
+_Avoid_: Department, branch, course
+
+**Term**:
+The academic year and semester of an **Assessment** or **Course plan**, as faculty write them.
+_Avoid_: Session, period
 
 ### AI evaluation
 

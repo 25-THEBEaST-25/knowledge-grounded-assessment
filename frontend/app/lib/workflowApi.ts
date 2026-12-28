@@ -76,6 +76,8 @@ export interface DocRow { id?: string; kind: string; filename: string; approved:
 export interface ContentLock { questions_shown: boolean; results_published: boolean; answered: boolean }
 export interface AssessmentDetail {
   id: string; title: string; status: string; subject: string; items: Item[]; documents: DocRow[];
+  /** null: not entered. Course plans with the same term count the assessment. */
+  academic_year: string | null; semester: string | null;
   /** What this account may do here. The server checks again on every request. */
   my_role: "owner" | "grader" | null; can_publish: boolean; can_manage: boolean;
   content_lock: ContentLock;

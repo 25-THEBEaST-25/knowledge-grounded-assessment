@@ -134,7 +134,8 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | `/faculty/workflow/[id]` | Upload materials, review/edit items, approve, manage students and graders, upload answer sheets, confirm OCR and evaluate | **Live backend** |
 | `/faculty/workflow/[id]/review/[sid]` | Per-question review: page image, extracted text and OCR correction, OCR confirmation banner, criteria, evidence, sources, confidence, accept/modify/reject, publish | **Live backend** |
 | `/faculty/course-plans` | The account's course plans; create one for a subject in which it owns an assessment | **Live backend** |
-| `/faculty/course-plans/[id]` | CO attainment with its counts, for the plan and per assessment; course outcomes, the CO of each question, the attainment rule (never prefilled), POs/PSOs and the matrix | **Live backend** |
+| `/faculty/course-plans/[id]` | CO attainment with its counts, for the plan and per assessment; PO and PSO attainment by the method faculty choose, with every sum; term and programme; course outcomes, the CO of each question, the attainment rule (never prefilled), POs/PSOs and the matrix; distribution of results, students, CSV reports | **Live backend** |
+| `/faculty/analytics` | The account's own course plans together: PO and PSO attainment of a programme, courses side by side, filters by term; add and change programmes | **Live backend** |
 | `/student/workflow` | The signed-in student's published results | **Live backend** |
 | `/student/assessments/[id]` | One assigned assessment: instructions, shown questions, upload of the student's own answer sheet | **Live backend** |
 | `/faculty/evaluate` | Standalone handwritten-evaluation tool | Standalone endpoint |
@@ -149,6 +150,7 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | `session.ts` | Sign-in and the `/auth` calls. Sends every request with `credentials: "include"` and, on writes, the session's CSRF token, kept in memory only. |
 | `workflowApi.ts` | Typed client for the live workflow API, through `session.ts`. |
 | `coursePlans.ts` | Typed client for course plans and CO attainment. Shows what the server calculated; calculates nothing again. |
+| `analytics.ts` | Typed client for programmes and the comparison of courses. |
 | `api.ts` | Client for the standalone `POST /handwritten/evaluate`. |
 | `workspace.ts` | Which assessment the standalone tool works on, kept in `sessionStorage` for this browser tab. |
 | `reviewReasons.ts`, `studentUploads.ts` | Plain words for review flags and for the state of student uploads. |
@@ -181,7 +183,8 @@ backend/app/
     assessments.py   Assessment workflow (assessments, submissions, responses, members, roster, student results)
     students.py      A student's assigned assessments, notices and own upload (/students/me)
     accounts.py      Individual accounts under /auth: login, invitations, registration, admin
-    analytics.py     Course plans, CO attainment, faculty overview, a student's progress
+    analytics.py     Course plans, attainment, distribution, reports, faculty overview, a student's progress
+    programmes.py    Programmes and their PO and PSO attainment
     access.py        Who is calling (the account's session) and what they may do with one assessment
     login_throttle.py  Limits on wrong passwords and codes
     materials.py     Standalone material ingestion   (/materials)
@@ -195,7 +198,7 @@ backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirma
                      0008 (the maximum marks a review was given out of), 0009 (notices to students, shown questions),
                      0010 (interrupted uploads), 0011 (task of each sheet),
                      0012 (replacement permissions), 0013 (interruptions from before 0010),
-                     0014 (course plans)
+                     0014 (course plans), 0015 (programmes, terms, PO/PSO method)
 backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
                      preflight.py: startup checks (scripts/start.sh), changes nothing;
                      backup.py: backup and restore of the database and the files
@@ -233,6 +236,9 @@ frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e
 | `review_service` | Append-only faculty reviews, submission roll-up, publishing |
 | `course_plans` | Course plans: outcomes, the CO-PO/PSO matrix, the attainment rule, question mapping; which assessments a plan covers |
 | `attainment` | CO attainment, the faculty overview and a student's progress, calculated from published results when asked for |
+| `programme_attainment` | PO and PSO attainment from the CO levels, for one plan and for a programme |
+| `programmes`, `terms` | A faculty member's degree programmes; the academic year and semester of plans and assessments |
+| `class_results`, `report_csv` | Distribution of published results, the students of a plan, courses side by side; the CSV reports |
 | `read_models` | JSON views over the relational trace for the review UI |
 | `student_portal` | The roster, what students see of an assessment, and a student's own upload |
 | `content_lock`, `instructions` | Shown or published questions cannot change under a student; versions and corrections of the instructions |
@@ -256,7 +262,7 @@ flowchart TB
         R6["GET /students/me/results"]
     end
     R7["api/students.py<br/>POST /students/me/assessments/{id}/submissions"]
-    R8["api/analytics.py<br/>/course-plans, /faculty/overview,<br/>/students/me/progress"]
+    R8["api/analytics.py<br/>/course-plans, /faculty/...,<br/>/students/me/progress<br/>api/programmes.py"]
 
     MAT["materials_service"]
     ING["ingestion_service"]
@@ -328,9 +334,9 @@ flowchart TB
 (`postgresql+psycopg://...`) is the target. If `DATABASE_URL` is unset, it falls back to
 `sqlite:///./snaptix_dev.db` (relative to the working directory) with a warning; this is for
 development only. Foreign keys are enforced on SQLite via `PRAGMA foreign_keys=ON` so behaviour
-matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0014`).
+matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0015`).
 
-All tables share a UUID primary key and a `created_at` timestamp. There are 32 tables:
+All tables share a UUID primary key and a `created_at` timestamp. There are 33 tables:
 
 | Group | Tables |
 | --- | --- |
@@ -341,7 +347,7 @@ All tables share a UUID primary key and a `created_at` timestamp. There are 32 t
 | Submissions | `submissions`, `student_responses` |
 | Evaluation trace | `evaluation_plans`, `evaluation_tasks`, `evaluation_results`, `evidence`, `criterion_scores` |
 | Review and results | `human_reviews`, `assessment_results` |
-| Outcomes (OBE) | `course_plans`, `course_outcomes`, `programme_outcomes`, `outcome_mappings`, `question_outcomes` |
+| Outcomes (OBE) | `programmes`, `course_plans`, `course_outcomes`, `programme_outcomes`, `outcome_mappings`, `question_outcomes` |
 | Audit | `audit_logs` |
 
 ```mermaid
@@ -374,6 +380,8 @@ erDiagram
     STUDENTS ||--o{ ASSESSMENT_STUDENTS : on_roster
     USERS ||--o{ COURSE_PLANS : owns
     SUBJECTS ||--o{ COURSE_PLANS : planned_in
+    USERS ||--o{ PROGRAMMES : enters
+    PROGRAMMES |o--o{ COURSE_PLANS : groups
     COURSE_PLANS ||--o{ COURSE_OUTCOMES : has
     COURSE_PLANS ||--o{ PROGRAMME_OUTCOMES : has
     COURSE_OUTCOMES ||--o{ OUTCOME_MAPPINGS : supports
@@ -391,15 +399,16 @@ The diagram leaves out the account tables (`sessions`, `invites`, `password_rese
 There is no separate reports table and no analytics table:
 
 - **Reports** are `assessment_results`: one row per answer sheet with its totals and whether it is published.
-- **Analytics** start from the course plan tables below. CO attainment is **calculated when somebody asks for it and never
-  stored**, so it cannot go stale when a result is published, unpublished or replaced. The schema has no column for it.
+- **Analytics** start from the course plan tables below. CO, PO and PSO attainment is **calculated when somebody asks
+  for it and never stored**, so it cannot go stale when a result is published, unpublished or replaced. The schema has no column for it.
 
-A **course plan** belongs to one faculty member and one subject. Subjects are shared by code between faculty who must not
+A **course plan** belongs to one faculty member, one subject and one term (or none). Subjects are shared by code between faculty who must not
 see or change each other's work, so two of them teaching `CN` have a plan each.
 
 | Table | Holds |
 | --- | --- |
-| `course_plans` | The subject, the owner, and the attainment rule: `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`. All four are empty until faculty enter them; SNAPTIX suggests no values |
+| `programmes` | A degree programme as one faculty member entered it: institution, department, name |
+| `course_plans` | The subject, the owner, the term (`academic_year`, `semester`), the programme, `po_method` (empty until faculty choose), and the attainment rule: `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`. All four are empty until faculty enter them; SNAPTIX suggests no values |
 | `course_outcomes` | The plan's COs: code and description |
 | `programme_outcomes` | The plan's POs and PSOs (`kind`): code and description |
 | `outcome_mappings` | How strongly a CO supports a PO or PSO: 1, 2 or 3 |
@@ -415,8 +424,8 @@ the same number starts unmapped.
 
 ### Course-outcome attainment
 
-`services/attainment.py` answers `GET /course-plans/{id}/attainment`. A plan **covers** the assessments of its subject that its
-owner owns at that moment, so the end of an ownership takes the assessment out at once. For each CO:
+`services/attainment.py` answers `GET /course-plans/{id}/attainment`. A plan **covers** the assessments of its subject and its
+term that its owner owns at that moment (no term matches no term), so the end of an ownership takes the assessment out at once. For each CO:
 
 1. **Which marks:** published results of each student's current answer sheet, with the final marks and maxima as they were
    published. A replaced sheet never counts, nor the earlier of two sheets that an old version let faculty publish.
@@ -433,6 +442,25 @@ published result there is a status saying so and no figure, never level 0. Unmap
 
 The number of queries is the same for any size of class (`review_service.published_results`).
 
+### Programme-outcome attainment, distribution and reports
+
+Formulas, a worked example and the limits are in [obe-attainment.md](obe-attainment.md). All routes are for faculty accounts:
+
+| Route | Answers |
+| --- | --- |
+| `PATCH /course-plans/{id}/term`, `/programme`, `/method` | Sets the term, the programme (one of the owner's), the PO/PSO method; `null` clears |
+| `PATCH /assessments/{id}/term` | Sets the term of an assessment (owner) |
+| `GET /course-plans/{id}/programme-attainment` | Each PO and PSO with its value, its COs, levels, strengths and products, and the COs left out |
+| `GET`, `POST /programmes`; `PATCH`, `DELETE /programmes/{id}` | The caller's programmes. One with course plans cannot be deleted (409) |
+| `GET /programmes/{id}/attainment` | For each PO and PSO code the mean over the caller's plans; `academic_year` and `semester` filter |
+| `GET /course-plans/{id}/distribution`, `GET /assessments/{id}/distribution` | Published results in ten bands, mean, median, lowest, highest, and the mean of each question. The second is for graders too |
+| `GET /course-plans/{id}/students` | Each student with a published result, and the COs they reached; sorted and paged; the plan's owner only |
+| `GET /course-plans/{id}/export/{report}` | CSV: `co-attainment`, `po-attainment` or `student-performance`. Recorded in the audit log |
+| `GET /faculty/course-comparison` | The caller's plans side by side; filtered and paged |
+
+The comparison and the programme read each plan in turn, so their number of queries grows with the plans shown, not with the
+size of the classes. The comparison calculates only the plans of its page.
+
 ### Integrity rules enforced by the schema
 
 | Rule | Mechanism |
@@ -441,7 +469,8 @@ The number of queries is the same for any size of class (`review_service.publish
 | One response per subquestion per submission | `UNIQUE (submission_id, subquestion_id)` |
 | Duplicate uploads are idempotent | `UNIQUE (assessment_id, kind, sha256)` on `documents`; `UNIQUE (assessment_id, student_id, file_sha256)` on `submissions` |
 | A graded rubric cannot be deleted from under its scores | `ON DELETE RESTRICT` from `evidence` and `criterion_scores` to `rubric_criteria`; the service returns HTTP 409 instead of failing |
-| One course plan per faculty member and subject | `UNIQUE (subject_id, owner_user_id)` on `course_plans` |
+| One course plan per faculty member, subject and term | `UNIQUE (subject_id, owner_user_id, term_key)` on `course_plans`. `term_key` is the year and semester without regard to case and spaces, and empty for no term: NULLs would all be different |
+| A plan is only in a programme of its own owner, and a programme with plans cannot be deleted | Foreign key `(programme_id, owner_user_id)` to `programmes (id, owner_user_id)`, `ON DELETE RESTRICT` |
 | The attainment rule is entered whole or not at all, and in order | `CHECK` on `course_plans`: all four empty, or 0 < target <= 100 and 0 < level 1 < level 2 < level 3 <= 100 |
 | An outcome code is used once in a plan, whatever its case | `UNIQUE (plan_id, code_key)` on `course_outcomes` and on `programme_outcomes` (POs and PSOs together) |
 | Programme outcomes are PO or PSO; a mapping has strength 1, 2 or 3 and exists once | `CHECK` on `kind` and on `strength`; `UNIQUE (course_outcome_id, programme_outcome_id)` |
@@ -665,7 +694,7 @@ retrieval `UNAVAILABLE` at once.
 | Timeout | `GEMINI_TIMEOUT_MS` (default 60,000 ms) per request |
 | Retry | Up to `GEMINI_MAX_RETRIES` (default 2, clamped to 0–5) extra attempts with 1 s, 2 s, ... backoff, only for 429, 500, 502, 503, 504, timeouts and network errors. Permanent errors (bad key, malformed request, invalid model) are never retried. |
 | Errors | Provider failures become `GeminiUnavailableError` with a safe message; raw provider errors and stack traces are not returned to clients |
-| Output | `_extract_json` pulls the JSON object out of the response text |
+| Output | `_extract_json` pulls the JSON object out of the response text. If the answer tries to instruct the AI, the whole response must be the JSON |
 
 **Use in the workflow** (`text_evaluator.build_prompt`): the prompt contains the question, the
 approved model answer, the rubric criteria (code, description, expected concepts), the retrieved
@@ -711,8 +740,8 @@ For each response, `evaluate_response` runs the workflow of `evaluation_graph.py
 7. Calls `_finalize`: deterministic scoring, confidence assessment and the submission roll-up.
 
 In the words of the design, the question agent is step 3, the retrieval agent is `rag_service`, the semantic agent is the
-Gemini text evaluator and the consensus judge is step 6. They are ordinary functions called in order, not autonomous
-agents. Only the semantic agent judges the answer; the retrieval agent uses a model too, but only for the embeddings that find
+Gemini text evaluator and the consensus judge is step 6. They are steps of one LangGraph workflow
+([ai-workflow.md](ai-workflow.md)), not autonomous agents. Only the semantic agent judges the answer; the retrieval agent uses a model too, but only for the embeddings that find
 passages. **Two readings by one model are not two independent examiners**: they show
 where the model does not agree with itself, not whether it is right. `SECOND_READING_ENABLED=false` returns to one reading
 without a judge. The rules and their limits are in
@@ -927,8 +956,8 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
   ends the runs under way: their sheets are released at the next start and must be processed or evaluated again by a person.
 - **Local file storage only**; there is no object-storage adapter.
 - **Rubrics are not versioned**; a rubric used for grading cannot be replaced (409).
-- **No PO or PSO attainment.** CO attainment is calculated; the CO-PO/PSO matrix is only kept and shown as entered
-  ([§15.1](#151-po-and-pso-attainment-not-decided)).
+- **Direct attainment of one faculty member's courses only**: no surveys, and no programme across several faculty members
+  ([§15.1](#151-attainment-across-faculty-members-not-decided)).
 - **No automated tests against live Gemini, Qdrant or PaddleOCR**; tests use fakes. They run on
   SQLite, and in CI many also on PostgreSQL; the CI `migrations` job runs the migrations against real PostgreSQL.
 
@@ -938,23 +967,18 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
 
 > Everything in this section is **planned** or waits for a decision. None of it is implemented.
 
-### 15.1 PO and PSO attainment (not decided)
+### 15.1 Attainment across faculty members (not decided)
 
-How CO levels and mapping strengths combine into PO and PSO attainment, and whether indirect measures such as surveys count,
-is the college's policy. Nobody has decided it, so SNAPTIX does not calculate it. Once decided, it needs no new marks: the
-matrix (`outcome_mappings`) and the CO levels ([§4](#course-outcome-attainment)) are there.
+PO and PSO attainment covers the course plans of one faculty member, because nobody sees another's plan. A figure for a whole
+programme needs a role that may read all its plans, such as a programme coordinator, and a decision on who gives it. Whether
+indirect measures such as surveys count, and with what weight, is the college's policy and not decided either.
 
-### 15.2 LangGraph
-
-The evaluation of one answer is a LangGraph workflow since this version: [ai-workflow.md](ai-workflow.md). The stages before
-and after it (reading a sheet, a person's confirmation, decision and publication) stay ordinary transactions on purpose.
-
-### 15.3 More evaluators (planned)
+### 15.2 More evaluators (planned)
 
 MATH, CODE and MCQ answers have no evaluator: a person marks them. The workflow records such tasks as `NOT_IMPLEMENTED`, so a new
 evaluator with the output of `text_evaluator` can take their place.
 
-### 15.4 Other planned improvements
+### 15.3 Other planned improvements
 
 - Institutional SSO and multi-factor sign-in.
 - `assessment_id` on `audit_logs`, rubric versioning, and a durable job queue.

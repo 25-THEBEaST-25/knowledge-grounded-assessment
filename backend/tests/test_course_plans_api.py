@@ -110,10 +110,11 @@ def test_a_new_plan_is_empty_and_has_no_rule(client):
     listed = alice.get("/course-plans").json()["subjects_without_plan"]
     assert [(s["code"], s["name"]) for s in listed] == [("CN", "Subject CN")]
     plan = new_plan(alice)
-    assert plan == {"id": plan["id"], "subject": listed[0], "rule": None, "outcomes": [], "programme_outcomes": [], "mappings": []}
+    assert plan == {"id": plan["id"], "subject": listed[0], "academic_year": None, "semester": None, "programme_id": None, "po_method": None,
+                    "left_out": [], "rule": None, "outcomes": [], "programme_outcomes": [], "mappings": []}
     assert alice.get(f"/course-plans/{plan['id']}").json() == plan
     assert alice.get("/course-plans").json() == {
-        "plans": [{"id": plan["id"], "subject": listed[0], "outcomes": 0, "rule_set": False}], "subjects_without_plan": []}
+        "plans": [{"id": plan["id"], "subject": listed[0], "academic_year": None, "semester": None, "outcomes": 0, "rule_set": False}], "subjects_without_plan": []}
 
 
 def test_a_plan_needs_a_subject_the_caller_owns_an_assessment_in_and_exists_once(w):

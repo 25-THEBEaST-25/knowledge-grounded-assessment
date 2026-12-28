@@ -159,8 +159,8 @@ Only published results of current sheets count. The figures are calculated whene
 unpublishing a result removes it at once. Every level is shown with its number of students. Questions without a CO are listed,
 not guessed, and missing data is shown as missing, not as level 0.
 
-**PO and PSO attainment is not calculated.** The matrix is shown as entered. How to combine it with the CO levels is the
-college's decision, and nobody has made it yet.
+**PO and PSO attainment** is calculated from the matrix and the CO levels by one of two common formulas. Which one applies is the
+college's decision: faculty choose it, and until then nothing is calculated ([formulas and example](obe-attainment.md)).
 
 Two simpler views use the same marks. Faculty see, over all assessments they own or grade, how many sheets wait for a person,
 how many results are published and their mean percentage. Students see their own percentage per assessment and per question, with no comparison with others.
@@ -208,7 +208,7 @@ is the combination: confirmed text, evidence per criterion, marks from fixed rul
 - **The AI does not see the page.** It gets the extracted text, so layout, sketches and crossed-out words can be lost.
 - **A missed question marker** leaves an answer inside the one before it. The sheet is flagged, but a person has to sort it out.
 - **A rubric cannot be replaced** once it was used for marking.
-- **No PO or PSO attainment**, and no indirect measures such as surveys.
+- **Attainment is direct only**, without surveys, and covers one faculty member's own courses.
 
 **What can go wrong**
 

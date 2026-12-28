@@ -17,7 +17,7 @@ from backend.app.db import models as m
 from backend.app.db.session import get_db, is_busy, new_session
 from backend.app.schemas.request_body import RequestBody
 from backend.app.services import materials_service as mat
-from backend.app.services import audit, content_lock, document_sandbox, instructions, read_models, replacements, review_service, storage, submission_service as subs, upload_pause
+from backend.app.services import audit, content_lock, document_sandbox, instructions, read_models, replacements, review_service, storage, submission_service as subs, terms, upload_pause
 from backend.app.services import student_notices as notices
 from backend.app.services import student_portal as portal
 from backend.app.services.answer_sheet import extension
@@ -137,7 +137,7 @@ def list_assessments(db: Session = Depends(get_db), who: Caller = Depends(access
         q = q.filter(m.Assessment.id.in_(list(roles)))
     out = []
     for a in q:
-        item = {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name}
+        item = {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name, **terms.of(a)}
         if a.id in roles:
             item["my_role"] = roles[a.id].role
             item["can_publish"] = access.allows(roles[a.id], PUBLISH)
@@ -150,7 +150,7 @@ def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Calle
     a = _a(db, who, assessment_id, VIEW)
     member = access.membership(db, who, a.id)
     lock = content_lock.current(db, a.id)
-    return {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name,
+    return {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name, **terms.of(a),
             # what this caller may do, so the page can hide what the server would refuse (the server still checks)
             "my_role": member.role if member else None,
             "can_publish": access.allows(member, PUBLISH),
@@ -168,6 +168,23 @@ def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Calle
             "documents": [{"id": str(d.id), "kind": d.kind, "filename": d.filename, "approved": d.approved,
                            "version": d.version, "index_status": d.index_status}
                           for d in db.query(m.Document).filter_by(assessment_id=a.id)]}
+
+
+class TermIn(RequestBody):
+    """Both are required; null: none."""
+    academic_year: Optional[str]
+    semester: Optional[str]
+
+
+@router.patch("/assessments/{assessment_id}/term")
+def set_term(assessment_id: str, body: TermIn, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    """The owner's; it decides which course plans cover the assessment."""
+    try:
+        a = terms.set_of_assessment(db, _a(db, who, assessment_id, MANAGE), who.actor, body.academic_year, body.semester)
+    except terms.TermError as exc:
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return terms.of(a)
 
 
 # Uploads run in worker threads, so reading a slow document does not block other requests. Uploads of one kind to one

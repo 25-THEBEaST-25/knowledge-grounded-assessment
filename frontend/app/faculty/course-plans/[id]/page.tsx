@@ -8,15 +8,20 @@ import { Loader2, X } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { SessionBar } from "../../../components/SessionBar";
 import { AttainmentCard } from "../../../components/course-plan/AttainmentCard";
+import { DistributionCard, ReportsCard, StudentsCard } from "../../../components/course-plan/ClassCards";
 import { MatrixCard } from "../../../components/course-plan/MatrixCard";
 import { CourseOutcomesCard, ProgrammeOutcomesCard } from "../../../components/course-plan/OutcomesCard";
+import { ProgrammeAttainmentCard } from "../../../components/course-plan/ProgrammeAttainmentCard";
 import { QuestionsCard } from "../../../components/course-plan/QuestionsCard";
 import { RuleCard } from "../../../components/course-plan/RuleCard";
 import { ConfirmButton, type Save } from "../../../components/course-plan/shared";
-import { coursePlans, type Attainment, type Plan, type Questions } from "../../../lib/coursePlans";
+import { TermCard } from "../../../components/course-plan/TermCard";
+import { analytics, type Programme } from "../../../lib/analytics";
+import { coursePlans, termText, type Attainment, type Plan, type ProgrammeAttainment, type Questions } from "../../../lib/coursePlans";
 import { WorkflowError } from "../../../lib/workflowApi";
 
-interface Shown { plan: Plan; questions: Questions; attainment: Attainment }
+/** `version` counts the readings, so that the cards that read figures of their own read them again. */
+interface Shown { plan: Plan; questions: Questions; attainment: Attainment; programme: ProgrammeAttainment; programmes: Programme[]; version: number }
 
 export default function CoursePlanPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -34,9 +39,10 @@ export default function CoursePlanPage({ params }: { params: Promise<{ id: strin
   const load = useCallback(async () => {
     const mine = ++reading.current;
     try {
-      const [plan, questions, attainment] = await Promise.all([coursePlans.get(id), coursePlans.questions(id), coursePlans.attainment(id)]);
+      const [plan, questions, attainment, programme, programmes] = await Promise.all([
+        coursePlans.get(id), coursePlans.questions(id), coursePlans.attainment(id), coursePlans.programmeAttainment(id), analytics.programmes()]);
       if (mine !== reading.current || waiting.current) return;
-      setShown({ plan, questions, attainment });
+      setShown({ plan, questions, attainment, programme, programmes, version: mine });
       setLoadError("");
     } catch (e) {
       if (mine !== reading.current) return;
@@ -76,7 +82,7 @@ export default function CoursePlanPage({ params }: { params: Promise<{ id: strin
   const plan = shown?.plan;
   return (
     <AppShell role="faculty" title={plan ? `${plan.subject.code} ${plan.subject.name}` : "Course plan"}
-      subtitle={plan ? "Course plan: outcomes, the questions that assess them, and CO attainment." : ""}
+      subtitle={plan ? `${termText(plan)}. Course plan: outcomes, the questions that assess them, and attainment.` : ""}
       action={<Link href="/faculty/course-plans" className="text-sm font-medium text-indigo-700 hover:underline">← All course plans</Link>}>
       <SessionBar role="faculty" />
       {loadError && <p role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{loadError}</p>}
@@ -85,11 +91,17 @@ export default function CoursePlanPage({ params }: { params: Promise<{ id: strin
       {shown && plan && (
         <div className="pb-20">
           <AttainmentCard attainment={shown.attainment} />
+          <ProgrammeAttainmentCard plan={plan} attainment={shown.programme} save={save}
+            show={(po_method) => setShown((s) => s && { ...s, plan: { ...s.plan, po_method } })} />
+          <TermCard plan={plan} programmes={shown.programmes} save={save} />
           <CourseOutcomesCard plan={plan} save={save} />
           <QuestionsCard plan={plan} questions={shown.questions} save={save} show={(questions) => setShown((s) => s && { ...s, questions })} />
           <div id="rule"><RuleCard plan={plan} save={save} /></div>
           <ProgrammeOutcomesCard plan={plan} save={save} />
           <MatrixCard plan={plan} save={save} show={(mappings) => setShown((s) => s && { ...s, plan: { ...s.plan, mappings } })} />
+          <DistributionCard planId={plan.id} version={shown.version} assessments={shown.questions.assessments} />
+          <StudentsCard planId={plan.id} version={shown.version} />
+          <ReportsCard planId={plan.id} />
           <ConfirmButton label="Delete this course plan" title={`Delete the course plan for ${plan.subject.code}?`} confirm="Delete the plan"
             onConfirm={() => void remove()}>
             <p>Its outcomes, matrix, attainment rule and the mapping of its questions are deleted. This cannot be undone.</p>
