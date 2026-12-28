@@ -276,8 +276,8 @@ For every source, **Limits** separates what the authors say from what we add ("O
 - **Limits:** the authors note that the result may be restricted to the Greek context. Our reading: each teacher judged
   one exercise.
 - **For SNAPTIX:** a mandatory human review is necessary but may not catch every error, and students marked too low are
-  the ones at risk. Showing the criteria, the quoted evidence and the page image gives the reviewer something to check
-  other than a number. Whether that is enough has not been tested.
+  the ones at risk. Showing the criteria, the quoted evidence and the page image gives the person who decides something
+  to check other than a number. Whether that is enough has not been tested.
 
 ### Prompt injection
 
@@ -417,7 +417,7 @@ Among these 18 sources we did not find one that describes, for handwritten unive
 - faculty confirm the text read from the page before it is evaluated,
 - the model only judges the approved criteria and quotes its evidence, and fixed rules calculate the marks,
 - a person decides the final marks of every answer before a student sees a result, and
-- each step is recorded, so that a mark can be traced back to the answer, the evidence and the reviewer.
+- each step is recorded, so that a mark can be traced back to the answer, the evidence and the person who decided it.
 
 SNAPTIX is a working prototype of such a workflow. Its contribution is one of **engineering and process**: putting known
 parts together so that the AI's role is limited and visible and faculty stay responsible. It is not a new grading model,

@@ -53,8 +53,9 @@ _Avoid_: Closed uploads, freeze
 ### Marks and results
 
 **AI proposal**:
-The marks the AI suggests for an answer it has judged. It never counts until a person accepts it.
-_Avoid_: AI marks, AI score
+The marks the AI suggests for an answer it has judged. It never counts until a person accepts it. Where space is short, pages
+and documents may say "AI marks".
+_Avoid_: AI score
 
 **Final marks**:
 The marks a person decided for an answer.

@@ -68,7 +68,7 @@ def _evidence_view(e: m.Evidence, code: str, raw: Dict, answer: str) -> Dict:
 
 
 def _readings_view(plan, results: List[m.EvaluationResult], answer: str) -> List[Dict]:
-    """Both separate readings of the current text, for the reviewer to compare. Empty if it was read once, or not since the
+    """Both separate readings of the current text, for the person who decides to compare. Empty if it was read once, or not since the
     text was corrected. From the validated output, so a reading that judged a criterion twice shows both."""
     if plan is None or plan.status != "DONE":
         return []

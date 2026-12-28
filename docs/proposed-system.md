@@ -124,8 +124,8 @@ The four parts are called agents, but they are ordinary steps in a fixed order. 
 allows partial credit. Anything else earns nothing, and `UNCERTAIN` is also flagged. The total cannot exceed the question's
 maximum.
 
-**If they differ on any criterion**, there are no AI marks. The judge does not average the readings or pick one. The reviewer
-sees both side by side, with the criteria that differ, and decides. The proposal cannot be accepted, because there is none.
+**If they differ on any criterion**, there are no AI marks. The judge does not average the readings or pick one. The person who
+decides the marks sees both side by side, with the criteria that differ. The proposal cannot be accepted, because there is none.
 
 **If either reading fails**, the evaluation of that answer fails: no marks, and it can be evaluated again.
 
@@ -178,11 +178,11 @@ File names without a path are in `backend/app/services/`.
 | **The arithmetic is repeatable and can be checked.** The same statuses and rubric always give the same marks, within the maxima | Code: `assessment_engine.py`. Reason: a model asked for scores favoured some numbers (S5), and judging rubric items with calculated scores has been studied (S7) | That the statuses are right |
 | **An unsure AI is visible.** If two readings differ, a person sees both and no marks are suggested | Code: `consensus_judge.py`. Reason: models can disagree with themselves (S5) | That agreement means correct: a model can agree with itself and still be far from the examiner (S4) |
 | **No result reaches a student before a person has decided every answer** | Code: `review_service.publish_result`. In two products we compared, checking the AI is left to the instructor ([limitation 2](existing-systems.md#limitations-the-existing-systems-share)) | That the person looks closely. Teachers "anchor strongly" on a mark they are shown (S15) |
-| **A proposed mark can be traced and questioned.** The reviewer sees status, quote, reasoning and sources per criterion, beside the scan | Code: `read_models.response_view`, `text_evaluator.quote_in_answer` | That the AI's written reasoning explains how it really decided. The page labels it as generated |
+| **A proposed mark can be traced and questioned.** The person who decides sees status, quote, reasoning and sources per criterion, beside the scan | Code: `read_models.response_view`, `text_evaluator.quote_in_answer` | That the AI's written reasoning explains how it really decided. The page labels it as generated |
 | **Decisions leave a history.** Reviews are added, never overwritten, and a published result cannot be changed silently | Code: `review_service.record_review`, `unpublish_result`; `audit.py` | Protection from somebody with direct access to the database |
 | **The AI is given the course's own material**, limited to what was approved for this assessment | Code: `rag_service.py`. Reason: retrieval raised accuracy in one small study, though agreement stayed low (S9) | That retrieval improves marking here: this is untested |
 | **Failures are not turned into marks.** A failed evaluation, an unsupported kind of answer or a disagreement gives an empty proposal, never 0 | Code: `orchestrator._finalize`, `review_service.response_marks` | That every doubt leaves the marks empty: one criterion the AI calls `UNCERTAIN` earns 0 in the proposal, and is flagged |
-| **Students get more than a total:** marks and rubric criteria per question, and the reviewer's comment | Code: `my_results` in `backend/app/api/assessments.py` | That every answer has a comment: one is required only when marks are changed or rejected |
+| **Students get more than a total:** marks and rubric criteria per question, and the comment of the person who decided | Code: `my_results` in `backend/app/api/assessments.py` | That every answer has a comment: one is required only when marks are changed or rejected |
 | **Attainment comes from the marks that were published**, without copying them into another tool | Code: `attainment.py`. None of the marking products' pages we read describes CO attainment ([limitation 5](existing-systems.md#limitations-the-existing-systems-share)) | PO or PSO attainment. At least one other product offers CO and PO attainment (vendor claim) |
 | **The college keeps its own attainment policy** | Code: `course_plans.set_rule`. Reason: two ways of calculating gave different results for one course, and there was "no common ground" on the method (S18) | Whether the chosen rule is a good one |
 

@@ -20,7 +20,7 @@ def differing_criteria(readings: Sequence[Sequence[EvidenceItem]]) -> List[str]:
 
 def agreed_evidence(readings: Sequence[Sequence[EvidenceItem]]) -> List[EvidenceItem]:
     """For readings that agree: each criterion once, from the reading that was less sure. The status, and so the marks,
-    are the same in all of them; only the confidence shown to the reviewer depends on this."""
+    are the same in all of them; only the confidence shown to the person who decides depends on this."""
     least_sure: Dict[str, EvidenceItem] = {}
     for item in (i for reading in readings for i in reading):
         if item.code not in least_sure or item.confidence < least_sure[item.code].confidence:
