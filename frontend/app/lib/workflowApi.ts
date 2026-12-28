@@ -29,6 +29,13 @@ export async function authedFetch(path: string, init: RequestInit = {}): Promise
 
 export const NOT_SIGNED_IN = "Not signed in, or your session has ended: sign in again.";
 
+/** FastAPI's list of what is wrong with a request, as text: "criteria 2, max marks: Input should be greater than 0". */
+function invalidFields(errors: { loc: (string | number)[]; msg: string }[]): string {
+  const field = (loc: (string | number)[]) => loc.slice(1) // without "body"
+    .map((part) => (typeof part === "number" ? ` ${part + 1}` : `, ${part.replaceAll("_", " ")}`)).join("").slice(2);
+  return `Please check the form. ${errors.map((e) => `${field(e.loc) || "form"}: ${e.msg}`).join("; ")}.`;
+}
+
 /** A JSON request. Used here and by coursePlans.ts. */
 export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await authedFetch(path, init);
@@ -37,7 +44,7 @@ export async function call<T>(path: string, init: RequestInit = {}): Promise<T> 
     try {
       const body = await res.json();
       detail = typeof body.detail === "string" ? body.detail
-        : Array.isArray(body.detail) ? "Please check the form: some fields are missing or not valid." : JSON.stringify(body.detail);
+        : Array.isArray(body.detail) ? invalidFields(body.detail) : JSON.stringify(body.detail);
     } catch {
       /* non-JSON error body */
     }

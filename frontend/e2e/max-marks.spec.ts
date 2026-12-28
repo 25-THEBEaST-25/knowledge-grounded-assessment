@@ -44,3 +44,16 @@ test("lowering the maximum of a marked question needs a reason and a new review 
   await expect(student.getByText("Final: 4/5")).toBeVisible();
   expect(await auditActions(request, id)).toContain("subquestion.max_marks_changed");
 });
+
+test("a question that cannot be saved says which field is wrong and why", async ({ page, request }) => {
+  await signInFaculty(page, "Dr. Max");
+  const { id } = await approvedAssessment(request);
+  await page.goto(`/faculty/workflow/${id}`);
+  const question = page.locator("details").filter({ hasText: "Q1a" });
+  await question.locator("summary").click();
+  await question.getByLabel("Criterion 2 marks").fill("0");
+  await question.getByLabel("Criterion 3 description").fill("x");
+  await question.getByRole("button", { name: "Save (requires re-approval)" }).click();
+  await expect(question).toContainText("criteria 2, max marks: Input should be greater than 0");
+  await expect(question).toContainText("criteria 3, description: String should have at least 3 characters");
+});
