@@ -102,8 +102,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0013 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0014 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -143,6 +143,9 @@ NULL. Downgrading drops these records.
 
 `0012` adds the empty table `replacement_permissions`. Existing sheets are not linked to each other. Downgrading drops the
 table; which sheet replaced which is then only in the audit log.
+
+`0014` adds five empty tables for course plans (outcomes, their mappings and the attainment rule). No existing value changes.
+Downgrading drops them, with everything faculty entered in their plans.
 
 After upgrading, run `python -m backend.app.cli check-results` (read-only) too. It lists students with more than one published
 result in an assessment, which earlier versions allowed (the owner unpublishes the ones that do not count, with a reason), and
