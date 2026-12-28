@@ -155,7 +155,8 @@ backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirma
                      0005 (account ids on audit rows and reviews), 0006 (no AI marks when an evaluation failed), 0007 (student access and roster),
                      0008 (the maximum marks a review was given out of), 0009 (notices to students, shown questions),
                      0010 (interrupted uploads), 0011 (task of each sheet),
-                     0012 (replacement permissions), 0013 (interruptions from before 0010)
+                     0012 (replacement permissions), 0013 (interruptions from before 0010),
+                     0014 (course plans)
 backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
                      preflight.py: startup checks (scripts/start.sh), changes nothing
 scripts/             start.sh / stop.sh (both servers, background), demo.sh, demo_env.sh
@@ -249,18 +250,20 @@ flowchart TB
 (`postgresql+psycopg://...`) is the target. If `DATABASE_URL` is unset, it falls back to
 `sqlite:///./snaptix_dev.db` (relative to the working directory) with a warning; this is for
 development only. Foreign keys are enforced on SQLite via `PRAGMA foreign_keys=ON` so behaviour
-matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0005`).
+matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0014`).
 
-All tables share a UUID primary key and a `created_at` timestamp. There are 24 tables:
+All tables share a UUID primary key and a `created_at` timestamp. There are 32 tables:
 
 | Group | Tables |
 | --- | --- |
 | People and subjects | `users`, `students`, `subjects` |
 | Accounts | `sessions`, `invites`, `password_resets` (used by `/auth/*`); `assessment_members` (owners and graders, checked by `api/access.py`) |
+| Students of an assessment | `assessment_students` (the roster), `replacement_permissions`, `student_notices` |
 | Assessment setup | `assessments`, `documents`, `questions`, `subquestions`, `model_answers`, `rubrics`, `rubric_criteria` |
 | Submissions | `submissions`, `student_responses` |
 | Evaluation trace | `evaluation_plans`, `evaluation_tasks`, `evaluation_results`, `evidence`, `criterion_scores` |
 | Review and results | `human_reviews`, `assessment_results` |
+| Outcomes (OBE) | `course_plans`, `course_outcomes`, `programme_outcomes`, `outcome_mappings`, `question_outcomes` |
 | Audit | `audit_logs` |
 
 ```mermaid
@@ -286,7 +289,52 @@ erDiagram
     EVIDENCE |o--o{ CRITERION_SCORES : justifies
     STUDENT_RESPONSES ||--o{ HUMAN_REVIEWS : reviewed_in
     SUBMISSIONS ||--o| ASSESSMENT_RESULTS : totals
+    USERS |o--o| STUDENTS : signs_in_as
+    USERS ||--o{ ASSESSMENT_MEMBERS : works_as
+    ASSESSMENTS ||--o{ ASSESSMENT_MEMBERS : has
+    ASSESSMENTS ||--o{ ASSESSMENT_STUDENTS : assigned_to
+    STUDENTS ||--o{ ASSESSMENT_STUDENTS : on_roster
+    USERS ||--o{ COURSE_PLANS : owns
+    SUBJECTS ||--o{ COURSE_PLANS : planned_in
+    COURSE_PLANS ||--o{ COURSE_OUTCOMES : has
+    COURSE_PLANS ||--o{ PROGRAMME_OUTCOMES : has
+    COURSE_OUTCOMES ||--o{ OUTCOME_MAPPINGS : supports
+    PROGRAMME_OUTCOMES ||--o{ OUTCOME_MAPPINGS : supported_by
+    COURSE_PLANS ||--o{ QUESTION_OUTCOMES : maps
+    SUBQUESTIONS ||--o{ QUESTION_OUTCOMES : assesses
+    COURSE_OUTCOMES ||--o{ QUESTION_OUTCOMES : assessed_by
 ```
+
+The diagram leaves out the account tables (`sessions`, `invites`, `password_resets`), `student_notices`,
+`replacement_permissions` and `audit_logs`.
+
+### Results and analytics
+
+There is no separate reports table and no analytics table:
+
+- **Reports** are `assessment_results`: one row per answer sheet with its totals and whether it is published.
+- **Analytics** start from the course plan tables below. CO attainment is to be **calculated when somebody asks for it and
+  never stored**, so it cannot go stale when a result is published, unpublished or replaced. The schema has no column for it.
+  The calculation itself is not part of the schema and is not built yet ([§15.1](#151-advanced-obe-analytics-planned)).
+
+A **course plan** belongs to one faculty member and one subject. Subjects are shared by code between faculty who must not
+see or change each other's work, so two of them teaching `CN` have a plan each.
+
+| Table | Holds |
+| --- | --- |
+| `course_plans` | The subject, the owner, and the attainment rule: `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`. All four are empty until faculty enter them; SNAPTIX suggests no values |
+| `course_outcomes` | The plan's COs: code and description |
+| `programme_outcomes` | The plan's POs and PSOs (`kind`): code and description |
+| `outcome_mappings` | How strongly a CO supports a PO or PSO: 1, 2 or 3 |
+| `question_outcomes` | The one CO a question assesses in a plan |
+
+`code_key` beside each outcome's `code` is the code without regard to case, width or surrounding spaces, as `roll_key` is for
+roll numbers. The model sets it whenever `code` is set.
+
+**When material is uploaded again**, `materials_service` changes the existing subquestion rows and never replaces them, so a
+question keeps its mapping when its text, maximum, model answer or rubric changes, and a question the new paper leaves out
+stays with its mapping. If a subquestion row is ever deleted, the database deletes its mappings with it; a new question under
+the same number starts unmapped.
 
 ### Integrity rules enforced by the schema
 
@@ -296,8 +344,18 @@ erDiagram
 | One response per subquestion per submission | `UNIQUE (submission_id, subquestion_id)` |
 | Duplicate uploads are idempotent | `UNIQUE (assessment_id, kind, sha256)` on `documents`; `UNIQUE (assessment_id, student_id, file_sha256)` on `submissions` |
 | A graded rubric cannot be deleted from under its scores | `ON DELETE RESTRICT` from `evidence` and `criterion_scores` to `rubric_criteria`; the service returns HTTP 409 instead of failing |
+| One course plan per faculty member and subject | `UNIQUE (subject_id, owner_user_id)` on `course_plans` |
+| The attainment rule is entered whole or not at all, and in order | `CHECK` on `course_plans`: all four empty, or 0 < target <= 100 and 0 < level 1 < level 2 < level 3 <= 100 |
+| An outcome code is used once in a plan, whatever its case | `UNIQUE (plan_id, code_key)` on `course_outcomes` and on `programme_outcomes` (POs and PSOs together) |
+| Programme outcomes are PO or PSO; a mapping has strength 1, 2 or 3 and exists once | `CHECK` on `kind` and on `strength`; `UNIQUE (course_outcome_id, programme_outcome_id)` |
+| A question has at most one CO in a plan, and it is one of that plan's | `UNIQUE (subquestion_id, plan_id)`; foreign key `(course_outcome_id, plan_id)` to `course_outcomes (id, plan_id)` |
+| No mapping outlives its question, outcome or plan | `ON DELETE CASCADE` on all of them |
+| An account or subject with a course plan cannot be deleted | `ON DELETE RESTRICT` from `course_plans` |
 | AI results are never overwritten by review | `human_reviews` is append-only; the latest review defines the final marks |
 | Every state change is attributable | `audit_logs` row written in the same transaction |
+
+The schema does not enforce that both sides of an `outcome_mappings` row belong to the same plan, nor that a mapped
+question belongs to an assessment of the plan's subject which its owner owns: the code that writes these rows must check it.
 
 `audit_logs` has no `assessment_id` column. `GET /assessments/{id}/audit` scopes rows by resolving the
 assessment's current entities; see the technical-debt notes in
@@ -756,12 +814,12 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
 
 ### 15.1 Advanced OBE analytics (planned)
 
-Outcome-Based Education analytics would map rubric criteria and questions to Course Outcomes (COs)
+Outcome-Based Education analytics would map questions to Course Outcomes (COs)
 and Programme Outcomes (POs), then compute attainment from **published, faculty-final** marks.
 
 Likely extension points in the current design:
 
-- New tables for COs, POs and criterion→CO / CO→PO mappings, linked to `subjects` and `rubric_criteria`.
+- The tables exist (course plans, [§4](#4-database-layer-and-important-entities)); nothing reads or writes them yet.
 - An analytics service that reads only `assessment_results` with `published = true`, plus `criterion_scores`
   and `human_reviews`, so analytics never consume unreviewed AI proposals.
 - Replacing the demo-data dashboards (`repository.ts`) with API calls; the repository layer was designed
