@@ -1,24 +1,15 @@
-"""Question-wise segmentation of OCR'd answer-sheet text.
+"""Question-wise segmentation of OCR'd answer-sheet text. Which numbers start an answer is decided in ``question_numbers``.
 
-Pure, deterministic and dependency-free so it can be unit-tested without
-PaddleOCR or an LLM. Detects question markers such as::
-
-    Q1 / Q.1 / Q 1 / Q1) / Q1: / Question 1 / Ques 1 / Que 1
-    Ans 1 / Answer 1 / Ans. 1 / A1 / A.1
-    1. / 1) / (1) / 1:      (numbered lines with separator)
-    Q1(a) / Q1(A) / Q1a / 1(a) / 1(A) / 1a.  -> sub-questions (e.g. "Q1a")
-    Q1(i) / 1(iv)                             -> roman numeral sub-questions
-
-OCR noise is tolerated: ``Ql``/``QI`` are read as ``Q1``, ``O`` as ``0``
-inside a number, and a leading ``0.1``/``0 1`` (a mis-read ``Q.1``) is
-recognised.
+Pure, deterministic and dependency-free so it can be unit-tested without PaddleOCR or an LLM.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Iterable, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+from backend.app.services import question_numbers
 
 _NUM = r"(?P<num>[0-9OoIl]{1,3})"
 # sub-question: "(a)" / "(iv)" / "(A)" anywhere after number, or a bare letter
@@ -26,19 +17,8 @@ _NUM = r"(?P<num>[0-9OoIl]{1,3})"
 _SUB = r"(?:\s*\((?P<sub>[a-hA-H]|[ivxIVX]{1,4})\)|(?P<sub2>[a-hA-H])(?=\s*[\.\):\-–—]|$))?"
 _SEP = r"\s*[\.\):\-–—]?\s*"
 
-_PATTERNS = [
-    # Q1, Q.1, Q 1, Q1), Q1:, Q1(a), Question 1, Ques 1, Que 1, Qn 1
-    re.compile(rf"^\s*(?:Q|Que|Ques|Question|Qn|Qu)\s*\.?\s*{_NUM}{_SUB}{_SEP}(?P<rest>.*)$", re.I),
-    # Ans 1, Answer 1, Ans. 1, A1 (A1 requires a separator to avoid words like "Aim")
-    re.compile(rf"^\s*(?:Ans|Answer|Ans\.)\s*\.?\s*{_NUM}{_SUB}{_SEP}(?P<rest>.*)$", re.I),
-    re.compile(rf"^\s*A\s*\.?\s*{_NUM}{_SUB}\s*[\.\):\-–—]\s*(?P<rest>.*)$", re.I),
-    # 1. / 1) / (1) / 1: / 1(a) / 1(A) at start of line
-    re.compile(rf"^\s*\(?{_NUM}{_SUB}\)?\s*[\.\):\-–—]\s*(?P<rest>.*)$"),
-    # 1(a) / 1 (b) at start of line: parenthesised sub-part acts as separator
-    re.compile(rf"^\s*\(?{_NUM}\)?\s*\((?P<sub>[a-hA-H]|[ivxIVX]{{1,4}})\)\s*[\.\):\-–—]?\s*(?P<rest>.*)$"),
-    # OCR mis-read of "Q.1" as "0.1" / "0 1" / "O.1" at line start
-    re.compile(rf"^\s*[0Oo]\s*[\.\s]\s*(?P<num>[1-9][0-9]?){_SUB}{_SEP}(?P<rest>.*)$"),
-]
+# Plausible, never a confident match: below the review threshold (policy.review_threshold).
+DOUBTFUL_MAPPING_CONFIDENCE = 0.5
 
 _DIGIT_FIX = str.maketrans({"O": "0", "o": "0", "I": "1", "l": "1"})
 
@@ -70,6 +50,9 @@ class Segment:
 class SegmentationResult:
     segments: List[Segment] = field(default_factory=list)
     unassigned_preamble: str = ""
+    # Every accepted marker as (line index, question id), in reading order. Segments of one question are merged below;
+    # these still say where each piece starts.
+    markers: List[Tuple[int, str]] = field(default_factory=list)
 
     @property
     def question_ids(self) -> List[str]:
@@ -91,7 +74,7 @@ def normalize_question_id(raw: str, sub: Optional[str] = None) -> str:
     # If already a number/sub directly passed
     if sub is not None or stripped.isdigit():
         num = stripped.translate(_DIGIT_FIX)
-        num = str(int(num)) if num.isdigit() else num
+        num = str(int(num)) if num.isdecimal() and len(num) < 10 else num
         qid = f"Q{num}"
         if sub:
             qid += sub.lower()
@@ -130,23 +113,9 @@ normalise_question_id = normalize_question_id
 
 
 def match_marker(line: str):
-    """Return ``(question_id, rest_of_line)`` if ``line`` starts with a marker."""
-    stripped = line.strip()
-    if not stripped:
-        return None
-    for pattern in _PATTERNS:
-        m = pattern.match(stripped)
-        if not m:
-            continue
-        num = m.group("num")
-        # reject numbers that are all letters (e.g. "Ol") unless a Q prefix
-        fixed = num.translate(_DIGIT_FIX)
-        if not fixed.isdigit() or int(fixed) == 0 or int(fixed) > 500:
-            continue
-        groups = m.groupdict()
-        sub = groups.get("sub") or groups.get("sub2")
-        return normalize_question_id(fixed, sub), m.group("rest").strip()
-    return None
+    """Return ``(question_id, rest_of_line)`` if ``line``, looked at alone, starts with a marker."""
+    number = question_numbers.read(line)
+    return (normalize_question_id(str(number.num), number.part), number.rest) if number else None
 
 
 def segment_answers(
@@ -155,6 +124,8 @@ def segment_answers(
 ) -> SegmentationResult:
     """Split OCR text into per-question segments.
 
+    - Which lines start an answer is decided by ``question_numbers``. A segment whose start or end is in doubt gets
+      ``mapping_confidence`` ``DOUBTFUL_MAPPING_CONFIDENCE``.
     - Text before the first marker is kept as ``unassigned_preamble`` and also
       prepended to the first segment.
     - If no markers are found the whole text becomes one segment with ``detected=True``.
@@ -164,99 +135,46 @@ def segment_answers(
       question is evaluated (and scored 0 / flagged) rather than skipped.
     """
     lines = text.splitlines()
-    result = SegmentationResult()
-
-    normalized_expected = (
-        [normalize_question_id(qid) for qid in expected_question_ids]
-        if expected_question_ids
-        else None
-    )
-
-    current: Optional[Segment] = None
-    preamble: List[str] = []
-    buffers: List[List[str]] = []
+    expected = normalized_ids(expected_question_ids)
+    decision = question_numbers.decide([lines], expected)
+    return build_segments(lines, decision.markers[0], decision.replaced[0], decision.doubtful, expected)
 
 
-    for idx, raw in enumerate(lines):
-        marker = match_marker(raw)
-
-        # If the caller supplied expected question IDs, ignore markers
-        # that do not belong to that set. This prevents OCR noise such
-        # as "2.30PM" or unrelated numbered fragments becoming Q2.
-        if marker and normalized_expected:
-            marker_qid = marker[0].lower()
-            expected_ids = {qid.lower() for qid in normalized_expected}
-            if marker_qid not in expected_ids:
-                marker = None
-
-        if marker:
-            qid, rest = marker
-            if current is not None:
-                current.end_line = idx - 1
-            current = Segment(
-                question_id=qid,
-                text="",
-                start_line=idx,
-                end_line=idx,
-                marker_line=raw.strip(),
-                detected=True,
-            )
-            result.segments.append(current)
-            buffers.append([rest] if rest else [])
-        elif current is None:
-            preamble.append(raw)
-        else:
-            buffers[-1].append(raw)
+def normalized_ids(question_ids: Optional[Sequence[str]]) -> Optional[List[str]]:
+    return [normalize_question_id(qid) for qid in question_ids] if question_ids else None
 
 
-    if current is not None:
-        current.end_line = len(lines) - 1
-
-    for seg, buf in zip(result.segments, buffers):
-        seg.text = "\n".join(l for l in buf if l.strip()).strip()
-
-    result.unassigned_preamble = "\n".join(l for l in preamble if l.strip()).strip()
+def build_segments(lines: Sequence[str], markers: Sequence[Tuple[int, str, str]], replaced: Dict[int, str],
+                   doubtful: Set[str], expected: Optional[List[str]], unmarked: Optional[str] = None) -> SegmentationResult:
+    """The segments of one page, as `question_numbers.Decision` describes it. `unmarked`: the question that a page without
+    any marker goes to; default: the first one expected."""
+    result = SegmentationResult(markers=[(at, qid) for at, qid, _ in markers])
+    first = markers[0][0] if markers else len(lines)
+    result.unassigned_preamble = "\n".join(line for line in lines[:first] if line.strip()).strip()
+    ends = [at for at, _, _ in markers[1:]] + [len(lines)]
+    for (at, qid, rest), end in zip(markers, ends):
+        body = [rest] + [replaced.get(i, lines[i]) for i in range(at + 1, end)]
+        result.segments.append(Segment(
+            question_id=qid, text="\n".join(line for line in body if line.strip()).strip(), start_line=at, end_line=end - 1,
+            marker_line=lines[at].strip(), mapping_confidence=DOUBTFUL_MAPPING_CONFIDENCE if qid in doubtful else 1.0))
 
     if not result.segments:
-        # No markers detected in text
         if result.unassigned_preamble:
-            qid = normalized_expected[0] if normalized_expected else "Q1"
-            result.segments.append(
-                Segment(
-                    question_id=qid,
-                    text=result.unassigned_preamble,
-                    start_line=0,
-                    end_line=max(0, len(lines) - 1),
-                    detected=True,
-                    mapping_confidence=0.5,
-                )
-            )
+            result.segments.append(Segment(
+                question_id=unmarked or (expected[0] if expected else "Q1"), text=result.unassigned_preamble, start_line=0,
+                end_line=max(0, len(lines) - 1), mapping_confidence=DOUBTFUL_MAPPING_CONFIDENCE))
             result.unassigned_preamble = ""
     elif result.unassigned_preamble:
-        first = result.segments[0]
-        first.text = (result.unassigned_preamble + "\n" + first.text).strip()
+        result.segments[0].text = (result.unassigned_preamble + "\n" + result.segments[0].text).strip()
 
     # merge duplicate ids (e.g. answer continued later on the page)
     result.segments = _merge_duplicates(result.segments)
-
-    if normalized_expected:
+    if expected:
         present = {s.question_id.lower() for s in result.segments}
-        for qid in normalized_expected:
-            if qid.lower() not in present:
-                result.segments.append(
-                    Segment(
-                        question_id=qid,
-                        text="",
-                        start_line=-1,
-                        end_line=-1,
-                        detected=False,
-                        mapping_confidence=0.0,
-                    )
-                )
-                present.add(qid.lower())
-        order = {q.lower(): i for i, q in enumerate(normalized_expected)}
+        result.segments += [Segment(question_id=qid, text="", start_line=-1, end_line=-1, detected=False, mapping_confidence=0.0)
+                            for qid in dict.fromkeys(expected) if qid.lower() not in present]
+        order = {q.lower(): i for i, q in enumerate(expected)}
         result.segments.sort(key=lambda s: order.get(s.question_id.lower(), len(order)))
-
     return result
 
 

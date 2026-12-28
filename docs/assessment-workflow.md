@@ -163,6 +163,11 @@ Implemented in `submission_service.process_submission`, using `ocr_service` (Pad
 | `EARLIER_ANSWER_KEPT` | Another reading found no text for an answer that was already stored | — |
 | `SHEET_READS_DIFFERENTLY` | Another reading differs from the stored answer that was kept | — |
 
+**Numbers inside an answer.** "2." may start answer 2, or be the second point of a list. That is decided for the whole sheet
+(`question_numbers.py`): on a sheet that writes "Q1", a bare "2." is text. Where it stays unclear, the answers around it get
+`mapping_confidence` 0.5 and are flagged `UNCERTAIN_QUESTION_MAPPING`. No text is lost: a line that starts no answer stays in the
+answer it stands in. A page without any number goes on with the answer before it.
+
 **Missing question markers.** Answers are split at markers such as `Q1(b)`. If a marker is not read (faint
 ink, an OCR error, or a student who left it out), that answer's text stays inside the answer before it and the
 subquestion is reported `ANSWER_NOT_FOUND`. The extracted text cannot show whether the student skipped the

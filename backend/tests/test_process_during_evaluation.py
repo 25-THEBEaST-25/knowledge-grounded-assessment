@@ -350,7 +350,7 @@ def test_unexpected_processing_crash_marks_failed_and_retry_works(env, monkeypat
     def boom(*a, **kw):
         raise RuntimeError("segmenter bug")
     with monkeypatch.context() as patched:
-        patched.setattr(answer_mapping, "segment_answers", boom)  # the segmenter processing runs
+        patched.setattr(answer_mapping, "build_segments", boom)  # the segmenter processing runs
         _process(sid, **params)
 
     view = _view(env, sid)
