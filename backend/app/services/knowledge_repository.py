@@ -93,6 +93,7 @@ class AcademicKnowledgeRepository(Protocol):
 
 
 import re
+import threading
 import uuid
 
 
@@ -101,41 +102,49 @@ def _tokenize(text: str) -> set[str]:
 
 
 class InMemoryKnowledgeRepository:
-    """Thread-safe in-memory knowledge repository implementing AcademicKnowledgeRepository."""
+    """In-memory AcademicKnowledgeRepository. Threads may share it: answers are evaluated in parallel, and each adds its
+    question's material while others search."""
 
     def __init__(self) -> None:
         self._storage: dict[str, KnowledgeObject] = {}
+        self._lock = threading.Lock()
+
+    def _all(self) -> List[KnowledgeObject]:
+        """As they are now: a dict that another thread adds to cannot be gone through."""
+        with self._lock:
+            return list(self._storage.values())
 
     def ingest(self, obj: KnowledgeObject) -> str:
         """Store a new KnowledgeObject with auto-versioning; returns its id."""
         norm_qid = obj.metadata.question_id.strip().upper()
-        # Find existing versions
-        existing = [
-            ko for ko in self._storage.values()
-            if ko.metadata.assessment_id == obj.metadata.assessment_id
-            and ko.metadata.question_id.strip().upper() == norm_qid
-            and ko.metadata.document_type == obj.metadata.document_type
-        ]
-        if existing:
-            highest_version = max(ko.metadata.version for ko in existing)
-            obj.metadata.version = highest_version + 1
-        else:
-            if obj.metadata.version <= 0:
-                obj.metadata.version = 1
+        with self._lock:  # two at once would get the same version
+            existing = [
+                ko for ko in self._storage.values()
+                if ko.metadata.assessment_id == obj.metadata.assessment_id
+                and ko.metadata.question_id.strip().upper() == norm_qid
+                and ko.metadata.document_type == obj.metadata.document_type
+            ]
+            if existing:
+                highest_version = max(ko.metadata.version for ko in existing)
+                obj.metadata.version = highest_version + 1
+            else:
+                if obj.metadata.version <= 0:
+                    obj.metadata.version = 1
 
-        knowledge_id = f"kn-{uuid.uuid4().hex[:8]}"
-        self._storage[knowledge_id] = obj
-        return knowledge_id
+            knowledge_id = f"kn-{uuid.uuid4().hex[:8]}"
+            self._storage[knowledge_id] = obj
+            return knowledge_id
 
     def update(self, knowledge_id: str, obj: KnowledgeObject) -> None:
         """Update an existing knowledge entry or create next version."""
-        if knowledge_id not in self._storage:
-            raise KeyError(f"Knowledge object '{knowledge_id}' not found.")
-        old = self._storage[knowledge_id]
-        if old.metadata.approval_status == "approved":
-            # Immutable approved objects: increment version
-            obj.metadata.version = old.metadata.version + 1
-        self._storage[knowledge_id] = obj
+        with self._lock:
+            if knowledge_id not in self._storage:
+                raise KeyError(f"Knowledge object '{knowledge_id}' not found.")
+            old = self._storage[knowledge_id]
+            if old.metadata.approval_status == "approved":
+                # Immutable approved objects: increment version
+                obj.metadata.version = old.metadata.version + 1
+            self._storage[knowledge_id] = obj
 
     def retrieve_by_question(
         self, assessment_id: str, question_id: str, *, approved_only: bool = True
@@ -143,7 +152,7 @@ class InMemoryKnowledgeRepository:
         """Exact assessment + question match, latest version."""
         norm_qid = question_id.strip().upper()
         candidates = [
-            ko for ko in self._storage.values()
+            ko for ko in self._all()
             if ko.metadata.assessment_id == assessment_id
             and ko.metadata.question_id.strip().upper() == norm_qid
             and (not approved_only or ko.metadata.approval_status == "approved")
@@ -157,7 +166,7 @@ class InMemoryKnowledgeRepository:
     def retrieve_by_assessment(self, assessment_id: str) -> List[KnowledgeObject]:
         """All knowledge objects scoped to an assessment."""
         return [
-            ko for ko in self._storage.values()
+            ko for ko in self._all()
             if ko.metadata.assessment_id == assessment_id
             and ko.metadata.approval_status != "archived"
         ]
@@ -176,7 +185,7 @@ class InMemoryKnowledgeRepository:
             return []
 
         candidates = [
-            ko for ko in self._storage.values()
+            ko for ko in self._all()
             if ko.metadata.approval_status != "archived"
             and (subject is None or ko.metadata.subject.lower() == subject.lower())
             and (assessment_id is None or ko.metadata.assessment_id == assessment_id)
@@ -198,7 +207,7 @@ class InMemoryKnowledgeRepository:
     def version_history(self, assessment_id: str, question_id: str) -> List[KnowledgeObject]:
         norm_qid = question_id.strip().upper()
         matches = [
-            ko for ko in self._storage.values()
+            ko for ko in self._all()
             if ko.metadata.assessment_id == assessment_id
             and ko.metadata.question_id.strip().upper() == norm_qid
         ]
