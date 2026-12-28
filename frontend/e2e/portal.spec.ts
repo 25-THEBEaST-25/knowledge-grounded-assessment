@@ -9,7 +9,7 @@ test("each role sees only its own menu, with no sample data", async ({ page, bro
   await signInFaculty(page, "Dr. Portal");
   await page.goto("/faculty");
   await expect(page).toHaveURL(/\/faculty\/workflow$/);
-  await expect(nav(page).getByRole("link")).toHaveText(["Assessments", "Single-answer check", "Account"]);
+  await expect(nav(page).getByRole("link")).toHaveText(["Assessments", "Course plans", "Single-answer check", "Account"]);
   await expect(page.getByTestId("sidebar-account")).toContainText("Dr. Portal");
   await expect(page.getByText("Dr. Rajesh Kumar")).toHaveCount(0); // the old prototype persona
   await expect(page.getByText("Demo data")).toHaveCount(0);

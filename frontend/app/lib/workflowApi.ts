@@ -29,13 +29,15 @@ export async function authedFetch(path: string, init: RequestInit = {}): Promise
 
 export const NOT_SIGNED_IN = "Not signed in, or your session has ended: sign in again.";
 
-async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** A JSON request. Used here and by coursePlans.ts. */
+export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await authedFetch(path, init);
   if (!res.ok) {
     let detail = "";
     try {
       const body = await res.json();
-      detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+      detail = typeof body.detail === "string" ? body.detail
+        : Array.isArray(body.detail) ? "Please check the form: some fields are missing or not valid." : JSON.stringify(body.detail);
     } catch {
       /* non-JSON error body */
     }
@@ -48,7 +50,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-const json = (body: unknown): RequestInit => ({
+export const json = (body: unknown): RequestInit => ({
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
@@ -181,7 +183,7 @@ export interface StudentNotice {
   details: { from?: string; to?: string; requested?: boolean; replacement_withdrawn?: boolean; submitted?: boolean; deadline?: string | null; moved?: boolean; deadline_moves?: boolean };
 }
 
-const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
+export const patch = (body: unknown): RequestInit => ({ ...json(body), method: "PATCH" });
 
 export const wf = {
   list: () => call<AssessmentRow[]>("/assessments"),
