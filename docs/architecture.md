@@ -7,6 +7,7 @@ rather than built, it is labelled **planned** and kept in [§15](#15-future-arch
 Related documents:
 
 - [README.md](../README.md) — project overview, setup and scope.
+- [architecture/](../architecture/README.md) — the diagram of the whole system: source, SVG, PNG for a report.
 - [docs/assessment-workflow.md](assessment-workflow.md) — the 12-step assessment workflow in operational detail.
 - [backend/README.md](../backend/README.md) — backend setup, configuration and testing.
 
@@ -36,7 +37,8 @@ Related documents:
 
 SNAPTIX is a two-tier web application: a Next.js frontend and a FastAPI backend. The backend owns
 all persistent state (PostgreSQL), file bytes (local storage adapter) and vectors (Qdrant), and it
-is the only component that talks to external AI services (Gemini) and the OCR engine (PaddleOCR).
+is the only component that talks to external AI services (Gemini) and the OCR engine (PaddleOCR). If a mail server is
+configured, it also sends invitation and reset codes.
 
 The guiding design rule is **"AI proposes evidence, rules calculate marks, faculty decide"**:
 
@@ -44,17 +46,40 @@ The guiding design rule is **"AI proposes evidence, rules calculate marks, facul
 - A deterministic Python engine converts those statuses into marks using the faculty-approved rubric.
 - No mark reaches a student until a faculty member has reviewed every answer and published the result.
 
+### The whole system
+
+[![SNAPTIX system architecture: pages, routers, services, evaluation steps, stores and the five decisions of a person](../architecture/system-architecture.png)](../architecture/system-architecture.svg)
+
+Source: [system-architecture.mmd](../architecture/system-architecture.mmd). An arrow means "calls", "passes its result to" or
+"stores in". An arrow that starts at a frame stands for the services in it that use PostgreSQL. Yellow boxes are pages where a
+person must decide; nothing passes these points by itself:
+
+| Decision | Who | What waits for it |
+| --- | --- | --- |
+| 1. Approve questions, model answers, rubrics and references | Owner | Indexing in Qdrant and accepting answer sheets |
+| 2. Correct the text that was read and confirm it (on the review page, or confirm on the assessment page) | Owner or grader | Evaluation |
+| 3. Accept, modify or reject the marks of every answer | Owner or grader | Publishing |
+| 4. Publish the result | Owner, or a grader allowed to publish | The student seeing marks; course-outcome attainment |
+| 5. Enter outcomes, question mapping and attainment rule | Owner of the course plan | Any attainment level |
+
+"Cannot be judged" covers an answer that was not found, a missing approved rubric or model answer, a type without an AI
+evaluator (calculations, code, drawings, multiple choice) and a failed reading. The figure leaves out helper modules
+([§3.2](#32-workflow-services)), the optional mail server and `read_models`.
+
+### Overview
+
 ```mermaid
 flowchart LR
     subgraph Browser
-        FP["Faculty portal<br/>/faculty/workflow"]
-        SP["Student portal<br/>/student/workflow"]
+        FP["Faculty pages<br/>/faculty/workflow, /faculty/course-plans"]
+        SP["Student pages<br/>/student, /student/workflow"]
+        AP["Account pages<br/>/login, /account, /admin"]
     end
 
     subgraph Backend["FastAPI backend (backend/app)"]
-        API["API routers<br/>assessments, analytics, materials,<br/>handwritten, evaluation"]
+        API["API routers<br/>assessments, students, analytics, accounts,<br/>materials, handwritten, evaluation"]
         AUTH["access.py, accounts.py<br/>account sessions, memberships"]
-        SVC["Services<br/>materials, submission, orchestrator,<br/>text_evaluator, consensus_judge,<br/>assessment_engine,<br/>review, rag, audit"]
+        SVC["Services<br/>materials, submission, student_portal,<br/>orchestrator, rag, text_evaluator,<br/>consensus_judge, assessment_engine,<br/>review, course_plans, attainment, audit"]
         OCR["ocr_service<br/>PaddleOCR, lazy-loaded"]
         STO["storage.py<br/>local file adapter"]
     end
@@ -65,7 +90,8 @@ flowchart LR
     GEM["Google Gemini API<br/>generation + embeddings"]
 
     FP -- "HTTPS JSON / multipart<br/>session cookie + CSRF token" --> API
-    SP -- "session cookie" --> API
+    SP -- "session cookie + CSRF token" --> API
+    AP -- "session cookie + CSRF token" --> API
     API --> AUTH
     API --> SVC
     SVC --> OCR
@@ -78,12 +104,13 @@ flowchart LR
 
 ### Two evaluation paths
 
-The repository contains two evaluation paths. Only the first is the supported assessment workflow.
+The repository contains two evaluation paths. Only the first is the supported assessment workflow. Both need an account;
+accounts are under `/auth/*`.
 
 | Path | Entry points | Persistence | Status |
 | --- | --- | --- | --- |
-| **Assessment workflow** | `/assessments/*`, `/submissions/*`, `/responses/*`, `/students/me/results` | PostgreSQL + Qdrant + `STORAGE_DIR` | Supported; the 12-step workflow |
-| **Standalone tools** (earlier milestones) | `/handwritten/*`, `/evaluation/*`, `/materials/*` | None server-side (in-memory only) | Retained; faculty-key protected |
+| **Assessment workflow** | `/assessments/*`, `/submissions/*`, `/responses/*`, `/students/me/*`, `/course-plans/*`, `/faculty/overview` | PostgreSQL + Qdrant + `STORAGE_DIR` | Supported; the 12-step workflow |
+| **Standalone tools** (earlier milestones) | `/handwritten/*`, `/evaluation/*`, `/materials/*` | In process memory only; approving material also writes an audit row | Retained; faculty account needed |
 
 The standalone tools pre-date the database-backed workflow. They are documented in
 [§9.3](#93-standalone-evaluation-endpoints) so that nothing in the codebase is unexplained, but
@@ -103,13 +130,15 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | `/` | Sign in, or go to the signed-in account's portal | **Live backend** |
 | `/roadmap` | Implemented vs. planned features | Static |
 | `/login`, `/register`, `/reset-password`, `/account`, `/admin` | Sign-in, registration from an invitation, password reset, the account, administration | **Live backend** |
-| `/faculty/workflow` | List the account's assessments and create one | **Live backend** |
-| `/faculty/workflow/[id]` | Upload materials, review/edit items, approve, upload answer sheets, confirm OCR and evaluate | **Live backend** |
+| `/faculty/workflow` | Faculty home: overview cards, the account's assessments, create one | **Live backend** |
+| `/faculty/workflow/[id]` | Upload materials, review/edit items, approve, manage students and graders, upload answer sheets, confirm OCR and evaluate | **Live backend** |
 | `/faculty/workflow/[id]/review/[sid]` | Per-question review: page image, extracted text and OCR correction, OCR confirmation banner, criteria, evidence, sources, confidence, accept/modify/reject, publish | **Live backend** |
+| `/faculty/course-plans`, `/faculty/course-plans/[id]` | Course plans: outcomes, the CO-PO/PSO matrix, the attainment rule, question mapping, CO attainment | **Live backend** |
 | `/student/workflow` | The signed-in student's published results | **Live backend** |
+| `/student/assessments/[id]` | One assigned assessment: instructions, shown questions, upload of the student's own answer sheet | **Live backend** |
 | `/faculty/evaluate` | Standalone handwritten-evaluation tool | Standalone endpoint |
 | `/faculty` | Redirects to `/faculty/workflow` | — |
-| `/student` | The signed-in student's dashboard of published results | **Live backend** |
+| `/student` | The signed-in student's dashboard: assigned assessments, notices, published results and progress | **Live backend** |
 | `/dashboard` | Redirects to `/` | — |
 
 ### 2.2 Library layer (`frontend/app/lib`)
@@ -118,10 +147,12 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | --- | --- |
 | `session.ts` | Sign-in and the `/auth` calls. Sends every request with `credentials: "include"` and, on writes, the session's CSRF token, kept in memory only. |
 | `workflowApi.ts` | Typed client for the live workflow API, through `session.ts`. |
-| `api.ts` | Client for the standalone `/handwritten/*` endpoint. |
+| `api.ts` | Client for the standalone `POST /handwritten/evaluate`. |
+| `workspace.ts` | Which assessment the standalone tool works on, kept in `sessionStorage` for this browser tab. |
+| `reviewReasons.ts`, `studentUploads.ts` | Plain words for review flags and for the state of student uploads. |
 
-Shared UI lives in `frontend/app/components` (`AppShell`, `AppSidebar`, `ConnectionBar`,
-`BackendStatus`, `HandwrittenEvaluation`, and the `ui/` kit).
+Shared UI lives in `frontend/app/components` (`AppShell`, `AppSidebar`, `SessionBar`,
+`StudentsCard`, `TeamCard`, `ReadingsTable`, `HandwrittenEvaluation` and others, and the `ui/` kit).
 
 The backend base URL comes from `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`).
 
@@ -139,9 +170,14 @@ test suite sets `SNAPTIX_SKIP_DOTENV=1` so a developer's real keys are never use
 
 ```
 backend/app/
-  main.py            App factory: .env loading, CORS, router registration, / and /health
+  main.py            The app: .env loading, middleware, router registration, release of interrupted runs at startup,
+                     / , /health and /health/ready
+  http_limits.py     Middleware: body size limit, session check before the body is read, security headers
+  origins.py         The allowed origins (CORS_ORIGINS)
+  cli.py             Command line, e.g. create-admin
   api/               HTTP layer: request parsing, auth dependencies, error -> status mapping
-    assessments.py   Assessment workflow (assessments, submissions, responses, student results)
+    assessments.py   Assessment workflow (assessments, submissions, responses, members, roster, student results)
+    students.py      A student's assigned assessments, notices and own upload (/students/me)
     accounts.py      Individual accounts under /auth: login, invitations, registration, admin
     analytics.py     Course plans, CO attainment, faculty overview, a student's progress
     access.py        Who is calling (the account's session) and what they may do with one assessment
@@ -159,9 +195,12 @@ backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirma
                      0012 (replacement permissions), 0013 (interruptions from before 0010),
                      0014 (course plans)
 backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
-                     preflight.py: startup checks (scripts/start.sh), changes nothing
+                     preflight.py: startup checks (scripts/start.sh), changes nothing;
+                     backup.py: backup and restore of the database and the files
+backend/benchmarks/  Handwriting benchmark (docs/handwriting-validation.md)
+deploy/              Containers for one server: Caddy, frontend, backend, PostgreSQL, Qdrant
 scripts/             start.sh / stop.sh (both servers, background), demo.sh, demo_env.sh
-backend/tests/       Backend tests (fakes for Gemini, OCR, embeddings; SQLite)
+backend/tests/       Backend tests (fakes for Gemini, OCR, embeddings; SQLite, some also on PostgreSQL)
 frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e_server.py)
 ```
 
@@ -173,6 +212,7 @@ frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e
 | `ingestion_service` | Text extraction from PDF (pypdf), DOCX (python-docx), TXT, and images via OCR; marks extraction |
 | `submission_service` | Answer-sheet upload validation, OCR and segmentation into `student_responses`, OCR text correction, OCR confirmation, evaluation driver |
 | `ocr_service` | PaddleOCR wrapper: lazy engine load, preprocessing, reading-order sorting, result cache |
+| `answer_mapping` | Joins the answers of a sheet across its pages, with OCR and mapping confidence |
 | `segmentation_service` | Deterministic question-marker detection (`Q1`, `Q.1`, `Question 1`, `1(a)`, OCR misreads) |
 | `pipeline_service` | Per-question OCR evidence (confidence, bounding box); also the standalone handwritten pipeline |
 | `pdf_utils` | Render PDF pages to PNG (pypdfium2) |
@@ -188,8 +228,16 @@ frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e
 | `course_plans` | Course plans: outcomes, the CO-PO/PSO matrix, the attainment rule, question mapping; which assessments a plan covers |
 | `attainment` | CO attainment, the faculty overview and a student's progress, calculated from published results when asked for |
 | `read_models` | JSON views over the relational trace for the review UI |
+| `student_portal` | The roster, what students see of an assessment, and a student's own upload |
+| `content_lock`, `instructions` | Shown or published questions cannot change under a student; versions and corrections of the instructions |
+| `replacements`, `upload_pause`, `student_notices` | Permission for a second answer sheet; time given back when uploads were interrupted; what students are told |
+| `sessions`, `passwords`, `invitations`, `mailer` | Accounts: login sessions, Argon2id, invitation and reset codes, optional email |
+| `visible_text` | Whether a text shows anything to a reader (an empty model answer does not count) |
 | `audit` | Append-only audit rows and per-assessment audit queries |
 | `storage` | Local file storage under `STORAGE_DIR`, with path-traversal protection |
+
+`orchestrator_service`, `evaluators/`, `rubric_scoring_service`, `retrieval_service` and `knowledge_repository` belong to the
+[standalone endpoints](#93-standalone-evaluation-endpoints).
 
 ```mermaid
 flowchart TB
@@ -201,12 +249,19 @@ flowchart TB
         R5["POST /responses/{id}/review<br/>POST /submissions/{id}/publish"]
         R6["GET /students/me/results"]
     end
+    R7["api/students.py<br/>POST /students/me/assessments/{id}/submissions"]
+    R8["api/analytics.py<br/>/course-plans, /faculty/overview,<br/>/students/me/progress"]
 
     MAT["materials_service"]
     ING["ingestion_service"]
     SUB["submission_service"]
     OCR["ocr_service"]
+    MAP["answer_mapping"]
     SEG["segmentation_service"]
+    POR["student_portal"]
+    CP["course_plans"]
+    ATT["attainment"]
+    RM["read_models"]
     ORC["orchestrator"]
     RAG["rag_service"]
     TXE["text_evaluator"]
@@ -226,7 +281,10 @@ flowchart TB
     R3 --> SUB
     SUB --> STO
     SUB --> OCR
-    SUB --> SEG
+    SUB --> MAP
+    MAP --> SEG
+    MAT --> SEG
+    ING --> OCR
     R4 --> SUB
     SUB --> ORC
     ORC --> RAG
@@ -239,6 +297,17 @@ flowchart TB
     ORC --> REV
     R5 --> REV
     R6 --> REV
+    R6 --> RM
+    RM --> REV
+    R7 --> POR
+    POR --> SUB
+    R7 --> SUB
+    R8 --> CP
+    R8 --> ATT
+    ATT --> CP
+    ATT --> REV
+    SUB --> REV
+    CP --> AUD
     MAT --> AUD
     SUB --> AUD
     ORC --> AUD
@@ -373,7 +442,7 @@ The number of queries is the same for any size of class (`review_service.publish
 | No mapping outlives its question, outcome or plan | `ON DELETE CASCADE` on all of them |
 | An account or subject with a course plan cannot be deleted | `ON DELETE RESTRICT` from `course_plans` |
 | AI results are never overwritten by review | `human_reviews` is append-only; the latest review defines the final marks |
-| Every state change is attributable | `audit_logs` row written in the same transaction |
+| Changes of material, answers, marks, results and rights are attributable | `audit_logs` row written in the same transaction (the short-lived claims `PROCESSING` and `EVALUATING` are not logged) |
 
 The schema does not enforce that both sides of an `outcome_mappings` row belong to the same plan, nor that a mapped
 question belongs to an assessment of the plan's subject which its owner owns: `services/course_plans.py` checks both. It takes
@@ -391,7 +460,7 @@ assessment's current entities; see the technical-debt notes in
 
 | Status | Set by | Meaning |
 | --- | --- | --- |
-| `DRAFT` | Creation; any new upload or edit | Materials need (re-)approval |
+| `DRAFT` | Creation; any upload or edit that changes something (not the same file again, nor an unchanged save) | Materials need (re-)approval |
 | `MATERIALS_APPROVED` | `approve_assessment` | Answer sheets may be uploaded |
 
 `OPEN` and `CLOSED` are declared in the model comment but not used by any code path.
@@ -403,12 +472,16 @@ stateDiagram-v2
     [*] --> UPLOADED: answer sheet uploaded
     UPLOADED --> PROCESSING: process
     PROCESSING --> NEEDS_REVIEW: OCR and mapping done
-    PROCESSING --> FAILED: OCR unavailable, invalid image, missing file, unexpected error or restart recovery
+    PROCESSING --> FAILED: OCR unavailable, unreadable or missing file, approval withdrawn, unexpected error or restart recovery
     FAILED --> PROCESSING: retry
-    NEEDS_REVIEW --> PROCESSING: process with force (refused once any answer is reviewed)
+    NEEDS_REVIEW --> PROCESSING: process with force (refused once any answer is reviewed), or to read missing answers
     NEEDS_REVIEW --> EVALUATING: faculty confirms OCR, then evaluate
     EVALUATING --> NEEDS_REVIEW: run ends (every answer done, failed or blocked) or restart recovery
+    EVALUATING --> FINAL: run ends and every answer is already reviewed
+    FINAL --> EVALUATING: evaluate again, if the OCR is still confirmed
     NEEDS_REVIEW --> FINAL: every answer reviewed
+    FINAL --> NEEDS_REVIEW: a question's maximum changed, its reviews no longer count
+    FINAL --> PROCESSING: to read missing answers
     FINAL --> [*]: publish sets published flag
 ```
 
@@ -426,7 +499,8 @@ are stored. If it changed, that answer's result is rolled back. The run's releas
 status = 'PROCESSING', ocr_review_confirmed = false WHERE status = <the status it just read>` and commits it before
 anything is scheduled. An evaluation claimed in between makes the update match nothing. A request that finds the
 submission `EVALUATING` or `PROCESSING` gets 409, forced or not, and no background task is scheduled. Unforced
-requests for an extracted submission are a no-op (`202`, `skipped`). Reviews are checked after the update, while
+requests for an extracted submission are a no-op (`202`, `skipped`), unless an approved question has no answer row yet: then
+only the missing answers are added. Reviews are checked after the update, while
 the row is held. Recording a review takes the same row first (`UPDATE ... WHERE status <> 'PROCESSING'`). So either
 the review commits first and the reprocess is refused with 409, or the claim commits first and the review is refused
 with 409. Text corrections and OCR confirmation are compare-and-sets that exclude `PROCESSING` too, so neither can
@@ -480,17 +554,20 @@ The operational detail for each step is in [assessment-workflow.md](assessment-w
 `materials_service.add_document` accepts these kinds: `question_paper`, `model_answer`, `rubric`,
 `reference`, `notes`, `lecture_notes`, `pyq`.
 
-1. **Validation:** non-empty, under `MAX_UPLOAD_MB` (default 15), not a duplicate (SHA-256 per
+1. **Validation:** a supported extension, non-empty, under `MAX_UPLOAD_MB` (default 15), not a duplicate (SHA-256 per
    assessment and kind).
 2. **Text extraction** (`ingestion_service`): PDF text layer via pypdf, DOCX via python-docx, TXT as-is,
-   and PNG/JPEG via OCR. If a PDF has no text layer, its pages are rendered with pypdfium2 and passed to OCR.
+   and PNG/JPEG via OCR. If a PDF has no text layer, its pages are rendered with pypdfium2 and passed to OCR. The PDF and DOCX
+   parsers run in a child process with time and memory limits (`document_sandbox`).
 3. **Structuring:**
    - `question_paper` / `pyq` / `model_answer`: `segmentation_service.segment_answers` splits the text by
      question markers into subquestions (`Q1a`, `Q1b`, ...). Marks are extracted from markers such as `[4 marks]`.
    - `rubric`: `parse_rubric_text` reads one criterion per line with its marks, for example
      `- Server replies SYN-ACK (2 marks) (partial credit)`. Lines without marks are ignored, never guessed.
    - `reference` / `notes` / `lecture_notes`: stored whole, chunked for RAG at approval.
-4. Any upload resets the assessment to `DRAFT` and marks affected items unapproved.
+4. An upload resets the assessment to `DRAFT` and marks affected items unapproved. Uploading the same file again changes
+   nothing. Once students were shown the questions or a result is published, material that would change them is refused
+   with 409 (`content_lock`).
 
 ### 6.2 Student answer sheets
 
@@ -512,7 +589,7 @@ Processing (`process_submission`):
    - Results are cached by image hash (`OCR_CACHE_ENABLED`, `OCR_CACHE_MAX_ENTRIES`).
 4. **Segmentation** maps text to the approved subquestion IDs, producing a mapping confidence per segment.
 5. **Evidence:** `pipeline_service.build_answer_evidence` computes per-answer OCR confidence and the answer's bounding box.
-6. One `student_responses` row is written per approved subquestion, with text, OCR confidence (mean across
+6. One `student_responses` row is written per approved subquestion (a further reading keeps corrected and reviewed answers), with text, OCR confidence (mean across
    pages), mapping confidence (minimum), page and bbox regions, and review reasons:
    - `ANSWER_NOT_FOUND` — no text was mapped to this subquestion.
    - `LOW_OCR_CONFIDENCE` — below `CONF_OCR_FLAG` (default 0.80).
@@ -541,8 +618,8 @@ Chunks are about 900 characters with a 120-character overlap. They are embedded 
 every point for that assessment, so indexing is idempotent. Point payloads carry `assessment_id`,
 `subject_id`, `document_id`, `doc_type`, `scope`, `approved`, `version`, `source` and `text`.
 
-**Retrieval (per response):** the query is the subquestion text plus the student answer (up to 2,000
-characters). The Qdrant filter requires the same `assessment_id`, `approved = true`, and a scope of
+**Retrieval (per TEXT task):** the query is the subquestion text followed by the student answer, together cut at 2,000
+characters. The Qdrant filter requires the same `assessment_id`, `approved = true`, and a scope of
 either this subquestion or `*`. Up to four chunks are returned and labelled `S1`–`S4`.
 
 **Statuses**, stored on `evaluation_results.retrieval_status` and on `documents.index_status`:
@@ -552,29 +629,32 @@ either this subquestion or `*`. Up to four chunks are returned and labelled `S1`
 | `INDEXED` | Approved material embedded and stored (indexing) |
 | `EMPTY` | Nothing approved to index (indexing) |
 | `USED` | Chunks retrieved and passed to the evaluator (retrieval) |
-| `NO_MATCH` | Collection exists but nothing matched (retrieval) |
-| `UNAVAILABLE` | `QDRANT_URL` unset, Qdrant unreachable, or embeddings failed |
+| `NO_MATCH` | The collection does not exist yet, or nothing in it matched (retrieval) |
+| `UNAVAILABLE` | `QDRANT_URL` unset, Qdrant unreachable or its request failed, or embeddings failed |
+| `NOT_INDEXED`, `NOT_ATTEMPTED` | The columns' defaults: a document not approved yet; no retrieval recorded |
 
 RAG is never simulated. When retrieval is `UNAVAILABLE`, evaluation still runs against the approved
 model answer and rubric with `(no retrieved context)`, and the review page shows the status.
 
 > **Note:** `materials_service.approve_assessment` also registers approved material in
 > `knowledge_repository.InMemoryKnowledgeRepository`. That repository is process-local, non-persistent,
-> and used only by the standalone `/evaluation` and `/materials` endpoints. The workflow's retrieval
+> and used only by the standalone `/evaluation`, `/materials` and `/handwritten/evaluate` endpoints. The workflow's retrieval
 > uses Qdrant only.
 
 ---
 
 ## 8. Gemini integration
 
-All Gemini access goes through `backend/app/services/evaluation_service.py` using the `google-genai` SDK.
+All Gemini access uses the one client of `backend/app/services/evaluation_service.py` (`google-genai` SDK): text generation
+through its `_call_gemini`, embeddings from `rag_service`. The retry below is for generation; a failed embedding call makes
+retrieval `UNAVAILABLE` at once.
 
 | Concern | Implementation |
 | --- | --- |
 | Client | Created from `GEMINI_API_KEY`; a missing key raises `GeminiUnavailableError("... not configured")` |
 | Model | `GEMINI_MODEL` (default `gemini-3.6-flash`); embeddings use `EMBEDDING_MODEL` |
 | Timeout | `GEMINI_TIMEOUT_MS` (default 60,000 ms) per request |
-| Retry | Up to `GEMINI_MAX_RETRIES` (default 2, clamped to 0–5) extra attempts with 1 s, 2 s, ... backoff, only for 429, 500, 502, 503, 504 and timeouts. Permanent errors (bad key, malformed request, invalid model) are never retried. |
+| Retry | Up to `GEMINI_MAX_RETRIES` (default 2, clamped to 0–5) extra attempts with 1 s, 2 s, ... backoff, only for 429, 500, 502, 503, 504, timeouts and network errors. Permanent errors (bad key, malformed request, invalid model) are never retried. |
 | Errors | Provider failures become `GeminiUnavailableError` with a safe message; raw provider errors and stack traces are not returned to clients |
 | Output | `_extract_json` pulls the JSON object out of the response text |
 
@@ -585,10 +665,11 @@ in `<student_answer_data>` and `<approved_context>` and declared untrusted data,
 When the OCR confidence is below 1.0, the prompt says recognition errors are not conceptual
 mistakes, but missing content must not be invented.
 
-Gemini must return `{"criteria": [{"code", "status", "evidence", "confidence", "source_refs"}]}`, where
+Gemini must return `{"criteria": [{"code", "status", "evidence", "rationale", "confidence", "source_refs"}]}`, where
 `status` is one of `SATISFIED`, `PARTIAL`, `MISSING`, `INCORRECT` or `UNCERTAIN`. The output is validated
 with Pydantic. Unknown criterion codes are dropped, `source_refs` not present in the retrieved context
-are removed, and evidence text is truncated to 600 characters. An answer that leaves out any rubric criterion
+are removed, and evidence is truncated to 600 characters, the rationale (the model's own words) to 400. `evidence` must quote
+the student's answer: if the words are not in it, the answer is flagged `QUOTE_NOT_IN_ANSWER`. An answer that leaves out any rubric criterion
 is rejected as malformed, rather than scoring the missing criteria as 0.
 
 ---
@@ -603,7 +684,7 @@ For each response, `evaluate_response`:
    changed since. While the question waits for approval it does nothing, and an earlier proposal stays.
 2. Checks hard preconditions: approved rubric with criteria, approved model answer, and a detected
    answer. Any failure creates a `FAILED` plan without marks, and flags the response
-   (`RUBRIC_MISSING`, `MODEL_ANSWER_NOT_APPROVED`, `ANSWER_NOT_FOUND`), which forces review.
+   (`RUBRIC_MISSING`, `MODEL_ANSWER_NOT_APPROVED`, `MODEL_ANSWER_EMPTY`, `ANSWER_NOT_FOUND`), which forces review.
 3. **Plans** the evaluation. `classify_response` uses **deterministic regular expressions, not an LLM**,
    to label the response `TEXT`, `MATH`, `CODE`, `VISUAL`, `MCQ` or `MIXED`. It persists an
    `evaluation_plans` row and one `evaluation_tasks` row per needed evaluator. Earlier plans are marked
@@ -641,7 +722,8 @@ without a judge. The rules and their limits are in
 
 Conflicting evidence for one criterion takes the most conservative award (`CONFLICTING_EVIDENCE`).
 Evidence for unknown criteria is ignored. The total is capped at the subquestion maximum when the
-rubric total exceeds it (`RUBRIC_TOTAL_EXCEEDS_QUESTION_MAX`).
+rubric total exceeds it (`RUBRIC_TOTAL_EXCEEDS_QUESTION_MAX`); a smaller rubric total is flagged
+`RUBRIC_TOTAL_BELOW_QUESTION_MAX`.
 
 `policy.assess_confidence` computes `overall = min(ocr, mapping, evaluator)`, then assigns a band:
 
@@ -649,20 +731,21 @@ rubric total exceeds it (`RUBRIC_TOTAL_EXCEEDS_QUESTION_MAX`).
 | --- | --- |
 | `HIGH_CANDIDATE` | overall ≥ `CONF_HIGH` (0.90) |
 | `REVIEW_RECOMMENDED` | overall ≥ `CONF_REVIEW_RECOMMENDED` (0.75) |
-| `REVIEW_MANDATORY` | below that, or any hard flag |
+| `REVIEW_MANDATORY` | below that |
 
-Even `HIGH_CANDIDATE` results are proposals; publication always requires a faculty review of every answer.
+Any flag also makes review mandatory (`student_responses.needs_review`), whatever the band. Even `HIGH_CANDIDATE` results are proposals; publication always requires a faculty review of every answer.
 
 ### 9.3 Standalone evaluation endpoints
 
-These pre-date the workflow and store nothing in the database. They need a faculty account and an assessment it
-belongs to.
+These pre-date the workflow and store no answers or marks in the database. They need a faculty account and, except
+`GET /materials/types`, an assessment it belongs to; `/handwritten/evaluate`, `/materials/ingest` and `/materials/approve` need its
+owner.
 
 | Endpoint | Behaviour |
 | --- | --- |
-| `POST /handwritten/ocr`, `/segment`, `/evaluate` | Image → PaddleOCR → segmentation → `evaluation_service.evaluate_answer`, one Gemini call per question. Gemini returns scores directly, clamped server-side to the rubric maximum. Supports the gated visual fallback (`VISUAL_FALLBACK_ENABLED`) and bounded concurrency (`MAX_EVALUATION_CONCURRENCY`). Used by `/faculty/evaluate`. |
+| `POST /handwritten/ocr`, `/segment`, `/evaluate` | Image → PaddleOCR → segmentation → `evaluation_service.evaluate_answer`, one Gemini call per question. Gemini returns scores directly, clamped server-side to the rubric maximum; `orchestrator_service` adds the breakdown by criterion and a trace. Supports the gated visual fallback (`VISUAL_FALLBACK_ENABLED`) and bounded concurrency (`MAX_EVALUATION_CONCURRENCY`). Used by `/faculty/evaluate`. |
 | `POST /evaluation/evaluate`, `GET /evaluation/trace/{id}` | `orchestrator_service` routes to `ConceptEvaluator`, `AccuracyMathEvaluator`, `CodeEvaluator` and `DiagramVisualEvaluator`, then `rubric_scoring_service`. These evaluators use **keyword and heuristic matching**; the endpoint does not pass them a Gemini caller. Traces are held in process memory. |
-| `GET /materials/types`, `POST /materials/ingest`, `/approve`, `GET /materials/status/{id}` | Stateless document → question extraction, with approval into the in-memory knowledge repository. |
+| `GET /materials/types`, `POST /materials/ingest`, `/approve`, `GET /materials/status/{id}` | Stateless document → question extraction, with approval into the in-memory knowledge repository (and an audit row). |
 
 ---
 
@@ -675,14 +758,14 @@ Individual accounts only (`api/accounts.py`, `api/access.py`, `services/sessions
 | Role | May |
 | --- | --- |
 | Admin | Manage accounts, invitations and the owners and graders of every assessment. Not a member of any assessment, so no answer sheet or mark |
-| Faculty | Work on the assessments it is a member of: as owner (everything, including graders and publishing rights) or grader (review; publish only if allowed) |
-| Student | Read its own published results: the student record linked to the account at registration |
+| Faculty | Work on the assessments it is a member of: as owner (everything, including graders and publishing rights) or grader (read sheets, confirm OCR, evaluate, review; publish only if allowed). Keep a course plan for a subject in which it owns an assessment |
+| Student | For the student record linked to the account at registration: see the assessments assigned to it and what their owners show, upload its own answer sheet while uploads are open, read its notices, published results and progress |
 
 - Accounts exist only by invitation (or `cli create-admin`); passwords are hashed with Argon2id.
 - Sessions are database rows: 2 hours idle, 12 hours at most; the cookie is HttpOnly, `SameSite=Lax`, and `Secure`
-  with the `__Host-` prefix. Deactivating an account ends its sessions at once.
+  with the `__Host-` prefix unless `SESSION_COOKIE_SECURE=false` (local development). Deactivating an account ends its sessions at once.
 - Writes need the session's CSRF token and an allowed `Origin`, checked before the request body is read
-  (`http_limits.AuthBeforeBodyMiddleware`).
+  (`http_limits.AuthBeforeBodyMiddleware`). Under `/auth/` the routes check this themselves, and the body limit is 8 KiB.
 - Login and code attempts are limited per address and per account (`api/login_throttle.py`, in memory per process).
 - A course plan is its owner's alone: everyone else gets 404, graders and other owners of the same assessments included.
 - Per-assessment checks: a non-member gets 404, a member without the permission 403. Ids sent by the client grant
@@ -708,8 +791,8 @@ Request size limits, response headers, limits on hostile files, remaining risks 
 | Vectors for approved material | Qdrant collection `QDRANT_COLLECTION` |
 | OCR results cache | In-process memory, keyed by image hash |
 | Standalone knowledge repository and evaluation traces | In-process memory (lost on restart) |
-| Sessions | `user_sessions` table (token hashes only); the browser keeps the HttpOnly cookie |
-| Earlier browser-local assessments | `localStorage` |
+| Sessions | `sessions` table (token hashes only); the browser keeps the HttpOnly cookie |
+| Assessment chosen for the standalone tool | `sessionStorage` of the browser tab; nothing else is kept in the browser |
 
 `storage.py` writes files to `<namespace>/<sha256[:16]>_<sanitised filename>`, for example
 `submissions/<assessment_id>/...` and `assessments/<assessment_id>/...`. Only the relative path is
@@ -717,8 +800,10 @@ stored in the database. Every read resolves the path and rejects anything outsid
 (path-traversal protection). A file lost from disk can be restored by re-uploading identical bytes
 (same SHA-256); the restore is written atomically.
 
-`docker-compose.yml` provides PostgreSQL 16 and Qdrant with named volumes (`pgdata`, `qdrantdata`).
-The backend and frontend are run directly on the host; they are not containerised.
+For development, `docker-compose.yml` provides PostgreSQL 16 and Qdrant with named volumes (`pgdata`, `qdrantdata`), and the
+backend and frontend run directly on the host. For a server, `deploy/compose.yml` runs everything in containers: Caddy
+(HTTPS), the frontend, the backend, PostgreSQL 17 and Qdrant. It has not been tested on a real server yet; see
+[deployment.md](deployment.md).
 
 ---
 
@@ -746,10 +831,12 @@ sequenceDiagram
     Sub->>DB: ocr_review_confirmed = true, audit row
     API-->>UI: 200 confirmed
     UI->>API: POST /submissions/{id}/evaluate
+    API->>Auth: session cookie, CSRF token, membership (GRADE)
+    API->>Sub: claim_evaluation
+    Sub->>DB: status EVALUATING, only if the OCR is confirmed
     API-->>UI: 202 ACCEPTED
-    Note over API,Sub: runs as a FastAPI background task
-    API->>Sub: evaluate_submission
-    Sub->>DB: status EVALUATING
+    Note over API,Sub: the rest runs as a FastAPI background task
+    API->>Sub: run_claimed_evaluation
     loop each student response, committed separately
         Sub->>Orc: evaluate_response
         Orc->>DB: evaluation plan and tasks
@@ -766,7 +853,7 @@ sequenceDiagram
         else any difference
             Note over Orc: no AI marks, a person decides
         end
-        Orc->>DB: results, evidence, criterion scores, audit
+        Orc->>DB: both readings, evidence, any criterion scores, audit
     end
     Sub->>DB: recompute result, status NEEDS_REVIEW
     UI->>API: GET /submissions/{id} (polling)
@@ -775,11 +862,13 @@ sequenceDiagram
 
 Request handling conventions in `api/assessments.py`:
 
-- One SQLAlchemy session per request (`get_db`); services never commit, routers commit once.
+- One SQLAlchemy session per request (`get_db`). Services leave the commit to the router, except the evaluation run in
+  `submission_service`, which has its own sessions. Checking a session commits its last use, and a route that starts
+  background work commits the claim first.
 - Long-running steps (`/process`, `/evaluate`) return `202` and run as FastAPI `BackgroundTasks` with
   their own sessions. Both accept `?sync=true` for tests and scripts. `/evaluate` checks that the submission is
-  extracted and its OCR confirmed **before** scheduling, so a refusal is returned as HTTP 422. `/process` checks
-  for existing faculty reviews **before** scheduling a re-extraction and refuses with HTTP 409.
+  extracted and its OCR confirmed **before** scheduling, so a refusal is returned as HTTP 422, or 409 if a run is under way
+  or a question waits for approval. `/process` checks for existing faculty reviews **before** scheduling a re-extraction and refuses with HTTP 409.
 - Evaluation commits **per response**, so one failure never discards the others.
 
 ---
@@ -791,9 +880,11 @@ Request handling conventions in `api/assessments.py`:
 | Service validation (`MaterialError`, `SubmissionError`, `ReviewError`) | HTTP 422 with the message |
 | Evaluation requested before extraction or OCR confirmation | HTTP 422, checked **before** the background task is scheduled |
 | Course plan: rule out of order, empty code or description (`PlanError`); code or plan that already exists (`PlanConflict`) | HTTP 422; HTTP 409 |
+| Changing questions that students were shown, or a published result; evaluating while a question waits for approval; publishing with missing answers or outdated marks | HTTP 409 with the reason; nothing changes |
 | Replacing a rubric already used for grading (`RubricInUseError`) | HTTP 409; grades and reviews are preserved |
 | Unknown or malformed IDs | HTTP 404 |
 | No session, an ended session, or a deactivated account | HTTP 401; a session of the wrong role, or a write without its CSRF token, HTTP 403 |
+| Too many wrong passwords or codes; too many password checks at once | HTTP 429; HTTP 503. Both with `Retry-After` |
 | Request body above twice `MAX_UPLOAD_MB` | HTTP 413, before the body is parsed or the session is checked |
 | PDF or DOCX that exceeds the parser's time or memory limit | Upload: HTTP 422 (400 for `/materials/ingest`). Answer sheet: submission `FAILED`. Both say the document is too complex |
 | OCR engine not installed, invalid image | Submission `FAILED` with a message; **Retry** reprocesses |
@@ -818,18 +909,18 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
 - **Two readings, one model.** The consensus judge compares two readings by the same Gemini model; a mistake made in both
   passes it. Nothing about its effect has been measured.
 - **Workflow evaluation is text-only.** The answer image is not sent to Gemini in the workflow.
-- **No single sign-on or email.** Accounts are invite-only and codes are handed over by hand; there is no
-  college SSO or multi-factor sign-in.
+- **No single sign-on or multi-factor sign-in.** Accounts are invite-only. Codes are handed over by hand unless a mail
+  server is configured (`services/mailer.py`).
 - **Handwriting accuracy is unvalidated** on genuine handwriting; the demo sheet is synthetic printed text.
 - **Confidence thresholds are provisional** and uncalibrated.
 - **Background tasks are in-process** (FastAPI `BackgroundTasks`): no durable queue, so a server restart
-  during processing can leave work to be retried manually.
+  ends the runs under way: their sheets are released at the next start and must be processed or evaluated again by a person.
 - **Local file storage only**; there is no object-storage adapter.
 - **Rubrics are not versioned**; a rubric used for grading cannot be replaced (409).
 - **No PO or PSO attainment.** CO attainment is calculated; the CO-PO/PSO matrix is only kept and shown as entered
   ([§15.1](#151-po-and-pso-attainment-not-decided)).
-- **No automated tests against live Gemini, Qdrant or PaddleOCR**; tests use fakes and SQLite. The CI
-  `migrations` job runs the migrations against real PostgreSQL.
+- **No automated tests against live Gemini, Qdrant or PaddleOCR**; tests use fakes. They run on
+  SQLite, and in CI many also on PostgreSQL; the CI `migrations` job runs the migrations against real PostgreSQL.
 
 ---
 
@@ -862,6 +953,6 @@ can plug into the existing plan/task/evidence structure.
 
 ### 15.4 Other planned improvements
 
-- Institutional SSO, multi-factor sign-in, and sending invitation and reset codes by email.
+- Institutional SSO and multi-factor sign-in.
 - `assessment_id` on `audit_logs`, rubric versioning, and a durable job queue.
 - Validation of OCR and confidence thresholds against faculty-labelled genuine handwriting.
