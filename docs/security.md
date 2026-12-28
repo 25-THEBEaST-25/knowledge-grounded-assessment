@@ -153,7 +153,10 @@ Audit rows and reviews are never deleted or updated by the application.
 - `docker-compose.yml` (development only) uses a public password, and Qdrant without an API key.
 - `requirements.txt` pins direct Python dependencies. The transitive ones are fixed only if you install with
   `-c backend/requirements.lock`, as the instructions and CI do.
-- The audits cover known advisories on the day they were run. CI does not repeat them.
+- Known advisories are looked for every Monday and when a dependency changes (`.github/workflows/dependencies.yml`). It reports
+  only what has been published, and GitHub runs the weekly check only from the default branch.
+- If the database fails while an upload is being recorded, the stored file can stay behind without a record. Nobody can
+  open it through SNAPTIX, and nothing deletes it.
 
 ## Local file permissions
 
@@ -189,4 +192,4 @@ The full checklist, with backups and restores: [deployment.md](deployment.md).
 - Institutional single sign-on and multi-factor sign-in.
 - A nonce-based script policy.
 - A worker service without file and network access for parsing files and OCR.
-- A hashed Python lockfile and scheduled dependency audits in CI.
+- A Python lockfile with hashes.

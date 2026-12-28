@@ -68,8 +68,8 @@ function PageImage({ sid, page }: { sid: string; page: number }) {
 
   if (err) return <p className="text-sm text-rose-700">{err}</p>;
 
-  // eslint-disable-next-line @next/next/no-img-element
   return url ? (
+    // eslint-disable-next-line @next/next/no-img-element -- a private picture, loaded with the session
     <img
       src={url}
       alt={`Answer sheet page ${page}`}

@@ -99,6 +99,11 @@ thresholds in `services/policy.py` are **provisional engineering defaults**, tri
 
 PDF and DOCX files are parsed in a child process ([security](security.md)). A linked picture is never fetched.
 
+Not read, or read less well, without a flag of its own:
+
+- Of an animated PNG or WebP, only the first picture is read.
+- A page scanned finer than the drawing scale is drawn smaller, so very small writing can get lost.
+
 ## Pictures of answers for the AI (off by default)
 
 `services/visual_evaluator.py` can look at the picture of an answer, such as a drawing, and return evidence for each criterion:

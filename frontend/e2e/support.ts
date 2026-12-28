@@ -202,7 +202,7 @@ export interface SubmissionJson {
   status: string;
   ocr_review_confirmed: boolean;
   result: { ai_total: number; final_total: number | null; published: boolean } | null;
-  responses: { id: string; student_text: string; ai_marks: number; final_marks: number | null; reviews: { action: string }[] }[];
+  responses: { id: string; student_text: string; review_reasons: string[]; ai_marks: number; final_marks: number | null; reviews: { action: string }[] }[];
 }
 
 export async function getSubmission(request: APIRequestContext, sid: string) {

@@ -393,6 +393,7 @@ published before these rules, out of a smaller maximum, stay as the student saw 
 A review is saved only for the texts the page showed (`texts_version`): if the question, the model answer or the answer's
 text has changed since, it is refused (409), whatever the action. Accept saves only the AI marks the page showed (`ai_marks`): if an evaluation or a correction has changed or removed them,
 also while the review is being saved, it is refused (409) and nothing is saved.
+The page keeps unsent marks, comments and corrections for each answer and marks its tab "not sent".
 Reviews are **append-only**: the AI result is never
 overwritten, and the latest review defines the final marks. Each review writes an audit row and recomputes the
 submission totals. When every answer has been reviewed, the result becomes `FINAL` and the submission `FINAL`.
@@ -801,6 +802,9 @@ student/document text is delimited as untrusted data.
 - Handwriting accuracy is unvalidated: no genuine handwriting sample has been tested.
 - Accounts are invite-only; there is no SSO. Codes are handed over by hand, or also emailed if a mail server is configured
   ([deployment.md](deployment.md#email-delivery-of-codes)); that is not tested against a real one.
+- The pages show some statuses as the codes the API uses (`NEEDS_REVIEW`, `MATERIALS_APPROVED`, `INDEXED`), not in words.
+- What is typed on the review page is kept while another answer of the same sheet is open, and only there: leaving or reloading
+  the page loses it, after a warning.
 - Page images are shown unannotated; bbox regions are stored but not overlaid.
 - Technical debt: `GET /assessments/{id}/audit` scopes rows by resolving the assessment's current entities, because
   `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission replaces its uncorrected

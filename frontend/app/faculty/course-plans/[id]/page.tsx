@@ -1,4 +1,3 @@
-/* eslint-disable react-hooks/set-state-in-effect -- data is fetched after mount; state is set after awaited calls */
 "use client";
 
 import { use, useCallback, useEffect, useRef, useState } from "react";

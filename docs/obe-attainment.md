@@ -90,8 +90,8 @@ a level. Whether an absent student should count as not reaching the target is a 
   plan's owner only. Each report states the rule, the method, the number of results, the time it was made and what is missing.
   Each download is in the audit log, without the students' names.
 - In a report, a text that a spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, a tab or a line break) has
-  an apostrophe in front, and so has such a part after a `;`, a tab or a line break inside a text. Spreadsheet programs may still drop leading zeros of a roll number when they open a CSV file.
-
+  an apostrophe in front, and so has such a part after a `;`, a tab or a line break inside a text. Spreadsheet
+  programs may still drop leading zeros of a roll number when they open a CSV file.
 - A **programme** has a report of its own: the mean of each PO and PSO, and each course's figure or the reason it has none.
 - Over several courses, "PO1", "PO 1" and "PO-1" are one outcome; "PO1.1" and "PO11" are not. A subject code is likewise the same
   course whatever its capitals and spaces.
@@ -104,3 +104,5 @@ a level. Whether an absent student should count as not reaching the target is a 
   needs a role, such as a programme coordinator, which has not been decided.
 - **Calculated when asked for and stored nowhere.** Publishing, unpublishing or changing a rule changes the figures at the next
   reading. To keep the figures of a day, download the report.
+- **No paging.** A programme reads all its course plans at once. That is meant for the plans of one faculty member, not for
+  thousands; how it behaves at that size has not been measured.

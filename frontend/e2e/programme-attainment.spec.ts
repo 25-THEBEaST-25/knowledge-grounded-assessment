@@ -154,8 +154,12 @@ test("the analytics page shows a programme and the courses side by side, for the
   await expect(po1).toContainText("1 course with a figure");
   const course = page.getByTestId("compared-course");
   await expect(course).toContainText("CN301 Computer Networks");
-  await expect(course.getByRole("list")).toHaveText("CO1: level 2CO2: level 3");
+  await expect(course.getByRole("list")).toHaveText("CO1: level 2 (2 of 3 students)CO2: level 3 (3 of 3 students)");
   await expect(course).toContainText("3 published results in 1 assessment");
+
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the attainment of B.E. Example" }).click()]);
+  expect(file.suggestedFilename()).toMatch(/^programme-attainment-.*\.csv$/);
+  expect(await readFile(await file.path(), "utf8")).toContain('"PO","PO1","Calculated",2.25,1,0');
 
   // Refused while a plan belongs to it, and the page says why.
   await page.getByRole("button", { name: "Delete B.E. Example" }).click();
