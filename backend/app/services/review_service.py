@@ -1,9 +1,10 @@
 """Human review (OSM-style) + submission roll-up. AI results are never overwritten:
 reviews are append-only and the latest one defines the final marks."""
+from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from sqlalchemy import and_, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy.orm import Session, aliased
 
 from backend.app.db import models as m
 from backend.app.services import audit, content_lock, replacements, text_evaluator
@@ -162,13 +163,75 @@ def published_maxima(db: Session, res: m.AssessmentResult) -> Dict:
     as the student saw them until someone unpublishes them (`check-marks` lists them)."""
     responses = db.query(m.StudentResponse).filter_by(submission_id=res.submission_id).all()
     now = {r.id: response_marks(db, r)["max_marks"] for r in responses}
-    if abs(sum(now.values()) - res.max_total) < 1e-3:
+    by_rubric = {r.id: [s.max_marks for s in db.query(m.CriterionScore).filter_by(response_id=r.id)] for r in responses}
+    return _maxima_as_published(now, {rid: sum(maxima) for rid, maxima in by_rubric.items() if maxima}, res.max_total)
+
+
+def _maxima_as_published(now: Dict, by_rubric: Dict, max_total: float) -> Dict:
+    """`now`: each answer's present maximum; `by_rubric`: the total of its rubric, for answers that have criterion scores."""
+    if abs(sum(now.values()) - max_total) < 1e-3:
         return now
-    before = {}
-    for r in responses:
-        by_rubric = [s.max_marks for s in db.query(m.CriterionScore).filter_by(response_id=r.id)]
-        before[r.id] = min(sum(by_rubric), now[r.id]) if by_rubric else now[r.id]
-    return before if abs(sum(before.values()) - res.max_total) < 1e-3 else now
+    before = {rid: min(by_rubric[rid], maximum) if rid in by_rubric else maximum for rid, maximum in now.items()}
+    return before if abs(sum(before.values()) - max_total) < 1e-3 else now
+
+
+# ---------- published marks of many students at once ----------
+@dataclass(frozen=True)
+class PublishedAnswer:
+    question: m.SubQuestion
+    final_marks: Optional[float]  # None: a very old result in which nobody decided them
+    max_marks: float
+
+
+@dataclass
+class PublishedResult:
+    submission: m.Submission
+    final_total: Optional[float]
+    max_total: float
+    answers: List[PublishedAnswer]
+
+
+def is_current() -> ColumnElement:
+    """Condition on submissions: the sheet that counts, the last one of its student in its assessment, as
+    replacements.sheets() orders them. An earlier one never counts, not even if it was published in a version that allowed two."""
+    later = aliased(m.Submission)
+    return ~select(later.id).where(
+        later.assessment_id == m.Submission.assessment_id, later.student_id == m.Submission.student_id,
+        or_(later.created_at > m.Submission.created_at, and_(later.created_at == m.Submission.created_at, later.id > m.Submission.id)),
+    ).exists()
+
+
+def published_results(db: Session, *which) -> List[PublishedResult]:
+    """Published results of current sheets, by the time the sheet was uploaded, with every answer's marks as the student sees
+    them. `which`: conditions on submissions. The number of queries is the same for one student and for a whole class.
+    Each query asks for published results itself, so marks of one that is unpublished meanwhile are never read."""
+    shown = select(m.Submission.id).join(m.AssessmentResult, m.AssessmentResult.submission_id == m.Submission.id).where(
+        m.AssessmentResult.published.is_(True), is_current(), *which)
+    out = {sub.id: PublishedResult(sub, final_total, max_total, []) for sub, final_total, max_total in db.execute(
+        select(m.Submission, m.AssessmentResult.final_total, m.AssessmentResult.max_total)
+        .join(m.AssessmentResult, m.AssessmentResult.submission_id == m.Submission.id)
+        .where(m.Submission.id.in_(shown)).order_by(m.Submission.created_at, m.Submission.id))}
+    by_rubric = dict(db.execute(
+        select(m.CriterionScore.response_id, func.sum(m.CriterionScore.max_marks))
+        .join(m.StudentResponse, m.StudentResponse.id == m.CriterionScore.response_id)
+        .where(m.StudentResponse.submission_id.in_(shown)).group_by(m.CriterionScore.response_id)).all())
+    final = dict(db.execute(  # in this order the latest review of an answer is the one that stays: latest_review()
+        select(m.HumanReview.response_id, m.HumanReview.final_marks)
+        .join(m.StudentResponse, m.StudentResponse.id == m.HumanReview.response_id)
+        .where(m.StudentResponse.submission_id.in_(shown)).order_by(m.HumanReview.created_at, m.HumanReview.id)).all())
+    answers: Dict = {}
+    for submission_id, response_id, question in db.execute(
+            select(m.StudentResponse.submission_id, m.StudentResponse.id, m.SubQuestion)
+            .join(m.SubQuestion, m.SubQuestion.id == m.StudentResponse.subquestion_id)
+            .where(m.StudentResponse.submission_id.in_(shown))):
+        answers.setdefault(submission_id, {})[response_id] = question
+    for submission_id, questions in answers.items():
+        if submission_id not in out:
+            continue
+        now = {rid: q.max_marks if q.max_marks is not None else by_rubric.get(rid, 0.0) for rid, q in questions.items()}
+        maxima = _maxima_as_published(now, by_rubric, out[submission_id].max_total)
+        out[submission_id].answers = [PublishedAnswer(q, final.get(rid), maxima[rid]) for rid, q in questions.items()]
+    return list(out.values())
 
 
 def current_plan(db: Session, response_id) -> Optional[m.EvaluationPlan]:

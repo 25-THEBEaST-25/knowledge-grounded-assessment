@@ -55,6 +55,7 @@ POLICIES = {
     ("POST", "/auth/admin/users/{user_id}/activate"): "admin session",
     ("POST", "/auth/admin/users/{user_id}/reset-code"): "admin session",
     ("GET", "/students/me/results"): "student",
+    ("GET", "/students/me/progress"): "student",
     ("GET", "/students/me/notices"): "student",
     ("GET", "/students/me/assessments"): "student",
     ("GET", "/students/me/assessments/{assessment_id}"): "student",
@@ -72,6 +73,19 @@ POLICIES = {
         ("GET", "/assessments/{assessment_id}/instructions"),
         ("POST", "/assessments/{assessment_id}/instructions/corrections"),
         ("GET", "/assessments/{assessment_id}/student-access"), ("PATCH", "/assessments/{assessment_id}/student-access"),
+    ]},
+    # Course plans: the plan's owner only, checked in services/course_plans.py (404 for everyone else).
+    **{route: "faculty" for route in [
+        ("GET", "/faculty/overview"), ("GET", "/course-plans"), ("POST", "/course-plans"),
+        ("GET", "/course-plans/{plan_id}"), ("DELETE", "/course-plans/{plan_id}"),
+        ("PATCH", "/course-plans/{plan_id}/rule"), ("DELETE", "/course-plans/{plan_id}/rule"),
+        ("POST", "/course-plans/{plan_id}/outcomes"), ("PATCH", "/course-plans/{plan_id}/outcomes/{outcome_id}"),
+        ("DELETE", "/course-plans/{plan_id}/outcomes/{outcome_id}"),
+        ("POST", "/course-plans/{plan_id}/programme-outcomes"),
+        ("PATCH", "/course-plans/{plan_id}/programme-outcomes/{outcome_id}"),
+        ("DELETE", "/course-plans/{plan_id}/programme-outcomes/{outcome_id}"),
+        ("PATCH", "/course-plans/{plan_id}/mappings"), ("GET", "/course-plans/{plan_id}/questions"),
+        ("PATCH", "/course-plans/{plan_id}/questions/{question_id}"), ("GET", "/course-plans/{plan_id}/attainment"),
     ]},
     **{route: "assessment" for route in [
         ("GET", "/assessments"), ("GET", "/assessments/{assessment_id}"),
@@ -105,7 +119,10 @@ def _url(path: str) -> str:
             .replace("{submission_id}", "00000000-0000-0000-0000-000000000003")
             .replace("{response_id}", "00000000-0000-0000-0000-000000000004")
             .replace("{invite_id}", "00000000-0000-0000-0000-000000000005")
-            .replace("{user_id}", "00000000-0000-0000-0000-000000000006"))
+            .replace("{user_id}", "00000000-0000-0000-0000-000000000006")
+            .replace("{plan_id}", "00000000-0000-0000-0000-000000000007")
+            .replace("{outcome_id}", "00000000-0000-0000-0000-000000000008")
+            .replace("{question_id}", "00000000-0000-0000-0000-000000000009"))
 
 
 def test_every_route_has_a_declared_policy():
