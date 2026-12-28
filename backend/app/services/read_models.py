@@ -16,7 +16,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
     result = results[0] if results else None
     raw_by_result = {x.id: (x.raw_output or {}) for x in results}
     criteria = []
-    unevaluated = review_service.without_evaluator(plan)  # its stored rows are placeholders, not a judgement
+    unevaluated = review_service.without_evaluator(plan) or review_service.readings_differ(plan)  # stored rows are no judgement
     for c in (sq.rubric.criteria if sq.rubric else []):
         s = scores.get(c.id)
         e = ev_by_id.get(s.evidence_id) if s and s.evidence_id else None

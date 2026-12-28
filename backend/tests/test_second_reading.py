@@ -93,6 +93,28 @@ def test_both_readings_are_kept_and_shown_with_the_criteria_that_differ(world, r
     assert len(logged) == 1 and logged[0]["payload"]["ai_total"] is None and logged[0]["payload"]["criteria"] == ["C2", "C3"]
 
 
+def test_neither_reading_is_scored_when_they_differ(world, read_as):
+    """The rules never see such evidence, so not even a flag of one reading (UNCERTAIN_EVIDENCE) becomes the answer's."""
+    read_as({}, {"C2": "UNCERTAIN"}, confidences=(0.95, 0.6))
+    assert answer(world)["review_reasons"] == ["LOW_OVERALL_CONFIDENCE", "READINGS_DIFFER"]
+
+
+def test_scores_that_exist_beside_a_disagreement_are_still_no_proposal(world, read_as):
+    """The second line of defence: whatever stored them, marks the readings did not agree on count nowhere."""
+    read_as({}, {"C2": "MISSING"})
+    rid = uuid.UUID(answer(world)["id"])
+    with new_session() as db:
+        assert db.query(m.CriterionScore).filter_by(response_id=rid).count() == 0
+        for c in db.get(m.SubQuestion, db.get(m.StudentResponse, rid).subquestion_id).rubric.criteria:
+            db.add(m.CriterionScore(response_id=rid, criterion_id=c.id, awarded=c.max_marks, max_marks=c.max_marks, confidence=1.0))
+        db.flush()
+        review_service.recompute_submission_result(db, uuid.UUID(sid(world)))
+        db.commit()
+    r = answer(world)
+    assert r["ai_marks"] is None and view(world)["result"]["ai_total"] is None
+    assert all(c["awarded"] is None for c in r["criteria"])
+    assert review(world, action="ACCEPT").status_code == 422
+
 def test_a_reading_that_contradicts_itself_agrees_with_nothing(world, read_as):
     """One status per criterion is what the rules compare: C2 twice, satisfied and missing, is no judgement of C2."""
     both = json.loads(fake_llm_factory()('"code": "C1" "code": "C2" "code": "C2" "code": "C3"'))
