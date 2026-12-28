@@ -160,7 +160,7 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
             "ai_marks_before_limit": awarded if awarded is not None and awarded > max_marks + 1e-9 else None,
             "review_outdated": ({"final_marks": review.final_marks, "max_marks": review.max_marks}
                                 if review is not None and not counts else None),
-            "ai_outdated": outdated_inputs(db, plan, sq) if awarded is not None or readings_differ(plan) else [],
+            "ai_outdated": outdated_inputs(db, plan, sq) if awarded is not None or differing_criteria(plan) else [],
             "reviewed": counts, "evaluator_confidence": conf,
             "overall_confidence": round(min(resp.ocr_confidence, resp.mapping_confidence, conf), 4)}
 
@@ -267,7 +267,7 @@ def recorded_differences(plan: Optional[m.EvaluationPlan]) -> List[str]:
     return sorted({code for t in (plan.tasks if plan else ()) for code in (t.input_ref or {}).get("readings_differ") or ()})
 
 
-def readings_differ(plan: Optional[m.EvaluationPlan]) -> List[str]:
+def differing_criteria(plan: Optional[m.EvaluationPlan]) -> List[str]:
     """The same for an evaluation of the current text: a corrected answer has to be read again first."""
     return recorded_differences(plan) if plan is not None and plan.status == "DONE" else []
 
@@ -386,7 +386,7 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
             if reason:
                 raise ReviewError(f"there are no AI marks to accept: the AI evaluation of this answer failed ({reason}). "
                                   "Evaluate it again, or decide the marks yourself with MODIFY or REJECT and a comment")
-            differing = readings_differ(current_plan(db, resp.id))
+            differing = differing_criteria(current_plan(db, resp.id))
             if differing:
                 raise ReviewError(f"there are no AI marks to accept: the two AI readings of this answer differ on "
                                   f"{', '.join(differing)}. Compare them, then decide the marks yourself with MODIFY or REJECT "
