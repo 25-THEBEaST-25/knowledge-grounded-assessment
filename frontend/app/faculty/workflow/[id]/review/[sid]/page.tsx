@@ -10,6 +10,7 @@ import { SessionBar } from "../../../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../../../components/ui/Card";
 import { Badge } from "../../../../../components/ui/Badge";
 import { JudgedEvidence, ReadingsTable } from "../../../../../components/ReadingsTable";
+import { stepInWords } from "../../../../../lib/evaluationSteps";
 import { SheetTaskCard } from "../../../../../components/SheetTaskCard";
 import { reasonLabel } from "../../../../../lib/reviewReasons";
 import { wf, type ResponseView, type SubmissionView } from "../../../../../lib/workflowApi";
@@ -549,6 +550,14 @@ function ResponsePanel({
                       {h.model && <> · {h.model}</>}{h.prompt_version && <> · {h.prompt_version}</>}
                       {h.readings_differ.length > 0 && <> · readings differed on {h.readings_differ.join(", ")}: no AI marks</>}
                       {h.errors.map((e, i) => <p key={i} className="text-rose-800">{e}</p>)}
+                      {h.workflow && (
+                        <details className="mt-1">
+                          <summary className="cursor-pointer font-semibold">Steps of this run ({h.workflow.steps.length})</summary>
+                          <ol className="mt-1 list-decimal space-y-0.5 pl-5">
+                            {h.workflow.steps.map((step, i) => <li key={i}>{stepInWords(step)}</li>)}
+                          </ol>
+                        </details>
+                      )}
                     </li>
                   ))}
                 </ul>

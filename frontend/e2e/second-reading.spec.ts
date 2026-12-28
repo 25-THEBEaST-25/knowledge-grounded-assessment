@@ -67,4 +67,9 @@ test("a corrected answer is read again, and the page reports a disagreement with
   await expect(page.getByText("AI-proposed marks: 4/4")).toBeVisible({ timeout: 20_000 });
   await page.getByText(/^Evaluation runs/).click();
   await expect(page.getByTestId("evaluation-history")).toContainText("readings differed on C1: no AI marks");
+
+  const newest = page.getByTestId("evaluation-history").getByRole("listitem").first();
+  await newest.getByText(/^Steps of this run/).click();
+  await expect(newest.getByRole("listitem").filter({ hasText: "Second AI reading, asked separately" })).toBeVisible();
+  await expect(newest.getByRole("listitem").last()).toHaveText("Recorded the outcome and left the marks to a person");
 });

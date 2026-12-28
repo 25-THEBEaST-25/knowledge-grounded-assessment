@@ -1,0 +1,89 @@
+# AI evaluation workflow
+
+How one answer gets from its confirmed text to a proposal for the person who marks it. The order of the steps is a
+[LangGraph](https://langchain-ai.github.io/langgraph/) graph in `backend/app/services/evaluation_graph.py`; the steps are
+functions in `backend/app/services/orchestrator.py`. What happens before and after is described in
+[assessment-workflow.md](assessment-workflow.md).
+
+The AI never gives marks. It says for each rubric criterion whether the answer meets it, and quotes the answer. Fixed rules
+turn that into a proposal, and a person decides.
+
+## The graph
+
+```mermaid
+flowchart TD
+    S([start]) --> load[load_answer]
+    load -- "already evaluated, or a question waits for approval" --> E([end])
+    load --> check[check_material]
+    check --> plan[plan_evaluation]
+    plan -- "nothing to mark, or no evaluator for it" --> store
+    plan --> ctx[retrieve_context]
+    ctx --> r1[first_reading]
+    r1 -- failed --> store
+    r1 -- "read once" --> v1[validate_reading] --> store
+    r1 --> r2[second_reading]
+    r2 -- failed --> store
+    r2 --> v2[validate_readings] --> cmp[compare_readings] --> store
+    store[store_proposal] --> conf[assess_confidence]
+    conf -- "any doubt" --> flag[flag_for_person] --> rec
+    conf -- "nothing stands out" --> cand[offer_as_candidate] --> rec
+    rec[record_outcome] --> E
+```
+
+| Step | What it does |
+| --- | --- |
+| `load_answer` | Stops if the current evaluation is still valid, or the question waits for approval. Notes the texts it starts from. |
+| `check_material` | Is there an answer, an approved rubric and an approved, non-empty model answer? |
+| `plan_evaluation` | Stores the plan: the type of answer (fixed rules, no AI) and the evaluators it needs. |
+| `retrieve_context` | Finds the approved notes that bear on the answer, and the approved rubric. |
+| `first_reading`, `second_reading` | Two separate calls to the AI with the same input. Neither is told what the other said. |
+| `validate_reading(s)` | Stores each reading with its model, prompt and input fingerprints. Flags quotes that are not in the answer. |
+| `compare_readings` | Compares the status of every criterion by fixed rules. Any difference: no AI marks at all. |
+| `store_proposal` | Reads the texts again; if one changed, the run is discarded. Otherwise the rules work out the marks. |
+| `assess_confidence` | Takes the weakest of text recognition, question match and AI confidence. |
+| `flag_for_person`, `offer_as_candidate` | Marks the answer for a closer look, or says that nothing calls for one. |
+| `record_outcome` | Writes the audit row and the steps taken, and updates the sheet's proposal. |
+
+Earlier and later stages are separate, because a person acts between them: reading the sheet (`submission_service`), a
+person's confirmation of the extracted text, and the decision and publication (`review_service`).
+
+## What the shape guarantees
+
+`backend/tests/test_evaluation_graph.py` walks every way through the graph and checks that:
+
+- two readings never reach the marks without the comparison;
+- marks are stored only by `store_proposal`, after the check that nothing changed meanwhile;
+- no step runs twice, so a run cannot award marks twice;
+- no step publishes a result or records a person's decision.
+
+## State
+
+`EvaluationState` is a validated Pydantic model. Each step returns only the fields it changes, and LangGraph checks the state
+before the next one: a step that returns something of another kind stops the run, and nothing is stored. What the AI said
+(`readings`), what the rules made of it (`ai_total`, `confidence`) and a person's marks are kept apart; the last are not in the
+state at all. Database rows and the AI client are passed beside it as LangGraph's runtime context.
+
+## Failures, retries and restarts
+
+- The AI provider is asked again a few times inside one call (`GEMINI_MAX_RETRIES`). If a reading still fails, the other one is
+  not requested, no marks are proposed, and the answer can be evaluated again.
+- One run is one database transaction. If it stops half-way, nothing of it is stored.
+- After a restart, evaluating the sheet again skips the answers that were finished and does not pay for them twice.
+- The graph has **no checkpoints and no pause for the person**. A checkpoint would copy students' answers into a second
+  store. The state that must last is the assessment database, and a person's decision, which may come weeks later, is
+  checked there against the texts and permissions of that moment.
+
+## Seeing what happened
+
+Every run stores its steps. The review page shows them under *Evaluation runs → Steps of this run*, and
+`GET /submissions/{id}` returns them as `history[].workflow`. The log gets one line for each run with ids, steps, flags and
+duration, and nothing a student or faculty wrote.
+
+LangGraph can send traces, including the state, to the LangSmith service when `LANGSMITH_TRACING` is set. SNAPTIX
+switches that off in the code for its own runs, whatever the environment says.
+
+## Limits
+
+- Two readings by one model are not two independent examiners. Both can make the same mistake.
+- Only text answers have an AI evaluator. Others go to a person without AI marks.
+- The confidence thresholds are provisional engineering values, not measured probabilities.

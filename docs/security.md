@@ -130,7 +130,8 @@ Audit rows and reviews are never deleted or updated by the application.
   using real student data.
 - `/docs` and `/openapi.json` are public and describe the API.
 - `docker-compose.yml` uses `qdrant/qdrant:latest`, a public development password, and Qdrant without an API key.
-- Only direct Python dependencies (and `pyasn1`) are pinned, so transitive versions can differ between installations.
+- `requirements.txt` pins direct Python dependencies. The transitive ones are fixed only if you install with
+  `-c backend/requirements.lock`, as the instructions and CI do.
 - The audits cover known advisories on the day they were run. CI does not repeat them.
 
 ## Local file permissions

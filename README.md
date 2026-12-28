@@ -217,7 +217,7 @@ cd knowledge-grounded-assessment
 
 python3 -m venv backend/.venv
 source backend/.venv/bin/activate              # Windows: backend\.venv\Scripts\activate
-pip install -r backend/requirements.txt        # includes PaddleOCR (about 1 GB)
+pip install -r backend/requirements.txt -c backend/requirements.lock        # includes PaddleOCR (about 1 GB)
 pip install -r backend/requirements-dev.txt    # pytest and httpx for tests
 
 docker compose up -d                           # PostgreSQL on 5432, Qdrant on 6333

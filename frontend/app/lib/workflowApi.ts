@@ -155,7 +155,9 @@ export interface ResponseView {
     model: string; prompt_version: string; prompt_sha256: string; answer_sha256: string; evaluated_at: string;
     retrieval: { status: string; refs: string[] };
   } | null;
-  history: { plan_id: string; status: string; current: boolean; at: string; model: string | null; prompt_version: string | null; readings_differ: string[]; errors: string[] }[];
+  history: { plan_id: string; status: string; current: boolean; at: string; model: string | null; prompt_version: string | null; readings_differ: string[]; errors: string[];
+    /** The steps this run took, in order; null for a run from before they were recorded. */
+    workflow: { version: number; steps: string[] } | null }[];
 }
 /** The questions and instructions an answer sheet was uploaded for. Recorded once, never changed. */
 export interface SheetTask {

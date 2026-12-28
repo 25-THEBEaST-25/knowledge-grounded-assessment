@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: backend/requirements*.txt
+          cache-dependency-path: backend/requirements*
 
       # PaddleOCR/PaddlePaddle are imported lazily in ocr_service and faked in
       # the test suite, so CI skips the ~1 GB install. Everything else is real.
@@ -38,7 +38,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           grep -viE '^(paddlepaddle|paddleocr)==' backend/requirements.txt > /tmp/requirements-ci.txt
-          pip install -r /tmp/requirements-ci.txt pytest "httpx>=0.27"
+          pip install -r /tmp/requirements-ci.txt -c backend/requirements.lock pytest "httpx>=0.27"
 
       - name: Run backend tests
         env:
@@ -67,7 +67,7 @@ jobs:
           GEMINI_API_KEY: ""
           SNAPTIX_TEST_POSTGRES_URL: postgresql+psycopg://snaptix:ci_password@localhost:5432/snaptix_test
         run: |
-          python -m pytest -q -rs -k postgres backend/tests/test_accounts.py backend/tests/test_invitations.py backend/tests/test_assessment_access.py backend/tests/test_migrations.py backend/tests/test_student_portal.py backend/tests/test_backup.py backend/tests/test_published_lock.py backend/tests/test_lost_answers.py backend/tests/test_content_lock.py backend/tests/test_question_saves.py backend/tests/test_show_and_approve_lock.py backend/tests/test_question_version.py backend/tests/test_max_marks_integrity.py backend/tests/test_model_answers.py backend/tests/test_student_notices.py backend/tests/test_upload_pause.py backend/tests/test_instructions.py backend/tests/test_replacements.py backend/tests/test_ai_proposals.py backend/tests/test_question_maximum.py backend/tests/test_older_routes_empty_answers.py backend/tests/test_data_before_upgrade.py backend/tests/test_course_plan_schema.py backend/tests/test_course_plans_api.py backend/tests/test_attainment.py backend/tests/test_second_reading.py backend/tests/test_unstorable_text.py | tee /tmp/pg-accounts.txt
+          python -m pytest -q -rs -k postgres backend/tests/test_accounts.py backend/tests/test_invitations.py backend/tests/test_assessment_access.py backend/tests/test_migrations.py backend/tests/test_student_portal.py backend/tests/test_backup.py backend/tests/test_published_lock.py backend/tests/test_lost_answers.py backend/tests/test_content_lock.py backend/tests/test_question_saves.py backend/tests/test_show_and_approve_lock.py backend/tests/test_question_version.py backend/tests/test_max_marks_integrity.py backend/tests/test_model_answers.py backend/tests/test_student_notices.py backend/tests/test_upload_pause.py backend/tests/test_instructions.py backend/tests/test_replacements.py backend/tests/test_ai_proposals.py backend/tests/test_question_maximum.py backend/tests/test_older_routes_empty_answers.py backend/tests/test_data_before_upgrade.py backend/tests/test_course_plan_schema.py backend/tests/test_course_plans_api.py backend/tests/test_attainment.py backend/tests/test_second_reading.py backend/tests/test_unstorable_text.py backend/tests/test_evaluation_graph.py | tee /tmp/pg-accounts.txt
           grep -qE "^827 passed" /tmp/pg-accounts.txt
 
   migrations:
@@ -124,7 +124,7 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: backend/requirements*.txt
+          cache-dependency-path: backend/requirements*
 
       - uses: actions/setup-node@v4
         with:
@@ -135,7 +135,7 @@ jobs:
       - name: Install backend dependencies (without paddle)
         run: |
           grep -viE '^(paddlepaddle|paddleocr)==' backend/requirements.txt > /tmp/requirements-ci.txt
-          pip install -r /tmp/requirements-ci.txt
+          pip install -r /tmp/requirements-ci.txt -c backend/requirements.lock
 
       - name: Install frontend dependencies and Chromium
         working-directory: frontend
