@@ -113,7 +113,7 @@ function ResponsePanel({
   const [busy, setBusy] = useState(false);
   const page = r.region_ref.regions?.[0]?.page ?? 1;
 
-  const canAccept = hasProposal(r) && !r.model_answer_empty;
+  const canAccept = hasProposal(r) && !r.model_answer_empty && r.ai_outdated.length === 0;
   const failed = failureReason(r);
 
   async function send(action: string) {
@@ -339,13 +339,25 @@ function ResponsePanel({
                 </p>
               ) : (
                 <p className="text-base font-semibold text-slate-950" data-testid="no-ai-marks">
-                  No AI marks{failed ? ": the AI evaluation failed" : " yet"} (out of {r.max_marks})
+                  No AI marks{failed ? ": the AI evaluation failed" : r.no_evaluator ? ": there is no AI evaluator for this type of answer" : " yet"} (out of {r.max_marks})
                 </p>
               )}
               {r.ai_marks_before_limit !== null && (
                 <p data-testid="ai-marks-limited" className="mt-1 text-sm leading-6 text-amber-900">
                   The criteria add up to {r.ai_marks_before_limit}, more than the question&apos;s {r.max_marks} marks, so the
                   AI proposal is limited to {r.ai_marks}. Check that this is right.
+                </p>
+              )}
+              {r.ai_outdated.length > 0 && (
+                <p role="alert" data-testid="ai-outdated" className="mt-1 text-sm leading-6 text-rose-900">
+                  The {r.ai_outdated.join(" and the ")} changed after the AI evaluated this answer, so these AI marks cannot be
+                  accepted. Evaluate again, or decide the marks yourself with Modify or Reject and a comment.
+                </p>
+              )}
+              {r.changed_since_review.length > 0 && (
+                <p data-testid="changed-since-review" className="mt-1 text-sm leading-6 text-amber-900">
+                  The {r.changed_since_review.join(" and the ")} changed after these marks were decided. The marks still count: check
+                  them, and review the answer again if they should change.
                 </p>
               )}
               {r.review_outdated && (
@@ -363,7 +375,7 @@ function ResponsePanel({
               )}
               {r.accepted_failed_evaluation && (
                 <p data-testid="accepted-failure" className="mt-1 text-sm leading-6 text-amber-900">
-                  These final marks came from accepting a failed AI evaluation, which earlier versions recorded as 0.
+                  These final marks came from accepting an AI evaluation that judged nothing, which earlier versions recorded as 0.
                   Nobody decided them: check the answer and set the marks with Modify and a comment.
                 </p>
               )}
@@ -516,6 +528,10 @@ function ResponsePanel({
               <p className="mt-2 text-xs leading-5 text-slate-700">
                 {r.model_answer_empty && hasProposal(r)
                   ? "These AI marks cannot be accepted: the question has no model answer."
+                  : r.ai_outdated.length > 0
+                  ? "These AI marks cannot be accepted: they were made before the change above."
+                  : r.no_evaluator
+                  ? "There are no AI marks to accept: decide the marks yourself with Modify or Reject and a comment."
                   : failed
                   ? "There are no AI marks to accept: the AI evaluation failed. A failure is never 0 marks."
                   : "There are no AI marks to accept until this answer\u2019s current text has been evaluated."}
@@ -662,12 +678,13 @@ export default function ReviewPage({
     }
   }
 
-  async function confirmAndEvaluate() {
+  /** `confirm`: the extracted text first; without it, only answers whose AI marks are missing or outdated are evaluated. */
+  async function runEvaluation(confirm: boolean) {
     setConfirming(true);
     setMsg("");
     setAlertMsg("");
     try {
-      await wf.confirmOcrReview(sid);
+      if (confirm) await wf.confirmOcrReview(sid);
       await wf.evaluate(sid);
     } catch (e) {
       setAlertMsg(
@@ -678,7 +695,7 @@ export default function ReviewPage({
       return;
     }
 
-    setMsg("OCR confirmed. Evaluation is running…");
+    setMsg(`${confirm ? "OCR confirmed. " : ""}Evaluation is running…`);
     // Evaluation runs in the background. The server set EVALUATING before it accepted the request, so any other
     // status means the run has ended.
     let latest: SubmissionView | null = null;
@@ -698,7 +715,7 @@ export default function ReviewPage({
     if (!latest) {
       setMsg(""); // still running: the page keeps following it
     } else {
-      const failed = latest.responses.filter((r) => !r.plan || r.plan.status !== "DONE");
+      const failed = latest.responses.filter((r) => !hasProposal(r));
       if (failed.length) {
         setMsg("");
         setAlertMsg(
@@ -716,6 +733,7 @@ export default function ReviewPage({
 
   const res = sub?.result;
   const cur = sub?.responses[active];
+  const outdated = !sub || res?.published || sub.replaced_by ? [] : sub.responses.filter((r) => r.ai_outdated.length > 0).map((r) => r.subquestion);
   const needsConfirmation =
     !!sub && !sub.replaced_by && sub.responses.length > 0 && !sub.ocr_review_confirmed;
 
@@ -857,11 +875,24 @@ export default function ReviewPage({
           <button
             type="button"
             disabled={confirming}
-            onClick={confirmAndEvaluate}
+            onClick={() => runEvaluation(true)}
             className={`${primaryButton} bg-indigo-700 hover:bg-indigo-800`}
           >
             {confirming ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
             {confirming ? "Evaluating…" : "Confirm OCR & evaluate"}
+          </button>
+        </div>
+      )}
+
+      {outdated.length > 0 && !needsConfirmation && (
+        <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+          <span className="flex items-center gap-2">
+            <AlertTriangle size={16} />
+            The AI marks of {outdated.join(", ")} were made before the question or its model answer changed.
+          </span>
+          <button type="button" disabled={confirming || following} onClick={() => runEvaluation(false)} className={`${primaryButton} bg-indigo-700 hover:bg-indigo-800`}>
+            {confirming ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+            {confirming ? "Evaluating…" : "Evaluate again"}
           </button>
         </div>
       )}

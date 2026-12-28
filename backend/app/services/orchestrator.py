@@ -10,7 +10,7 @@ from typing import Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, evaluation_service, policy, rag_service, text_evaluator
+from backend.app.services import audit, evaluation_service, policy, rag_service, review_service, text_evaluator
 from backend.app.services.assessment_engine import CriterionSpec, EvidenceItem, score_response
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.visible_text import has_visible_text
@@ -26,7 +26,7 @@ _MATH_RE = re.compile(r"(\d\s*[=+\-*/^]\s*\d|\\frac|\bsolve\b|\bcalculate\b|\bco
 
 
 class StaleEvaluationError(RuntimeError):
-    """The answer's text changed while it was being evaluated: the result must not be stored."""
+    """The answer, its question or its model answer changed while it was being evaluated: the result must not be stored."""
 
 
 def classify_response(question_text: str, answer_text: str) -> tuple[str, List[str]]:
@@ -64,7 +64,7 @@ def create_plan(db: Session, resp: m.StudentResponse, sq: m.SubQuestion) -> m.Ev
         db.add(m.EvaluationTask(
             plan_id=plan.id, evaluator=ev,
             reason="; ".join(reasons) if impl else f"{ev} evaluator is not implemented yet; requires faculty marking. ({'; '.join(reasons)})",
-            input_ref={"response_id": str(resp.id), "subquestion": sq.full_id},
+            input_ref={"response_id": str(resp.id), "subquestion": sq.full_id, **review_service.fingerprints(sq)},
             status="PENDING" if impl else "NOT_IMPLEMENTED"))
     db.flush()
     return plan
@@ -77,15 +77,19 @@ def _needed_for_mixed(reasons: List[str]) -> set:
 def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.LLM] = None, force: bool = False,
                       actor: str = "system") -> Dict:
     """Plan + run + score one response. Idempotent unless force=True: a response whose
-    current plan already finished is returned as-is (no re-run, no double marks).
-    Caller commits."""
+    current plan already finished is returned as-is (no re-run, no double marks), unless its question
+    or model answer changed since. While the question waits for approval nothing is done, and an
+    earlier proposal stays. Caller commits."""
     resp = db.get(m.StudentResponse, response_id)
     evaluated_text = resp.text  # what the evaluators see; checked again before anything is stored
     sq = db.get(m.SubQuestion, resp.subquestion_id)
     sub = db.get(m.Submission, resp.submission_id)
-    current = db.query(m.EvaluationPlan).filter_by(response_id=resp.id, superseded=False).first()
-    if current and current.status == "DONE" and not force:
+    current = review_service.current_plan(db, resp.id)
+    if current and current.status == "DONE" and not force and not review_service.outdated_inputs(db, current, sq):
         return {"status": "ALREADY_EVALUATED", "plan_id": str(current.id)}
+    if not sq.approved:  # changed after the run was claimed (submission_service.claim_evaluation)
+        return {"status": "BLOCKED", "flags": ["WAITING_FOR_APPROVAL"], "plan_id": str(current.id) if current else None}
+    judged_against = review_service.fingerprints(sq)
 
     hard_flags: List[str] = []
     rubric = sq.rubric
@@ -107,7 +111,7 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
         for t in plan.tasks:
             if t.status == "PENDING":
                 t.status, t.error = "FAILED", "Blocked: " + ", ".join(hard_flags)
-        _ensure_text_unchanged(db, resp, evaluated_text)
+        _ensure_unchanged(db, resp, evaluated_text, sq, judged_against)
         _finalize(db, resp, sq, plan, [], hard_flags)
         return {"status": "BLOCKED", "flags": hard_flags, "plan_id": str(plan.id)}
 
@@ -123,17 +127,23 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
         hard_flags.append("QUOTE_NOT_IN_ANSWER")  # the evaluator cited words the student did not write
     plan.status = "FAILED" if "EVALUATOR_FAILED" in hard_flags else "DONE"
     provider_error = next((t.error for t in plan.tasks if (t.input_ref or {}).get("provider_unavailable")), None)
-    _ensure_text_unchanged(db, resp, evaluated_text)
+    _ensure_unchanged(db, resp, evaluated_text, sq, judged_against)
     _finalize(db, resp, sq, plan, evidence_items, hard_flags)
     return {"status": plan.status, "plan_id": str(plan.id), "flags": hard_flags, "provider_error": provider_error}
 
 
-def _ensure_text_unchanged(db: Session, resp: m.StudentResponse, evaluated_text: str) -> None:
+def _ensure_unchanged(db: Session, resp: m.StudentResponse, evaluated_text: str, sq: m.SubQuestion, judged_against: Dict) -> None:
     """Re-read the answer text, locking the row until commit (FOR UPDATE on PostgreSQL), so a correction
-    can neither have landed while the evaluators ran nor land between this check and the commit."""
+    can neither have landed while the evaluators ran nor land between this check and the commit. The question and
+    its model answer are read again too; a change after that is found by review_service.outdated_inputs."""
     db.refresh(resp, attribute_names=["text"], with_for_update=True)
     if resp.text != evaluated_text:
         raise StaleEvaluationError("the answer text was corrected while it was being evaluated")
+    db.refresh(sq, attribute_names=["text", "approved", "model_answer"])
+    if sq.model_answer is not None:
+        db.refresh(sq.model_answer, attribute_names=["text"])
+    if not sq.approved or review_service.fingerprints(sq) != judged_against:
+        raise StaleEvaluationError("the question or its model answer was changed while the answer was being evaluated")
 
 
 def _run_text_task(db, task: m.EvaluationTask, resp, sq, sub, llm) -> List[EvidenceItem]:
@@ -156,7 +166,7 @@ def _run_text_task(db, task: m.EvaluationTask, resp, sq, sub, llm) -> List[Evide
     model = evaluation_service.get_model_name() if llm is None else "injected-test-llm"
     provenance = {  # enough to tell whether two evaluations had the same inputs and the same prompt
         "model": model, "prompt_version": diag["prompt_version"], "prompt_sha256": diag["prompt_sha256"],
-        "answer_sha256": text_evaluator.sha256(resp.text), "model_answer_sha256": text_evaluator.sha256(sq.model_answer.text),
+        "answer_sha256": text_evaluator.sha256(resp.text), **review_service.fingerprints(sq),
         "rubric": [{k: c[k] for k in ("code", "description", "max_marks")} for c in criteria],
         "retrieval": {"status": retrieval.status, "refs": [c["ref"] for c in retrieval.chunks]},
         "ocr_confidence": resp.ocr_confidence, "evaluated_at": _now().isoformat(),
@@ -209,5 +219,4 @@ def _finalize(db, resp, sq, plan, evidence_items, hard_flags: List[str]) -> None
                   {"ai_total": res.total, "max": res.max_total, "flags": flags, "confidence": conf.overall,
                    "band": conf.band})
     db.flush()
-    from backend.app.services.review_service import recompute_submission_result
-    recompute_submission_result(db, resp.submission_id)
+    review_service.recompute_submission_result(db, resp.submission_id)

@@ -2,11 +2,11 @@
 reviews are append-only and the latest one defines the final marks."""
 from typing import Dict, List, Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, replacements
+from backend.app.services import audit, content_lock, replacements, text_evaluator
 from backend.app.services.visible_text import has_visible_text
 
 
@@ -70,13 +70,18 @@ def missing_answers(db: Session, submission_id) -> List[str]:
         .order_by(m.SubQuestion.full_id)))
 
 
-def _refuse_incomplete_paper(db: Session, submission_id) -> None:
-    """The questions a student is marked on are exactly the approved ones: none missing, none unapproved."""
-    hold_assessment(db, db.scalar(select(m.Submission.assessment_id).where(m.Submission.id == submission_id)))
-    unapproved = list(db.scalars(
+def unapproved_questions(db: Session, submission_id) -> List[str]:
+    """Questions answered on this sheet that were changed and wait for approval."""
+    return list(db.scalars(
         select(m.SubQuestion.full_id).join(m.StudentResponse, m.StudentResponse.subquestion_id == m.SubQuestion.id)
         .where(m.StudentResponse.submission_id == submission_id, m.SubQuestion.approved.is_(False))
         .order_by(m.SubQuestion.full_id)))
+
+
+def _refuse_incomplete_paper(db: Session, submission_id) -> None:
+    """The questions a student is marked on are exactly the approved ones: none missing, none unapproved."""
+    hold_assessment(db, db.scalar(select(m.Submission.assessment_id).where(m.Submission.id == submission_id)))
+    unapproved = unapproved_questions(db, submission_id)
     if unapproved:
         raise ReviewConflictError(f"Not published: {', '.join(unapproved)} was changed and is waiting for approval. "
                                   "Approve the assessment, check the marks, then publish.")
@@ -132,7 +137,8 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
         max_marks = min(max_marks, sq.max_marks) if scores else sq.max_marks
     # AI marks exist only after a successful evaluation of the current text. A failed, blocked or missing evaluation
     # has none (None), never 0: a person must decide those marks.
-    awarded = round(sum(s.awarded for s in scores), 4) if scores and _has_ai_proposal(db, resp.id) else None
+    plan = current_plan(db, resp.id)
+    awarded = round(sum(s.awarded for s in scores), 4) if scores and _proposes_marks(plan) else None
     ai = None if awarded is None else min(awarded, max_marks)
     review = latest_review(db, resp.id)
     counts = review is not None and review_counts(review, sq.max_marks, max_marks)
@@ -141,6 +147,7 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
             "ai_marks_before_limit": awarded if awarded is not None and awarded > max_marks + 1e-9 else None,
             "review_outdated": ({"final_marks": review.final_marks, "max_marks": review.max_marks}
                                 if review is not None and not counts else None),
+            "ai_outdated": outdated_inputs(db, plan, sq) if awarded is not None else [],
             "reviewed": counts, "evaluator_confidence": conf,
             "overall_confidence": round(min(resp.ocr_confidence, resp.mapping_confidence, conf), 4)}
 
@@ -149,17 +156,73 @@ def has_model_answer(sq: m.SubQuestion) -> bool:
     return sq.model_answer is not None and has_visible_text(sq.model_answer.text)
 
 
-def _has_ai_proposal(db: Session, response_id) -> bool:
-    """True only when the current text was evaluated successfully. A FAILED plan (provider error, timeout, quota,
-    malformed output, or blocked by a missing answer or rubric) proposes nothing: it is never read as 0 marks."""
-    return db.query(m.EvaluationPlan).filter(
-        m.EvaluationPlan.response_id == response_id, m.EvaluationPlan.superseded.is_(False),
-        m.EvaluationPlan.status == "DONE").first() is not None
+def current_plan(db: Session, response_id) -> Optional[m.EvaluationPlan]:
+    return db.query(m.EvaluationPlan).filter_by(response_id=response_id, superseded=False).first()
+
+
+def _proposes_marks(plan: Optional[m.EvaluationPlan]) -> bool:
+    """True only when an evaluator judged the current text. A FAILED plan (provider error, timeout, quota, malformed
+    output, or blocked by a missing answer or rubric) proposes nothing, and neither does a DONE one whose only evaluators
+    do not exist yet (a calculation, code, a drawing): it is never read as 0 marks."""
+    return plan is not None and plan.status == "DONE" and any(t.status == "DONE" for t in plan.tasks)
+
+
+def without_evaluator(plan: Optional[m.EvaluationPlan]) -> bool:
+    """The evaluation finished, but there is no AI evaluator for this type of answer."""
+    return plan is not None and plan.status == "DONE" and not _proposes_marks(plan)
+
+
+def fingerprints(sq: m.SubQuestion) -> Dict[str, str]:
+    """What an answer is judged against, as recorded with each evaluation. The rubric is not in it: once used, it cannot
+    be replaced. A changed maximum is review_counts()."""
+    return {"question_sha256": text_evaluator.sha256(sq.text or ""),
+            "model_answer_sha256": text_evaluator.sha256(sq.model_answer.text if sq.model_answer else "")}
+
+
+_INPUTS = {"question_sha256": "question", "model_answer_sha256": "model answer"}
+
+
+def outdated_inputs(db: Session, plan: Optional[m.EvaluationPlan], sq: m.SubQuestion) -> List[str]:
+    """Which of the texts the evaluation used were changed since: "question", "model answer". Evaluations from before the
+    question was recorded are compared by their model answer only."""
+    if plan is None:
+        return []
+    ids = [t.id for t in plan.tasks]
+    raw = db.scalars(select(m.EvaluationResult.raw_output).where(m.EvaluationResult.task_id.in_(ids))) if ids else ()
+    used = {k: v for source in (*((r or {}).get("provenance") or {} for r in raw), *(t.input_ref or {} for t in plan.tasks))
+            for k, v in source.items() if k in _INPUTS}
+    now = fingerprints(sq)
+    return [name for key, name in _INPUTS.items() if used.get(key, now[key]) != now[key]]
+
+
+def changed_since_review(db: Session, resp: m.StudentResponse, sq: m.SubQuestion, review: Optional[m.HumanReview]) -> List[str]:
+    """Which texts read differently now than when a person decided these marks: "question", "model answer", "answer". From
+    the audit log, which holds the earlier text of every change (question material: since real edits are recorded). For the
+    reviewer to see: the marks still count until a person decides them again."""
+    if review is None:
+        return []
+    now = {"text": sq.text or "", "model_answer": sq.model_answer.text if sq.model_answer else None, "answer": resp.text}
+    documents = [str(i) for i in db.scalars(select(m.Document.id).where(m.Document.assessment_id == sq.question.assessment_id))]
+    then: Dict = {}
+    for row in db.scalars(select(m.AuditLog).where(m.AuditLog.created_at > review.created_at, or_(
+            and_(m.AuditLog.action == "subquestion.edited", m.AuditLog.entity_id == str(sq.id)),
+            and_(m.AuditLog.action == "document.uploaded", m.AuditLog.entity_id.in_(documents)),
+            and_(m.AuditLog.action == "response.text_corrected", m.AuditLog.entity_id == str(resp.id)),
+    )).order_by(m.AuditLog.created_at)):
+        payload = row.payload or {}
+        if row.action == "response.text_corrected":
+            then.setdefault("answer", payload.get("previous_text"))
+            continue
+        changes = payload.get("changes") or {}
+        for key, change in (changes if row.action == "subquestion.edited" else changes.get(sq.full_id) or {}).items():
+            then.setdefault(key, change["from"])  # the first change after the review started from what it saw
+    names = {"text": "question", "model_answer": "model answer", "answer": "answer"}
+    return [name for key, name in names.items() if key in then and then[key] != now[key]]
 
 
 def failed_evaluation_reason(db: Session, response_id) -> Optional[str]:
     """Why the current evaluation proposed no marks, for the reviewer; None when it succeeded or never ran."""
-    plan = db.query(m.EvaluationPlan).filter_by(response_id=response_id, superseded=False).first()
+    plan = current_plan(db, response_id)
     if plan is None or plan.status != "FAILED":
         return None
     errors = [t.error for t in plan.tasks if t.status == "FAILED" and t.error]
@@ -218,14 +281,21 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
             if reason:
                 raise ReviewError(f"there are no AI marks to accept: the AI evaluation of this answer failed ({reason}). "
                                   "Evaluate it again, or decide the marks yourself with MODIFY or REJECT and a comment")
+            if without_evaluator(current_plan(db, resp.id)):
+                raise ReviewError("there are no AI marks to accept: there is no AI evaluator for this type of answer. Decide "
+                                  "the marks yourself with MODIFY or REJECT and a comment")
             raise ReviewError("there are no AI marks to accept: this answer has not been evaluated since its text "
                               "was extracted or corrected. Evaluate it first, or set the marks with MODIFY")
+        if marks["ai_outdated"]:
+            raise ReviewError(f"the AI marks cannot be accepted: the {' and the '.join(marks['ai_outdated'])} changed after "
+                              "the AI evaluated this answer. Evaluate it again, or decide the marks yourself with MODIFY or "
+                              "REJECT and a comment")
         final = ai
     else:
         if final_marks is None and action == "MODIFY":
             raise ReviewError("final_marks is required to modify")
         final = 0.0 if final_marks is None else float(final_marks)
-        if action == "MODIFY" and has_proposal and abs(final - ai) < 1e-9:
+        if action == "MODIFY" and has_proposal and not marks["ai_outdated"] and abs(final - ai) < 1e-9:
             raise ReviewError("modified marks equal the AI proposal; use ACCEPT")
         if action in {"MODIFY", "REJECT"} and not comment.strip():
             raise ReviewError("a comment/reason is required to modify or reject")

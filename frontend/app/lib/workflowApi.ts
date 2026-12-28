@@ -110,6 +110,12 @@ export interface ResponseView {
   confidence_band: string; accepted_failed_evaluation: boolean; ai_marks: number | null; max_marks: number; final_marks: number | null; reviewed: boolean;
   /** The latest review no longer counts: the question's maximum changed after it. Its own maximum is null if unknown. */
   review_outdated: { final_marks: number; max_marks: number | null } | null;
+  /** "question", "model answer": changed after the AI evaluated this answer. Its marks are kept but cannot be accepted. */
+  ai_outdated: string[];
+  /** "question", "model answer", "answer": changed after a person decided the marks, which still count. */
+  changed_since_review: string[];
+  /** The evaluation ran, but no AI evaluator exists for this type of answer: there are no AI marks. */
+  no_evaluator: boolean;
   /** What the AI's criteria add up to, when that is more than the question's maximum. */
   ai_marks_before_limit: number | null;
   criteria: CriterionView[];

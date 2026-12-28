@@ -65,6 +65,11 @@ PROCESS_DURING_EVALUATION_ERROR = (
 PROCESSING_ALREADY_RUNNING_ERROR = (
     "This answer sheet is already being processed. Nothing new was started. Wait until processing finishes "
     "(status no longer PROCESSING), then review the extracted answers and confirm the OCR.")
+def _evaluation_waits_error(waiting: List[str]) -> str:
+    return (f"Not evaluated: {', '.join(waiting)} was changed and is waiting for approval. Nothing was changed, and earlier AI "
+            "marks were kept. Approve the assessment, then evaluate again.")
+
+
 WAITING_FOR_APPROVAL_ERROR = (
     "The answer sheet was not read: the assessment's materials are waiting for approval. The sheet and every answer "
     "already stored were kept. Approve the assessment, then process the sheet again.")
@@ -510,7 +515,8 @@ def ensure_ready_for_evaluation(sub: Optional[m.Submission]) -> None:
 def claim_evaluation(db: Session, submission_id) -> None:
     """Atomically move a ready submission to EVALUATING; the caller commits. This is a compare-and-set on
     the submission row, so of two concurrent claims, or a claim and an OCR correction, exactly one wins.
-    Raises SubmissionError (not ready) or EvaluationInProgressError (a run already holds the claim)."""
+    Raises SubmissionError (not ready), EvaluationInProgressError (a run already holds the claim) or
+    WaitingForApprovalError (a question of this sheet was changed: evaluating now would only drop earlier AI marks)."""
     sub = db.get(m.Submission, submission_id)
     ensure_ready_for_evaluation(sub)
     if sub.status == EVALUATING:
@@ -528,6 +534,10 @@ def claim_evaluation(db: Session, submission_id) -> None:
         raise EvaluationInProgressError(EVALUATION_ALREADY_RUNNING_ERROR if sub.status == EVALUATING
                                         else "The submission changed while evaluation was starting; try again.")
     review_service.refuse_if_published(db, sub.id)  # the claim holds the row: publishing waits for it, or came first
+    review_service.hold_assessment(db, sub.assessment_id)
+    waiting = review_service.unapproved_questions(db, sub.id)
+    if waiting:
+        raise WaitingForApprovalError(_evaluation_waits_error(waiting))
 
 
 def evaluate_submission(session_factory, submission_id, *, llm=None, force: bool = False, actor: str = "system") -> Dict:
