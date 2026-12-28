@@ -110,7 +110,7 @@ def _read_images(kind: str, images: Dict[int, Optional[bytes]], ocr_fn: OcrFn, o
     for number, image in images.items():
         try:
             if not image:
-                raise ValueError(f"The {kind} {number} of this sheet cannot be shown.")
+                raise ValueError(f"{kind.capitalize()} {number} of this sheet is damaged, too large or of a kind that is not read.")
             ocr = ocr_fn(image)
         except OCRUnavailableError:  # not about this page: the whole sheet is read again later
             raise

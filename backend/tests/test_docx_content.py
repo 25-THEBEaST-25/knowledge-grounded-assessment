@@ -127,6 +127,7 @@ def test_a_picture_turned_in_word_is_read_as_it_is_shown():
 
 @pytest.mark.parametrize("name, blob", [
     ("a decompression bomb", encoded(Image.new("1", (20_000, 20_000)))),
+    ("larger than the OCR limit, though Pillow would open it", encoded(Image.new("1", (7_000, 7_000)))),
     ("a format that is not read", encoded(Image.new("RGB", (50, 50)), "BMP")),
 ])
 def test_a_picture_that_is_refused_does_not_lose_the_text(name, blob):

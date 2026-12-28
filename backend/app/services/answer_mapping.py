@@ -19,7 +19,8 @@ Where an answer is on the sheet. Each region says on which page (or in which pic
 was read. Its ``bands`` are the strips of that page which belong to this answer and to nothing else: from its marker down
 to the next marker, or to the end of the page. visual_evaluator.answer_images sends only these strips to the AI provider,
 so ``bands`` is None whenever they are uncertain: another answer's writing reaches into the strip, the page has no marker,
-or the answer may go on at the top of the next page, before the first marker there.
+the answer may go on at the top of the next page, before the first marker there, or the number of another question was found
+nowhere on the sheet (its answer may then stand inside any strip).
 """
 from dataclasses import dataclass, field
 from statistics import median
@@ -80,6 +81,7 @@ class AnswerSheetMapper:
     def __init__(self, expected_question_ids: Optional[Sequence[str]]):
         self._expected = list(expected_question_ids or [])
         self._parts: Dict[str, Dict] = {}
+        self._numbers: set = set()  # the questions whose number was found, with or without text after it
         self._open: Optional[str] = None  # the answer that was last on the page before
         self.unplaced_pictures: List[int] = []  # pictures of a DOCX sheet that come before any question number
 
@@ -102,6 +104,7 @@ class AnswerSheetMapper:
         """`size`: width and height of the image the OCR boxes are measured in. Without it no strip is recorded."""
         seg_result = segment_answers(ocr.text, expected_question_ids=self._expected)
         evidence = build_answer_evidence(seg_result.segments, ocr)
+        self._numbers |= {normalize_question_id(qid) for _, qid in seg_result.markers}
         bands = _bands(seg_result.markers, ocr.lines, size[1]) if size and seg_result.markers else {}
         self._continue_from_previous_page(page_no, seg_result, ocr, size)
         for seg in seg_result.segments:
@@ -149,6 +152,7 @@ class AnswerSheetMapper:
                           mean_confidence=sum(line.confidence for line in lines) / len(lines) if lines else 0.0)
         seg_result = segment_answers(whole.text, expected_question_ids=self._expected)
         evidence = build_answer_evidence(seg_result.segments, whole)
+        self._numbers |= {normalize_question_id(qid) for _, qid in seg_result.markers}
         regions = self._document_regions(parts, [(at, normalize_question_id(qid)) for at, qid in seg_result.markers])
         for seg in seg_result.segments:
             key = normalize_question_id(seg.question_id)
@@ -184,7 +188,7 @@ class AnswerSheetMapper:
         return regions
 
     def regions_without_text(self, key: str) -> List[Dict]:
-        """Where the question number was found although no text of an answer was: there may be a drawing."""
+        """Where the question number was found although no text of an answer was: there may be a drawing. Call answers() first."""
         a = self._parts.get(key)
         return a["regions"] if a and not a["detected"] else []
 
@@ -194,6 +198,9 @@ class AnswerSheetMapper:
         so an answer whose marker is on a later page is not mistaken for a missing one."""
         detected = {key for key, a in self._parts.items() if a["detected"]}
         missing = [qid for qid in (normalize_question_id(q) for q in self._expected) if qid not in detected]
+        if {normalize_question_id(q) for q in self._expected} - self._numbers:
+            for key in self._parts:
+                self._uncertain(key)
         answers = {}
         for key in (k for k in self._parts if k in detected):
             a = self._parts[key]

@@ -43,7 +43,7 @@ def images_of(tmp_path, monkeypatch, pages, readings, key="Q1a", expected=("Q1a"
         name, content = "s.png", pages[0]
     else:
         name, content = "s.pdf", b"%PDF"
-        monkeypatch.setattr("backend.app.services.answer_sheet.render_pdf_pages", lambda _content: pages)
+        monkeypatch.setattr("backend.app.services.pdf_utils.render_pdf_pages", lambda _content: pages)
     mapper = AnswerSheetMapper(list(expected))
     for number, reading in enumerate(readings, start=1):
         if reading is None:
@@ -91,10 +91,11 @@ def test_an_answer_on_two_pages_with_its_number_on_both(tmp_path, monkeypatch):
     (page((GREEN, 50, 300), (BLUE, 500, 700)), ocr(("Q1(b) window", 500, 540))),  # a drawing without words goes on
     (page((GREEN, 50, 300)), ocr()),  # the whole page is a drawing
     (page((GREEN, 50, 300)), None),  # the page could not be read
-])
+], ids=["text", "drawing", "whole page", "unread"])
 def test_an_answer_that_may_go_on_overleaf_without_its_number_gives_no_pictures(tmp_path, monkeypatch, second_page, reading):
-    pages = [page((GREEN, 200, 900)), second_page]
-    assert images_of(tmp_path, monkeypatch, pages, [ocr(("Q1(a) SYN", 200, 240)), reading]) == []
+    pages = [page((GREEN, 200, 900)), second_page, page((BLUE, 100, 400))]  # both numbers are on the sheet
+    readings = [ocr(("Q1(a) SYN", 200, 240)), reading, ocr(("Q1(b) window", 100, 140))]
+    assert images_of(tmp_path, monkeypatch, pages, readings) == []
 
 
 def test_an_empty_top_of_the_next_page_does_not_hide_the_answer(tmp_path, monkeypatch):
@@ -111,6 +112,11 @@ def test_an_empty_top_of_the_next_page_does_not_hide_the_answer(tmp_path, monkey
 ])
 def test_an_uncertain_boundary_gives_no_pictures(tmp_path, monkeypatch, reading):
     assert images_of(tmp_path, monkeypatch, [ONE_PAGE], [reading]) == []
+
+
+def test_a_question_whose_number_was_not_read_may_be_inside_any_strip(tmp_path, monkeypatch):
+    unread = ocr(("Name: Asha R001", 40, 80), ("Q1(a) SYN", 200, 240), ("window", 600, 640))
+    assert images_of(tmp_path, monkeypatch, [ONE_PAGE], [unread]) == []
 
 
 def test_a_question_number_with_only_a_drawing_still_has_its_picture(tmp_path, monkeypatch):
