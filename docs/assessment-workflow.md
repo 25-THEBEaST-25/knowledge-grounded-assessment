@@ -363,6 +363,8 @@ Reviews from before migration `0008` have no recorded maximum. They count while 
 next changed, the one valid until then is recorded on them.
 
 `python -m backend.app.cli check-marks` lists results whose marks do not fit their questions, published ones included.
+`check-results` lists students with more than one published result in an assessment (earlier versions allowed it; both stay
+visible until the owner unpublishes one) and final marks from accepting an evaluation that judged nothing. Both only read.
 It only reads. A published one stays as the student saw it until someone unpublishes it with a reason.
 
 ---

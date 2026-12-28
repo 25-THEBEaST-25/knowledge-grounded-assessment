@@ -102,8 +102,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0012 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0013 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -134,14 +134,19 @@ questions students see now. It prints how many visible assessments wait for appr
 after it. No other value changes. Downgrading drops the notices.
 
 `0010` adds `assessments.uploads_interrupted_at` (NULL) and `interrupted_by_hiding` (false). No existing value changes. It
-prints how many assessments have student uploads switched on but wait for approval: since when is not known, so their owners
-must check the deadline themselves.
+prints how many assessments have student uploads switched on but wait for approval. `0013` then reads from the audit log since
+when they wait and fills it in, so their students get the lost time back with the approval; no other value changes, and it
+prints how many it could not fill: their owners must check the deadline themselves. Its downgrade changes nothing.
 
 `0011` adds `submissions.task` (NULL): the questions and instructions each new sheet was uploaded for. Existing sheets stay
 NULL. Downgrading drops these records.
 
 `0012` adds the empty table `replacement_permissions`. Existing sheets are not linked to each other. Downgrading drops the
 table; which sheet replaced which is then only in the audit log.
+
+After upgrading, run `python -m backend.app.cli check-results` (read-only) too. It lists students with more than one published
+result in an assessment, which earlier versions allowed (the owner unpublishes the ones that do not count, with a reason), and
+final marks that came from accepting an evaluation that had judged nothing (a person reviews them again).
 
 ## 6. Start the backend
 

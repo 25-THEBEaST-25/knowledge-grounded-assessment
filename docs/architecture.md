@@ -155,7 +155,7 @@ backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirma
                      0005 (account ids on audit rows and reviews), 0006 (no AI marks when an evaluation failed), 0007 (student access and roster),
                      0008 (the maximum marks a review was given out of), 0009 (notices to students, shown questions),
                      0010 (interrupted uploads), 0011 (task of each sheet),
-                     0012 (replacement permissions)
+                     0012 (replacement permissions), 0013 (interruptions from before 0010)
 backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
                      preflight.py: startup checks (scripts/start.sh), changes nothing
 scripts/             start.sh / stop.sh (both servers, background), demo.sh, demo_env.sh

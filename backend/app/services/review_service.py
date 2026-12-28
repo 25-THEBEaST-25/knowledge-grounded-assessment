@@ -431,6 +431,32 @@ def impossible_results(db: Session) -> List[Dict]:
     return out
 
 
+def students_with_several_published(db: Session) -> List[Dict]:
+    """Read-only report: students who see more than one published result in an assessment. Earlier versions allowed it; since
+    then publishing a second one is refused (replacements.refuse_publishing). Which one counts is the owner's decision."""
+    sheets: Dict = {}
+    for sub in db.query(m.Submission).join(m.AssessmentResult, m.AssessmentResult.submission_id == m.Submission.id).filter(
+            m.AssessmentResult.published.is_(True)).order_by(m.Submission.created_at, m.Submission.id):
+        sheets.setdefault((sub.assessment_id, sub.student_id), []).append(str(sub.id))
+    return [{"assessment_id": str(assessment_id), "submission_ids": ids} for (assessment_id, _), ids in sheets.items() if len(ids) > 1]
+
+
+def accepted_unjudged(db: Session, resp: m.StudentResponse) -> bool:
+    """The final marks come from ACCEPT on an evaluation that judged nothing. Before failed evaluations, and answers
+    without an AI evaluator, proposed nothing, that recorded 0 marks nobody decided."""
+    review, plan = latest_review(db, resp.id), current_plan(db, resp.id)
+    return (review is not None and review.action == "ACCEPT" and plan is not None
+            and (plan.status == "FAILED" or without_evaluator(plan)))
+
+
+def accepted_unjudged_answers(db: Session) -> List[Dict]:
+    """Read-only report of all of them, published or not."""
+    published = set(db.scalars(select(m.AssessmentResult.submission_id).where(m.AssessmentResult.published.is_(True))))
+    return [{"submission_id": str(r.submission_id), "question": db.get(m.SubQuestion, r.subquestion_id).full_id,
+             "published": r.submission_id in published}
+            for r in db.query(m.StudentResponse).order_by(m.StudentResponse.created_at) if accepted_unjudged(db, r)]
+
+
 # ---------- changing the maximum marks of a question ----------
 MARKS_REASON_MAX = 500
 
