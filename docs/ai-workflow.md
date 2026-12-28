@@ -63,6 +63,14 @@ before the next one: a step that returns something of another kind stops the run
 (`readings`), what the rules made of it (`ai_total`, `confidence`) and a person's marks are kept apart; the last are not in the
 state at all. Database rows and the AI client are passed beside it as LangGraph's runtime context.
 
+## Drawings
+
+If a question asks for a drawing and `VISUAL_EVALUATION_ENABLED` is on, both readings look at the pictures of this answer instead
+of its text alone ([multimodal-ingestion.md](multimodal-ingestion.md)). The steps are the same. What the AI says it *sees* is kept and
+shown apart from words a student wrote, and every such answer is flagged (`JUDGED_FROM_PICTURE`), because the claim cannot be
+checked against a text. Without the setting, or if it is uncertain which part of the page belongs to the answer, nothing is
+sent and a person marks the drawing.
+
 ## Text that tries to instruct the AI
 
 A student's answer and the retrieved notes are marked in the prompt as data. A tag that imitates these marks (such as
@@ -92,5 +100,5 @@ switches that off in the code for its own runs, whatever the environment says.
 ## Limits
 
 - Two readings by one model are not two independent examiners. Both can make the same mistake.
-- Only text answers have an AI evaluator. Others go to a person without AI marks.
+- Only text answers and, if it is switched on, drawings have an AI evaluator. Others go to a person without AI marks.
 - The confidence thresholds are provisional engineering values, not measured probabilities.

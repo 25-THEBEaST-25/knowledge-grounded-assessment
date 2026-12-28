@@ -784,7 +784,7 @@ student/document text is delimited as untrusted data.
 
 ## Known limitations and technical debt
 
-- Only the TEXT evaluator exists. MATH/CODE/VISUAL/MCQ responses are routed and labelled `NOT_IMPLEMENTED`
+- Drawings have an AI evaluator only if it is switched on. MATH/CODE/MCQ responses are routed and labelled `NOT_IMPLEMENTED`
   (no marks simulated); they require faculty marking.
 - The two readings come from one model with one prompt. They are not independent examiners, and how often they differ, or
   agree on a mistake, has not been measured.

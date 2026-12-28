@@ -29,6 +29,7 @@ os.environ.update(
     CORS_ORIGINS=os.environ["E2E_FRONTEND_URL"],
     GEMINI_API_KEY="",
     OCR_CACHE_ENABLED="true",
+    VISUAL_EVALUATION_ENABLED="true",  # the pictures go to scripted_gemini below
 )
 for name in ("QDRANT_URL", "QDRANT_API_KEY", "FACULTY_API_KEY", "STUDENT_API_KEY"):
     os.environ.pop(name, None)
@@ -71,10 +72,13 @@ class ScriptedOCR:
         return ocr_service.OCRResult(text="\n".join(script["lines"]), lines=lines, mean_confidence=conf, engine="e2e-fake")
 
 
-def scripted_gemini(_model: str, prompt: str):
+def scripted_gemini(_model: str, contents):
     """A criterion is SATISFIED when its last word appears in the answer, else MISSING: correcting the OCR text
     therefore changes the marks. `[gemini-fails:N]` in an answer makes its first N calls fail. `[readings-differ]` makes
     every second reading of that answer find the first criterion MISSING."""
+    if not isinstance(contents, str):
+        return _scripted_look(contents)
+    prompt = contents
     answer = re.search(r"<student_answer_data>\n(.*)\n</student_answer_data>", prompt, re.S).group(1)
     time.sleep(STEP_SECONDS)
     fails = re.search(r"\[gemini-fails:(\d+)\]", answer)
@@ -98,6 +102,16 @@ def scripted_gemini(_model: str, prompt: str):
         if second:
             out[0].update(status="MISSING", evidence="", rationale="The second reading does not find it.")
     return SimpleNamespace(text=json.dumps({"criteria": out}))
+
+
+def _scripted_look(contents):
+    """A drawing: the fake says it sees every criterion, and names the pictures it was given."""
+    time.sleep(STEP_SECONDS)
+    criteria = json.loads(re.search(r"<rubric_criteria>\n(.*)\n</rubric_criteria>", contents[0].text, re.S).group(1))
+    pictures = sum(1 for part in contents if part.inline_data)
+    return SimpleNamespace(text=json.dumps({"criteria": [
+        {"code": c["code"], "status": "SATISFIED", "evidence": f"{pictures} picture(s): an arrow labelled {c['description'].split()[-1]}",
+         "ocr_quote": "", "rationale": "The arrow is there.", "confidence": 0.95, "source_refs": []} for c in criteria]}))
 
 
 def _crash_on_request(real):

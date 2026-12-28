@@ -698,8 +698,8 @@ For each response, `evaluate_response` runs the workflow of `evaluation_graph.py
    to label the response `TEXT`, `MATH`, `CODE`, `VISUAL`, `MCQ` or `MIXED`. It persists an
    `evaluation_plans` row and one `evaluation_tasks` row per needed evaluator. Earlier plans are marked
    `superseded`.
-4. Runs every `PENDING` task. Only the **TEXT** evaluator is implemented. `MATH`, `CODE`, `VISUAL` and
-   `MCQ` tasks are recorded as `NOT_IMPLEMENTED` and add the `EVALUATOR_NOT_IMPLEMENTED` flag; no marks are
+4. Runs every `PENDING` task. The **TEXT** evaluator is always there. The **VISUAL** one takes its place for drawings if it is
+   switched on and the pictures of the answer are certain ([multimodal-ingestion.md](multimodal-ingestion.md)). Other tasks are recorded as `NOT_IMPLEMENTED` and add the `EVALUATOR_NOT_IMPLEMENTED` flag; no marks are
    simulated. For `MIXED` responses the TEXT task always runs for the conceptual part.
    The TEXT evaluator is called **twice**, separately, with one and the same input; the second call does not see
    the first result. If either call fails, the task fails and nothing of it is stored.
@@ -914,7 +914,7 @@ Request handling conventions in `api/assessments.py`:
 These are the architectural limits of the current implementation. The full technical-debt list is
 in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technical-debt).
 
-- **Only the TEXT evaluator exists** in the workflow. MATH, CODE, VISUAL and MCQ responses are routed
+- **There are evaluators for text and, if switched on, for drawings.** MATH, CODE and MCQ responses are routed
   and labelled `NOT_IMPLEMENTED`; faculty must mark them.
 - **Two readings, one model.** The consensus judge compares two readings by the same Gemini model; a mistake made in both
   passes it. Nothing about its effect has been measured.
@@ -949,12 +949,10 @@ matrix (`outcome_mappings`) and the CO levels ([§4](#course-outcome-attainment)
 The evaluation of one answer is a LangGraph workflow since this version: [ai-workflow.md](ai-workflow.md). The stages before
 and after it (reading a sheet, a person's confirmation, decision and publication) stay ordinary transactions on purpose.
 
-### 15.3 Multimodal evaluation (planned)
+### 15.3 More evaluators (planned)
 
-Specialised evaluators for MATH, CODE, VISUAL (diagram) and MCQ answers, and sending cropped answer
-regions to a multimodal model. The orchestrator already creates `NOT_IMPLEMENTED` tasks for these types
-and `student_responses.region_ref` already stores page and bounding-box references, so new evaluators
-can plug into the existing plan/task/evidence structure.
+MATH, CODE and MCQ answers have no evaluator: a person marks them. The workflow records such tasks as `NOT_IMPLEMENTED`, so a new
+evaluator with the output of `text_evaluator` can take their place.
 
 ### 15.4 Other planned improvements
 
