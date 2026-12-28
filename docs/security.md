@@ -20,7 +20,9 @@ audit and the measures below do **not** make it production-secure. See [Remainin
 React (19.2.4), FastAPI (0.141.1) and Starlette (1.3.1) had no reported advisories and were not changed.
 
 Open advisory (December 2026): Pillow 13.0.0 has GHSA-rr9w-vmjp-9cg9 (a crash in `ImageMath` division) with no fixed
-version yet. SNAPTIX never calls `ImageMath`, so it is not affected; upgrade when a fix is released.
+version yet. SNAPTIX never calls `ImageMath`, PaddleOCR does not load it, and the crafted TIFF it needs
+is refused, so it is not affected. A test fails if that changes. 13.0.0 is the newest release (checked on 29 December 2026);
+upgrade when a fix is released.
 
 Repeat the audit:
 

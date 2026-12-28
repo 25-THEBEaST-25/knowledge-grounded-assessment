@@ -101,6 +101,11 @@ faculty account that is a member of the assessment; the student endpoint needs t
    approved. If one cannot be read, nothing is approved. The embedding service, which can take a minute, is asked before
    anything is locked, so uploads and reviews do not wait for it. Approved material is then indexed into Qdrant and
    the assessment becomes `MATERIALS_APPROVED`.
+   Approvals of different assessments do not wait for each other (on SQLite, which has one writer at a time, they take
+   turns). Two approvals of the same assessment run one after the other, and approving again adds nothing: the vectors are
+   replaced, and the store of the older one-sheet tool skips texts it has. That store is filled only after the approval was
+   saved. If the database gives up waiting for another change (deadlock, lock timeout), the reply is 503, nothing is
+   approved, and the approval can be repeated.
 4. **Answer-sheet upload.** Allowed only after approval. PDF, PNG and JPEG are accepted; the file's content
    must match its extension (magic bytes), and the size must be under `MAX_UPLOAD_MB`. A student row is
    created from the roll number if needed. Re-uploading the same file for the same student is idempotent.

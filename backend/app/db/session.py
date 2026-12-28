@@ -10,6 +10,7 @@ from typing import Iterator
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,12 @@ def set_engine(engine: Engine) -> None:
     _enable_sqlite_fk(engine)
     _engine = engine
     _SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def is_busy(exc: OperationalError) -> bool:
+    """Whether the database gave up because of another transaction, not because it failed: the same request can work a moment
+    later. PostgreSQL: lock timeout, deadlock, serialization failure. SQLite: another writer for more than 5 seconds."""
+    return getattr(exc.orig, "sqlstate", None) in {"55P03", "40P01", "40001"} or "database is locked" in str(exc.orig)
 
 
 def new_session() -> Session:
