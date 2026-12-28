@@ -35,6 +35,9 @@ const LABELS: Record<string, string> = {
   DOCX_COMMENTS: "The document has comments: they were not read as an answer",
   DOCX_AUTO_NUMBERS: "The document has automatic list numbers, which are not in the text: check the question numbers",
   DOCX_PARTS_NOT_READ: "The document has equations, shapes, charts, symbols or footnotes that were not read: check the original",
+  DOCX_STRUCK_TEXT: "The document has crossed-out text: it was not read as an answer",
+  DOCX_HEADER: "A page header or footer holds more than a name and was not read: check the original",
+  LINE_HARD_TO_READ: "A line of this answer was very hard to read, although the rest was not",
   DOCX_TOO_MANY_PICTURES: "The document has more pictures than were read: check the original",
   BAND_REVIEW_RECOMMENDED: "Moderate confidence: a check is recommended",
   BAND_REVIEW_MANDATORY: "Low confidence: review required",
@@ -49,6 +52,7 @@ const PART_LABELS: Record<string, string> = {
   FAINT: "is very faint",
   BLURRED: "is blurred",
   TOO_SMALL: "is very small",
+  INK_NOT_READ: "has writing or a drawing that was not read: check it in the original",
   STARTS_UNMARKED: "starts with text before any question number: it may belong to the answer before it",
   UNPLACED: "comes before any question number: it belongs to no answer",
 };

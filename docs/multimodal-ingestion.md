@@ -23,7 +23,8 @@ typed text or from "picture 2", and the uploaded file can be downloaded beside i
 **Not read** from a Word document, and flagged: hidden, white or 2-point text; text deleted with tracked changes; comments;
 equations; shapes, charts and symbols; footnotes; automatic list numbers (a question number made by Word's own
 numbering is not part of the text); linked pictures; pictures that are not JPEG, PNG or WebP. Page headers and footers are not
-read and **not** flagged, because they usually hold the student's name.
+read, because they usually hold the student's name; one with a question number or more than 15 words is flagged. Crossed-out text
+is left out and flagged; digits written as a power are kept as one (10⁸).
 
 ## Which numbers start an answer
 
@@ -55,12 +56,14 @@ kept in `region_ref.reading` and stay on the review page.
 | Flag | Meaning |
 |---|---|
 | `PAGE_UNREADABLE:n` | The page could not be drawn or read. The other pages are kept |
+| `PAGE_INK_NOT_READ:n` | Clearly more is drawn on the page than OCR put boxes around: lines it passed over, or a drawing |
 | `PAGE_BLANK:n`, `PAGE_NO_TEXT:n` | Nothing is on it; or something is, but no text: perhaps a drawing |
 | `PAGE_DARK:n`, `PAGE_FAINT:n`, `PAGE_BLURRED:n`, `PAGE_TOO_SMALL:n` | Hard to read |
 | `PAGE_STARTS_UNMARKED:n` | Text above the first question number of a later page. It is kept with the answer below it, and that answer and the one before are flagged (only these two) |
 | `PICTURE_...:n` | The same for a picture of a Word document; `PICTURE_UNPLACED:n` comes before any question number |
 | `PDF_TEXT_DIFFERS:n` | The page's text layer holds words that OCR did not find on it |
 | `QUESTION_NUMBER_DOUBTFUL` | A number near this answer may be a question number or part of the text (only the answers around it) |
+| `LINE_HARD_TO_READ` | One line was read with very low confidence, although the average is good (only this answer) |
 | `ANSWER_MAY_START_ABOVE` | More than 20 words stand above the first question number (only the first answer) |
 | `DOCX_...` | Something listed above was not read |
 | `NUMBER_WITHOUT_TEXT` | The question number was found but no text after it: perhaps a drawing |

@@ -84,6 +84,8 @@ _DOCX_NOTES = {
     "COMMENTS": "Comments were left out.",
     "AUTO_NUMBERS": "Automatic list numbers are not part of the text. Type question numbers by hand if any are missing.",
     "PARTS_NOT_READ": "Equations, shapes, charts, symbols or footnotes were not read.",
+    "STRUCK_TEXT": "Crossed-out text was left out.",
+    "HEADER": "Page headers and footers were not read, and one of them holds more than a name.",
     "TOO_MANY_PICTURES": f"Only the first {docx_utils.MAX_PICTURES} pictures were read.",
 }
 # Scanned material is read one file at a time, whatever its assessment: PaddleOCR gives no promise about parallel use.

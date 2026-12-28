@@ -6,6 +6,7 @@ of JSON (see _Docx), then one frame per picture. It imports nothing from the app
 import io
 import json
 import os
+import re
 import signal
 import sys
 import threading
@@ -49,6 +50,20 @@ def _pdf_texts(content: bytes) -> bytes:
     return json.dumps(texts).encode()
 
 
+def _pdf_check(content: bytes, max_pages: int) -> bytes:
+    """Refuses a PDF that could never be read, while its sender is still there."""
+    import pypdfium2 as pdfium
+    try:
+        pages = len(pdfium.PdfDocument(content))
+    except pdfium.PdfiumError as exc:
+        if "password" in str(exc).lower():
+            raise Refused("This PDF is protected with a password. Save it without one and upload it again.")
+        raise
+    if not 1 <= pages <= max_pages:
+        raise Refused(f"PDF must have between 1 and {max_pages} pages (has {pages}).")
+    return b""
+
+
 def _pdf_pages(content: bytes, scale: float, max_pages: int, max_side: int, max_pixels: int, *only: int) -> bytes:
     """`only`: the numbers of the pages wanted, from 1 (those the file does not have are left out); without them all pages,
     of which there may be `max_pages`."""
@@ -56,6 +71,7 @@ def _pdf_pages(content: bytes, scale: float, max_pages: int, max_side: int, max_
     pdf = pdfium.PdfDocument(content)
     if not only and not 1 <= len(pdf) <= max_pages:
         raise Refused(f"PDF must have between 1 and {max_pages} pages (has {len(pdf)}).")
+    pdf.init_forms()  # answers typed into the fields of a form are drawn too
     out, drawn = io.BytesIO(), 0
     for number in [n for n in only if 1 <= n <= len(pdf)] if only else range(1, len(pdf) + 1):
         png = io.BytesIO()
@@ -81,6 +97,7 @@ _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _V = "{urn:schemas-microsoft-com:vml}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _INLINE = {_W + name for name in ("ins", "moveTo", "hyperlink", "smartTag", "fldSimple", "sdt", "sdtContent", "customXml", "dir", "bdo")}
+_RAISED = dict(zip("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"))
 _DRAWINGS = {_W + name for name in ("drawing", "pict", "object")}
 _SHAPES = {"wsp", "chart", "relIds", "contentPart", "shape", "rect", "roundrect", "oval", "line", "polyline", "arc", "curve"}
 
@@ -94,7 +111,8 @@ class _Docx:
     deleted text and comments. The result: {"parts": [{"text": lines} | {"picture": index of its frame} | {"picture": null}],
     "notes": [...]}. `null` is a picture that cannot be read (linked, too large, not a JPEG, PNG or WEBP).
     Notes: HIDDEN_TEXT, DELETED_TEXT, COMMENTS, AUTO_NUMBERS (list numbers are not in the text), PARTS_NOT_READ (equations,
-    shapes, charts, symbols, footnotes) and TOO_MANY_PICTURES."""
+    shapes, charts, symbols, footnotes), STRUCK_TEXT (crossed out: left out), HEADER (a page header or footer with more than a
+    name) and TOO_MANY_PICTURES."""
 
     def __init__(self, content: bytes, max_pictures: int, max_side: int, max_pixels: int, max_bytes: int):
         import docx
@@ -120,6 +138,7 @@ class _Docx:
         if any(rel.reltype.endswith("/comments") and not rel.is_external and b"<w:comment " in rel.target_part.blob
                for rel in self.document.part.rels.values()):
             self.notes.add("COMMENTS")
+        self._note_headers()
         header = json.dumps({"parts": parts, "notes": sorted(self.notes)}).encode()
         return b"".join(map(_frame, [header, *self.pictures]))
 
@@ -135,7 +154,25 @@ class _Docx:
                 self.notes.add("PARTS_NOT_READ")
             elif element.tag in _INLINE:
                 items += self.blocks(element)
+            elif element.tag == _MC + "AlternateContent":
+                items += self.blocks(self._alternative(element))
+            else:
+                self._note_unknown(element)
         return items
+
+    def _note_unknown(self, element) -> None:
+        """Nothing with words in it is passed over in silence."""
+        if any((e.text or "").strip() for e in element.iter() if _local(e) == "t"):
+            self.notes.add("PARTS_NOT_READ")
+
+    def _note_headers(self) -> None:
+        """Headers and footers usually hold a name, and are not read. One with a question number or many words is reported."""
+        for rel in self.document.part.rels.values():
+            if rel.reltype.endswith(("/header", "/footer")) and not rel.is_external:
+                for p in rel.target_part.element.iter(_W + "p"):
+                    text = "".join(t.text or "" for t in p.iter(_W + "t")).strip()
+                    if len(text.split()) > 15 or re.match(r"(?i)(?:q(?:ue(?:s(?:tion)?)?)?|ans(?:wer)?)\W*\d", text):
+                        self.notes.add("HEADER")
 
     def table(self, table) -> list:
         """One line per row, its cells separated by tabs. A cell of several lines keeps them, so that a question number at the
@@ -174,12 +211,24 @@ class _Docx:
                 self.inline(self._alternative(element), style, out)
             elif name in ("oMath", "oMathPara"):
                 self.notes.add("PARTS_NOT_READ")
+            else:
+                self._note_unknown(element)
 
     def run(self, r, style, out) -> None:
         if self._invisible(r, style):
             if any((e.text or "").strip() for e in r.iter(_W + "t")) or any(True for _ in r.iter(*_DRAWINGS)):
                 self.notes.add("HIDDEN_TEXT")
             return
+        if any(self._on(self._property(r, style, name)) for name in ("strike", "dstrike")):
+            if any((e.text or "").strip() for e in r.iter(_W + "t")):
+                self.notes.add("STRUCK_TEXT")
+            return
+        raised = self._property(r, style, "vertAlign")
+        if raised is not None and raised.get(_W + "val") == "superscript":
+            text = "".join(e.text or "" for e in r.iter(_W + "t"))
+            if text.strip() and all(c in _RAISED for c in text):  # 10 to the power of 8 is not 108
+                out.text += "".join(_RAISED[c] for c in text)
+                return
         self.run_content(r, out)
 
     def run_content(self, container, out) -> None:
@@ -204,6 +253,12 @@ class _Docx:
                 self.run_content(self._alternative(element), out)
             elif element.tag in _DRAWINGS:
                 self.graphic(element, out)
+            else:
+                self._note_unknown(element)
+
+    @staticmethod
+    def _on(switch) -> bool:
+        return switch is not None and switch.get(_W + "val", "1") not in ("0", "false", "off")
 
     @staticmethod
     def _alternative(element):
@@ -309,11 +364,13 @@ class _Docx:
 
     def _invisible(self, r, style) -> bool:
         vanish, colour, size = (self._property(r, style, name) for name in ("vanish", "color", "sz"))
-        if vanish is not None and vanish.get(_W + "val", "1") not in ("0", "false", "off"):
+        if self._on(vanish):
             return True
         if size is not None and (size.get(_W + "val") or "").isdigit() and int(size.get(_W + "val")) <= 4:  # 2 points
             return True
-        return colour is not None and (colour.get(_W + "val") or "").upper() == "FFFFFF" and not self._on_colour(r)
+        value = (colour.get(_W + "val") or "") if colour is not None else ""
+        almost_white = bool(re.fullmatch(r"[0-9A-Fa-f]{6}", value)) and min(bytes.fromhex(value)) >= 0xE8
+        return almost_white and not self._on_colour(r)
 
     @staticmethod
     def _on_colour(r) -> bool:
@@ -333,15 +390,27 @@ class _Docx:
         if part is None:
             return set()
         numbering = part.element
-        levels = {(a.get(_W + "abstractNumId"), lvl.get(_W + "ilvl")): lvl.find(_W + "numFmt")
+        levels = {(a.get(_W + "abstractNumId"), lvl.get(_W + "ilvl")): self._shows_number(lvl)
                   for a in numbering.iter(_W + "abstractNum") for lvl in a.iter(_W + "lvl")}
+        linked = {a.get(_W + "abstractNumId") for a in numbering.iter(_W + "abstractNum") if a.find(_W + "numStyleLink") is not None}
         out = set()
         for num in numbering.findall(_W + "num"):
-            abstract = num.find(_W + "abstractNumId")
-            out |= {(num.get(_W + "numId"), level) for (number, level), fmt in levels.items()
-                    if abstract is not None and number == abstract.get(_W + "val")
-                    and fmt is not None and fmt.get(_W + "val") not in ("bullet", "none")}
+            abstract, own = num.find(_W + "abstractNumId"), num.get(_W + "numId")
+            if abstract is None:
+                continue
+            shown = {level: shows for (number, level), shows in levels.items() if number == abstract.get(_W + "val")}
+            if abstract.get(_W + "val") in linked:  # its levels are kept with a style: assume numbers
+                shown = dict.fromkeys(map(str, range(9)), True)
+            shown.update({lvl.get(_W + "ilvl"): self._shows_number(lvl) for lvl in num.iter(_W + "lvl")})
+            out |= {(own, level) for level, shows in shown.items() if shows}
         return out
+
+    @staticmethod
+    def _shows_number(level) -> bool:
+        kind, words = level.find(_W + "numFmt"), level.find(_W + "lvlText")
+        kind = kind.get(_W + "val") if kind is not None else "decimal"  # what Word uses if none is given
+        return kind not in ("bullet", "none") or (kind == "none" and words is not None
+                                                  and any(c.isalnum() for c in words.get(_W + "val") or ""))
 
     def _note_number(self, p) -> None:
         style = p.find(f"{_W}pPr/{_W}pStyle")
@@ -381,7 +450,7 @@ if __name__ == "__main__":
         signal.alarm(int(sys.argv[2]))  # the parent enforces the time limit too, but may be stopped first
     operation, args = sys.argv[3], [float(a) if "." in a else int(a) for a in sys.argv[4:]]
     try:
-        result = {"pdf-texts": _pdf_texts, "docx-parts": _docx_parts, "pdf-pages": _pdf_pages}[operation](sys.stdin.buffer.read(), *args)
+        result = {"pdf-texts": _pdf_texts, "docx-parts": _docx_parts, "pdf-pages": _pdf_pages, "pdf-check": _pdf_check}[operation](sys.stdin.buffer.read(), *args)
     except Refused as exc:
         sys.stderr.write(str(exc))
         sys.exit(3)

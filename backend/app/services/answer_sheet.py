@@ -132,7 +132,10 @@ def _look_at(image: bytes, ocr: OCRResult) -> Tuple[Optional[List[int]], List[st
     except ValueError:  # OCR read it, so its engine knows better; only the pixels cannot be judged
         return None, []
     height, width = (ocr.image if ocr.image is not None else pixels).shape[:2]
-    return [width, height], page_quality.problems(pixels, has_text=not ocr.is_empty)
+    problems = page_quality.problems(pixels, has_text=not ocr.is_empty)
+    if page_quality.has_unread_ink(pixels, [line.bbox for line in ocr.lines], (width, height)):
+        problems.append("INK_NOT_READ")
+    return [width, height], problems
 
 
 _WORD = re.compile(r"[^\W\d_]{3,}")

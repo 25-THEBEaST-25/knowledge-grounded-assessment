@@ -155,6 +155,7 @@ def test_the_orientation_of_a_photo_is_applied_in_a_word_document_too(world, ocr
     ("s.pdf", word("x"), "does not match its extension"),
     ("s.docx", b"PK\x03\x04 broken", "may be corrupt"),
     ("s.doc", b"\xd0\xcf\x11\xe0", "Unsupported file type"),
+    ("s.pdf", b"%PDF-1.4 broken", "Could not read this document"),  # accepted until December 2026, then FAILED for good
 ])
 def test_a_wrong_or_damaged_file_is_refused_at_the_upload(world, name, content, message):
     r = send(world, name, content)
@@ -162,7 +163,7 @@ def test_a_wrong_or_damaged_file_is_refused_at_the_upload(world, name, content, 
 
 
 @pytest.mark.parametrize("name, content", [
-    ("s.pdf", b"%PDF-1.4 broken"), ("s.docx", with_xml(word("x"), "<w:body>", "<w:body")), ("s.docx", word()),
+    ("s.docx", with_xml(word("x"), "<w:body>", "<w:body")), ("s.docx", word()),
     ("s.docx", word(encoded(Image.new("1", (20_000, 20_000)))))])  # the last is one picture that unpacks to 400 megapixels
 def test_a_sheet_of_which_nothing_can_be_read_fails_and_can_be_retried(world, ocr, name, content):
     sub, answers = read(world, name, content)

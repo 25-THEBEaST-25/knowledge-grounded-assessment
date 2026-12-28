@@ -16,6 +16,11 @@ def render_pdf_pages(content: bytes, scale: float = 2.0, max_pages: int = MAX_PA
         timeout=timeout or document_sandbox.RENDER_TIMEOUT_SECONDS))
 
 
+def check(content: bytes) -> None:
+    """Raises ValueError, with a message for the user, for a PDF that cannot be opened or has too many pages."""
+    document_sandbox.run("pdf-check", content, MAX_PAGES, timeout=document_sandbox.TEXT_TIMEOUT_SECONDS)
+
+
 def pdf_text_layers(content: bytes) -> List[str]:
     """The text layer of each page, "" where there is none. It may hold text that nobody sees on the page."""
     return json.loads(document_sandbox.run("pdf-texts", content, timeout=document_sandbox.TEXT_TIMEOUT_SECONDS))

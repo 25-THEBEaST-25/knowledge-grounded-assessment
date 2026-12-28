@@ -36,7 +36,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from backend.app.services.ocr_service import OCRLine, OCRResult, group_rows, union_bbox
 from backend.app.services.pipeline_service import build_answer_evidence
-from backend.app.services import question_numbers
+from backend.app.services import policy, question_numbers
 from backend.app.services.segmentation_service import (
     DOUBTFUL_MAPPING_CONFIDENCE, SegmentationResult, build_segments, normalize_question_id, normalized_ids)
 
@@ -121,6 +121,9 @@ class AnswerSheetMapper:
             a["texts"].append(seg.text.strip())
             a["ocr"].append(ev.ocr_confidence if ev else ocr.mean_confidence)
             a["mapping"].append(seg.mapping_confidence)
+            if any(line.confidence < policy.line_flag_threshold() and len(line.text.strip()) > 2
+                   for line in ocr.lines[max(0, seg.start_line):seg.end_line + 1]):
+                a["flags"].append("LINE_HARD_TO_READ")
         # A marker with nothing readable after it is still where a drawing may be.
         if seg.detected:
             a["regions"] += regions

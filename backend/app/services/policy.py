@@ -46,6 +46,16 @@ def page_min_ink() -> float:
     return _f("PAGE_MIN_INK", 20)
 
 
+def line_flag_threshold() -> float:
+    """OCR confidence below which one line alone flags its answer: the average of a long answer would hide it."""
+    return _f("CONF_LINE_FLAG", 0.5)
+
+
+def page_max_unread_ink() -> float:
+    """The share of the ink on a page that may lie outside everything OCR read. Above it something was passed over."""
+    return _f("PAGE_MAX_UNREAD_INK", 0.3)
+
+
 def page_min_sharpness() -> float:
     """Steepest brightness step between neighbouring pixels, as a share of the contrast: below this the page is blurred."""
     return _f("PAGE_MIN_SHARPNESS", 0.15)

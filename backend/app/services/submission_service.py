@@ -11,10 +11,10 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import answer_sheet, audit, content_lock, docx_utils, instructions, orchestrator, policy, replacements, review_service, storage
+from backend.app.services import answer_sheet, audit, content_lock, docx_utils, instructions, orchestrator, pdf_utils, policy, replacements, review_service, storage
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.materials_service import max_upload_bytes
-from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text
+from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text, check_image
 from backend.app.services.answer_mapping import AnswerSheetMapper, MappedAnswer
 from backend.app.services.answer_sheet import SheetReading, extension
 
@@ -108,11 +108,15 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
         raise SubmissionError("File exceeds the upload size limit.")
     if not content.startswith(_MAGIC[ext]):
         raise SubmissionError("File content does not match its extension.")
-    if ext == ".docx":  # any ZIP file starts the same way, and a student may be able to upload only once
-        try:
+    try:  # a student may be able to upload only once: a file that can never be read is refused now, not later
+        if ext == ".docx":  # any ZIP file starts the same way
             docx_utils.check(content)
-        except ValueError as exc:
-            raise SubmissionError(str(exc)) from exc
+        elif ext == ".pdf":
+            pdf_utils.check(content)
+        else:
+            check_image(content)
+    except ValueError as exc:
+        raise SubmissionError(str(exc)) from exc
     if not roll_no.strip():
         raise SubmissionError("roll_no is required.")
     for label, value, limit in (("Roll number", roll_no.strip(), 50), ("Student name", student_name.strip(), 200),

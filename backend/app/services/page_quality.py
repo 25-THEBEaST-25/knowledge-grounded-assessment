@@ -1,9 +1,9 @@
 """Cheap signs that a page was hard to read, from its pixels alone. They say "look at this page", never how good the OCR is:
 the thresholds (policy.py) are provisional engineering defaults, not measured on real answer sheets."""
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from backend.app.services import policy
 
@@ -67,3 +67,36 @@ def problems(pixels: np.ndarray, *, has_text: bool) -> List[str]:
     if not has_text:
         found.append("NO_TEXT" if contrast >= policy.page_min_ink() else "BLANK")
     return found
+
+
+def _long_runs(mask: np.ndarray, length: int) -> np.ndarray:
+    """The marks that go on for `length` pixels along a row: ruled lines and borders, not letters."""
+    if mask.shape[1] < length:
+        return np.zeros_like(mask)
+    total = np.cumsum(np.pad(mask, ((0, 0), (1, 0))), axis=1, dtype=np.int32)
+    starts = np.pad((total[:, length:] - total[:, :-length]) == length, ((0, 0), (0, length - 1)))
+    begun = np.cumsum(np.pad(starts, ((0, 0), (length, 0))), axis=1, dtype=np.int32)
+    return begun[:, length:] > begun[:, :-length]
+
+
+def has_unread_ink(pixels: np.ndarray, boxes: Sequence[Sequence[int]], size: Sequence[int]) -> bool:
+    """Whether there is clearly more drawn on the page than OCR put boxes around: lines it passed over, or a drawing. `size`:
+    width and height of the image in which the boxes are measured."""
+    image = Image.fromarray(pixels).convert("L")
+    contrast = ink_contrast(np.asarray(image))
+    if contrast < policy.page_min_ink() or not boxes:
+        return False
+    scale = min(1.0, SHARPNESS_LONG_SIDE / max(image.size))
+    if scale < 1:
+        image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.BOX)
+    paper = np.asarray(image.filter(ImageFilter.BoxBlur(25)), dtype=np.int16)  # of this place: a shadow is not writing
+    ink = paper - np.asarray(image, dtype=np.int16) > 0.3 * contrast
+    ink &= ~(_long_runs(ink, 60) | _long_runs(ink.T, 60).T)
+    across, down = image.width / size[0], image.height / size[1]
+    margin = 0.4 * float(np.median([box[3] - box[1] for box in boxes])) * down  # of handwriting reaches out of its box
+    unread = ink.copy()
+    for x0, y0, x1, y1 in boxes:
+        unread[max(0, int(y0 * down - margin)):int(y1 * down + margin) + 1, max(0, int(x0 * across - margin)):int(x1 * across + margin) + 1] = False
+    left = int(unread.sum())
+    read = int(ink.sum()) - left
+    return left > policy.page_max_unread_ink() * (left + read) and left > 1.5 * read / len(boxes)
