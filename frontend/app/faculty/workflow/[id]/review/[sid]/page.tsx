@@ -358,7 +358,7 @@ function ResponsePanel({
                 <ReadingsTable criteria={r.criteria} readings={r.readings} differ={r.readings_differ} />
               </>
             ) : (
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="text-left text-sm font-semibold text-slate-950">
                   <tr className="border-b-2 border-slate-300">

@@ -1,13 +1,11 @@
-"use client";
-
 import Link from "next/link";
-import { useTitle } from "../lib/useTitle";
+import { PageTitle } from "./PageTitle";
 
 /** Centered card for sign-in, registration and password reset: pages without the portal navigation. */
 export function AuthCard({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
-  useTitle(title);
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12">
+      <PageTitle of={title} />
       <div className="w-full max-w-md">
         <Link href="/" className="mb-6 flex items-center justify-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500 text-sm font-bold text-white">SX</span>

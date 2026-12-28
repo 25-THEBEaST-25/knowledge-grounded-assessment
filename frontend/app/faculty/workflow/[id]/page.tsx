@@ -776,11 +776,11 @@ export default function AssessmentHub({
       </Card>
 
       {/* Progress and marks */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader title="Question-wise progress" />
           <CardBody>
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="text-left text-xs text-slate-600">
                   <tr>
@@ -814,7 +814,7 @@ export default function AssessmentHub({
         <Card>
           <CardHeader title="AI-proposed vs faculty-approved marks" />
           <CardBody>
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="text-left text-xs text-slate-600">
                   <tr>

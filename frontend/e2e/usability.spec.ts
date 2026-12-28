@@ -146,7 +146,7 @@ test("materials cannot be approved while a change to a question is not saved", a
   await page.locator("summary", { hasText: "Q1a" }).click();
   const approve = page.getByRole("button", { name: "Approve materials" });
   await expect(approve).toBeEnabled();
-  const answer = page.getByLabel("Model answer").first();
+  const answer = page.getByRole("textbox", { name: "Model answer" }).first(); // not the file field "Model answers"
   const before = await answer.inputValue();
   await answer.fill(`${before} More.`);
   await expect(approve).toBeDisabled();
@@ -170,7 +170,7 @@ test("a grader reads the questions and cannot edit them, and sees the distributi
   const page = await grader.page();
   await page.goto(`/faculty/workflow/${quiz.id}`);
   await page.locator("summary", { hasText: "Q1a" }).click();
-  await expect(page.getByLabel("Model answer").first()).toBeDisabled();
+  await expect(page.getByRole("textbox", { name: "Model answer" }).first()).toBeDisabled();
   await expect(page.getByRole("button", { name: "Save (requires re-approval)" })).toHaveCount(0);
   await page.getByText("Show the distribution").click();
   await expect(page.getByText("there is no published result yet. 1 answer sheet without a published result is not counted.")).toBeVisible();
@@ -210,10 +210,17 @@ for (const width of [320, 768]) {
         await page.goto(path);
         await expect(page.locator("h1")).toBeVisible();
         await page.waitForLoadState("networkidle");
-        const [content, screen] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
-        expect(content, `${path} at ${width} px`).toBeLessThanOrEqual(screen);
-        const sideways = await page.evaluate(() => [...document.querySelectorAll("main")].map((m) => m.scrollWidth - m.clientWidth));
-        expect(Math.max(0, ...sideways), `the content of ${path} at ${width} px`).toBeLessThanOrEqual(0);
+        // What reaches past the right edge, outside of a region that scrolls by itself.
+        const past = await page.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => {
+          if (e.getBoundingClientRect().right <= document.documentElement.clientWidth + 1 || !e.getClientRects().length) return false;
+          for (let up = e.parentElement; up && up.tagName !== "MAIN"; up = up.parentElement) {
+            if (["auto", "scroll", "hidden", "clip"].includes(getComputedStyle(up).overflowX)) return false;
+          }
+          return true;
+        }).map((e) => `${e.tagName} ${e.className} ${e.textContent?.slice(0, 40)}`));
+        expect(past, `${path} at ${width} px`).toEqual([]);
+        const sideways = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("main")].map((m) => m.scrollWidth - m.clientWidth));
+        expect(Math.max(...sideways), `${path} scrolls sideways at ${width} px`).toBeLessThanOrEqual(0);
       }
     };
     await wide(owner, ["/faculty/workflow", `/faculty/workflow/${quiz.id}`, reviewUrl(quiz.id, sid), "/faculty/course-plans", "/faculty/analytics",

@@ -55,7 +55,7 @@ export function JudgedEvidence({ evidence: e, testId }: { evidence: Omit<Reading
  * readings differ nobody has proposed any, and a person decides. */
 export function ReadingsTable({ criteria, readings, differ }: { criteria: CriterionView[]; readings: ReadingView[]; differ: string[] }) {
   return (
-    <div className="overflow-x-auto" role="region" aria-label="Both AI readings, scrollable" tabIndex={0}>
+    <div className="relative overflow-x-auto" role="region" aria-label="Both AI readings, scrollable" tabIndex={0}>
       <table className="w-full text-sm" data-testid="readings">
         <caption className="sr-only">The two AI readings of this answer, by rubric criterion</caption>
         <thead className="text-left font-semibold text-slate-950">

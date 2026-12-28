@@ -66,7 +66,7 @@ export function StudentsCard({ planId, version }: Props) {
               </select>
             </label>
             {data.unpublished > 0 && <p className="text-sm text-slate-600">{counted(data.unpublished, "answer sheet")} without a published result {data.unpublished === 1 ? "is" : "are"} not counted.</p>}
-            <div className="overflow-x-auto pb-1" tabIndex={0} role="region" aria-label="Table of students, can be scrolled sideways">
+            <div className="relative overflow-x-auto pb-1" tabIndex={0} role="region" aria-label="Table of students, can be scrolled sideways">
               <table className="w-full text-left text-sm">
                 <caption className="sr-only">Students of this plan</caption>
                 <thead className="border-b border-slate-200 text-xs text-slate-500"><tr>

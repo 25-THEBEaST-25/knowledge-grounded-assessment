@@ -6,6 +6,7 @@ import Link from "next/link";
 import { AppShell } from "../components/AppShell";
 import { MembersPanel } from "../components/MembersPanel";
 import { OneTimeCode } from "../components/OneTimeCode";
+import { PageTitle } from "../components/PageTitle";
 import { NoAnswer } from "../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { accounts, useAccount, type AssessmentRow, type Delivery, type Invite, type UserRow } from "../lib/session";
@@ -50,10 +51,11 @@ export default function AdminPage() {
   }
 
   if (loading) return null;
-  if (unreachable) return <main className="p-10"><NoAnswer /></main>;
+  if (unreachable) return <main className="p-10"><PageTitle of="Administration" /><NoAnswer /></main>;
   if (me?.role !== "admin") {
     return (
       <main className="p-10 text-sm text-slate-700">
+        <PageTitle of="Administration" />
         <p role="alert">This page is for administrators. {me ? "Your account is not one." : "Sign in first."}</p>
         <Link href="/login" className="font-medium text-indigo-600 hover:underline">Sign in</Link>
       </main>
@@ -114,7 +116,7 @@ export default function AdminPage() {
         <Card>
           <CardHeader title="Invitations" />
           <CardBody>
-            <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Invitations, can be scrolled sideways">
+            <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Invitations, can be scrolled sideways">
             <table className="w-full min-w-lg text-left text-sm">
               <thead className="text-xs text-slate-500"><tr><th>For</th><th>Role</th><th>State</th><th>Expires</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody className="divide-y divide-slate-100">
@@ -136,7 +138,7 @@ export default function AdminPage() {
         <Card>
           <CardHeader title="Accounts" subtitle="Deactivation ends every session at once. Accounts are never deleted." />
           <CardBody>
-            <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Accounts, can be scrolled sideways">
+            <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Accounts, can be scrolled sideways">
             <table className="w-full min-w-2xl text-left text-sm">
               <thead className="text-xs text-slate-500"><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody className="divide-y divide-slate-100">

@@ -5,7 +5,7 @@ import { Menu, X } from "lucide-react";
 import { AccountMenu } from "./AccountMenu";
 import { AppSidebar } from "./AppSidebar";
 import type { Role } from "../lib/session";
-import { useTitle } from "../lib/useTitle";
+import { PageTitle } from "./PageTitle";
 
 /** The page frame: the sidebar (a drawer below the md breakpoint), a header with the title, and the content. */
 export function AppShell({
@@ -26,7 +26,6 @@ export function AppShell({
 }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDialogElement>(null);
-  useTitle(tabTitle ?? title);
 
   // A modal dialog keeps the focus inside, closes with Escape and gives the focus back to the button.
   useEffect(() => {
@@ -44,6 +43,7 @@ export function AppShell({
 
   return (
     <div className="flex min-h-screen bg-slate-50">
+      <PageTitle of={tabTitle ?? title} />
       <div className="sticky top-0 hidden h-screen md:block">
         <AppSidebar role={role} />
       </div>

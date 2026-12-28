@@ -43,7 +43,7 @@ export function MembersPanel({ assessmentId, as }: { assessmentId: string; as: "
   return (
     <div className="space-y-3" data-testid={`members-${assessmentId}`}>
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{error}</p>}
-      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Members, can be scrolled sideways">
+      <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Members, can be scrolled sideways">
       <table className="w-full min-w-md text-left text-sm">
         <thead className="text-xs text-slate-500">
           <tr><th className="py-1">Member</th><th>Role</th><th>May publish</th><th><span className="sr-only">Actions</span></th></tr>
