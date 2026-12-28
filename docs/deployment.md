@@ -103,7 +103,8 @@ scripts/create-admin.sh admin@example.edu "Admin Name"   # asks for the password
 ```
 
 Then sign in at `/login`, invite faculty from `/admin`, and let each faculty member create their assessments. Codes
-are shown once: hand them over in person or through a private channel, since there is no email delivery yet.
+are shown once: hand them over in person or through a private channel, or configure
+[email delivery](#email-delivery-of-codes).
 
 ## Moving data from before accounts
 

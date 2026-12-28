@@ -109,8 +109,9 @@ Audit rows and reviews are never deleted or updated by the application.
 
 ## Remaining risks
 
-- **No email, SSO or multi-factor sign-in.** Invitation and reset codes are handed over by whoever creates them, so
-  that channel must be private. A stolen password works until it is changed or the account is deactivated.
+- **No SSO or multi-factor sign-in.** Invitation and reset codes are handed over by whoever creates them, so that channel
+  must be private. If a mail server is configured (`SMTP_HOST`), they are emailed too: whoever reads that mailbox can use
+  them. A stolen password works until it is changed or the account is deactivated.
 - **A script injected into the frontend could act as the signed-in user.** It cannot read the HttpOnly cookie, but it
   could send requests with it. The Content Security Policy does not restrict scripts.
 - **Rate limiting covers wrong passwords and codes only.** Uploads, membership changes and paid Gemini calls are not
@@ -163,7 +164,7 @@ The full checklist, with backups and restores: [deployment.md](deployment.md).
 
 ## Larger changes, proposed separately
 
-- Institutional single sign-on and multi-factor sign-in; sending invitation and reset codes by email.
+- Institutional single sign-on and multi-factor sign-in.
 - A nonce-based script policy.
 - A worker service without file and network access for parsing files and OCR.
 - A hashed Python lockfile and scheduled dependency audits in CI.

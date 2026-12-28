@@ -344,8 +344,9 @@ on every push and pull request to `main`.
 - **Two readings, one model.** The consensus judge finds answers on which Gemini disagrees with itself. A mistake made in
   both readings passes it, and its effect has not been measured.
 - **Provisional thresholds.** Confidence thresholds are engineering defaults, not calibrated values.
-- **No email or single sign-on.** Accounts are invite-only; invitation and reset codes are handed over by the
-  person who creates them. There is no college SSO and no multi-factor sign-in.
+- **No single sign-on.** Accounts are invite-only. The person who creates an invitation or reset code hands it over;
+  it is also emailed if a mail server is configured, which has not been tried with a real one. There is no college SSO
+  and no multi-factor sign-in.
 - **Not security-hardened for deployment.** Known risks and recommendations are in [docs/security.md](docs/security.md).
 - **No live-service tests.** Automated tests use fakes for Gemini, Qdrant and PaddleOCR.
 - **In-process background jobs and local file storage.** There is no durable job queue or object storage.

@@ -243,12 +243,13 @@ answer was found (`ANSWER_NOT_FOUND`).
 
 ### Two readings and the consensus judge
 
-Four parts evaluate an answer. Only one of them is an AI model:
+Four parts evaluate an answer. Only the semantic agent judges it. The retrieval agent asks a model too, for something else:
+Gemini turns texts into embeddings (vectors), by which the search finds similar passages.
 
 | Part | What it is | Where |
 | --- | --- | --- |
 | Question agent | Fixed rules that classify the answer and plan the evaluators | `orchestrator.classify_response`, `create_plan` |
-| Retrieval agent | Scoped search in the approved material | `rag_service.retrieve` |
+| Retrieval agent | Scoped search in the approved material, by Gemini embeddings | `rag_service.retrieve` |
 | Semantic agent | Gemini, asked twice in two separate calls for the same answer | `text_evaluator.evaluate` |
 | Consensus judge | Fixed rules that compare the two readings | `consensus_judge` |
 
@@ -785,7 +786,8 @@ student/document text is delimited as untrusted data.
   agree on a mistake, has not been measured.
 - Confidence thresholds (0.90 / 0.75 / OCR 0.80) are provisional, uncalibrated, and model confidence is only a hint.
 - Handwriting accuracy is unvalidated: no genuine handwriting sample has been tested.
-- Accounts are invite-only and codes are handed over by hand; there is no SSO or email delivery.
+- Accounts are invite-only; there is no SSO. Codes are handed over by hand, or also emailed if a mail server is configured
+  ([deployment.md](deployment.md#email-delivery-of-codes)); that is not tested against a real one.
 - Page images are shown unannotated; bbox regions are stored but not overlaid.
 - Technical debt: `GET /assessments/{id}/audit` scopes rows by resolving the assessment's current entities, because
   `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission replaces its uncorrected

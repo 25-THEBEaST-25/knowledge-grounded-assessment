@@ -706,7 +706,8 @@ For each response, `evaluate_response`:
 
 In the words of the design, the question agent is step 3, the retrieval agent is `rag_service`, the semantic agent is the
 Gemini text evaluator and the consensus judge is step 6. They are ordinary functions called in order, not autonomous
-agents, and only the semantic agent is a model. **Two readings by one model are not two independent examiners**: they show
+agents. Only the semantic agent judges the answer; the retrieval agent uses a model too, but only for the embeddings that find
+passages. **Two readings by one model are not two independent examiners**: they show
 where the model does not agree with itself, not whether it is right. `SECOND_READING_ENABLED=false` returns to one reading
 without a judge. The rules and their limits are in
 [assessment-workflow.md](assessment-workflow.md#two-readings-and-the-consensus-judge).
