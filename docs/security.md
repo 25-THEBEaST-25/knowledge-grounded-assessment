@@ -46,6 +46,10 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | One slow upload blocked every other request | Uploads run in worker threads. One never waits for an upload to, or an approval of, another assessment, except that scanned material is read one file at a time | `api/assessments.py`, `api/materials.py` |
 | A script, a retry loop or a stolen session could upload files or start paid AI calls without end | One account may start 600 uploads, readings and evaluations an hour (students: 30 uploads), then 429; counted before the body is read. `HEAVY_REQUESTS_PER_HOUR`, `STUDENT_UPLOADS_PER_HOUR` | `usage_limits.py`, `tests/test_usage_limits.py` |
 | Stored answer sheets could be read by other accounts of the computer | New files are created for the server's account only (0600, folders 0700) | `services/storage.py` |
+| Photos of answer sheets held where, when and with which device they were taken | Removed before a JPEG, PNG or WebP is stored, also inside Word and PDF files, and again when an older sheet is served; the picture itself is copied unchanged | `services/photo_metadata.py`, `tests/test_photo_metadata.py` |
+| A failed database write put names or answers in the log | Values are left out of database errors (PostgreSQL may still name the value that broke a unique rule) | `db/session.py` |
+| Looking through a PDF drew all its pages for each one shown | Only the page asked for is drawn | `api/assessments.py` |
+| `/docs` and `/openapi.json` describe the API to anyone | Off unless `API_DOCS=true`; also blocked by `deploy/Caddyfile` | `main.py` |
 | `Infinity` as marks made an assessment unreadable | Refused with 422; validation errors no longer echo submitted values | `api/assessments.py`, `main.py` |
 | Overlong names caused HTTP 500 | 422, or the stored file name is shortened | `submission_service.py`, `materials_service.py`, `storage.py` |
 | A NUL or half of an emoji (a lone surrogate) in any text caused HTTP 500, on the public sign-in too | Refused with 422 in every JSON body; other values that PostgreSQL refuses are answered with 422 | `schemas/request_body.py`, `main.py` |
@@ -83,7 +87,7 @@ carries.
 | Self-registration, chosen roles or roll numbers | Registration needs a single-use invitation; role and roll number come from it, never from the request | `services/invitations.py` |
 | One code used twice, one roll number claimed twice | Codes consumed and roll numbers linked by compare-and-set updates, backed by unique indexes; tested with simultaneous requests | `services/invitations.py` |
 | Leaked or guessed codes | 256-bit codes stored as SHA-256; expiry; revocation; optional binding to one email; wrong codes limited like wrong passwords, per address and per code (never one shared counter) | `services/invitations.py`, `api/accounts.py` |
-| Faculty claiming any student's roll number | A faculty member may invite only for a roll number on the roster of, or with a sheet in, an assessment they own, and in no assessment they do not own (otherwise an owner could claim another course's student and read their results); admins for any | `services/invitations.py` |
+| Faculty claiming any student's roll number | A faculty member may invite only for a roll number on the roster of, or with a sheet in, an assessment they own, and in no assessment they do not own (otherwise an owner could claim another course's student and read their results); checked again when the code is used; admins for any | `services/invitations.py` |
 | Deactivated or compromised accounts | Deactivation ends every session at once, revokes the open invitations and reset codes the account issued, and does not bring sessions back on reactivation; the last active admin cannot be deactivated | `services/invitations.py` |
 | `r001` and `R001` treated as two students | Roll numbers compared by `roll_key` (NFKC, trimmed, case-folded); the first form entered is kept for display | `db/models.py`, migration `0004` |
 | One faculty member reading or changing another's assessment (IDOR) | Every route that takes an assessment, submission, response or subquestion id resolves it to its assessment and checks the caller's membership there; non-members get 404, as for an id that does not exist. Ids in the URL, form or body grant nothing | `api/access.py`, `tests/test_assessment_access.py` |
@@ -137,16 +141,25 @@ Audit rows and reviews are never deleted or updated by the application.
 - **Answer text and reference material are sent to Google Gemini**, and pictures of answers too if
   `VISUAL_EVALUATION_ENABLED` is switched on (off by default). Check this against institutional policy before
   using real student data.
-- `/docs` and `/openapi.json` are public and describe the API.
-- `docker-compose.yml` uses `qdrant/qdrant:latest`, a public development password, and Qdrant without an API key.
+- **A faculty member can claim a roll number before any other course has it.** They put it on their own roster, invite it and
+  register the account themselves; a sheet uploaded later in another course then belongs to that account, whose holder can
+  read its published result. Every step is in the audit log, and the roster shows that the roll number has an account.
+  `STUDENT_INVITES_BY_FACULTY=false` closes this: only admins then invite students. Whether to switch it is the owner's
+  decision.
+- **Faculty can find out the name behind a roll number**, and whether it has an account, by adding it to their own roster.
+  The addition is in the audit log.
+- Camera metadata is not removed from a photo that a PDF program compressed a second time, and the document properties of PDF
+  and Word files (such as the author) stay. Sheets stored before December 2026 keep it on disk and in backups.
+- `docker-compose.yml` (development only) uses a public password, and Qdrant without an API key.
 - `requirements.txt` pins direct Python dependencies. The transitive ones are fixed only if you install with
   `-c backend/requirements.lock`, as the instructions and CI do.
 - The audits cover known advisories on the day they were run. CI does not repeat them.
 
 ## Local file permissions
 
-Stored answer sheets are created for the server's account only. `.env` and a SQLite database are not. On a shared or multi-user computer, restrict them (macOS and
-Linux, from the repository root):
+Stored answer sheets, and databases and logs that `scripts/start.sh` or `scripts/demo.sh` create, are for the server's account
+only. `.env` and older files are not. On a shared or multi-user computer, restrict them (macOS and Linux, from the repository
+root):
 
 ```bash
 chmod 600 .env                    # Gemini key, database password
@@ -167,7 +180,7 @@ but an ignored file can still be added with `git add -f`. Photos contain the pla
 3. Set a new PostgreSQL password, a Qdrant API key and a fixed Qdrant version; keep both off public networks.
 4. Run the API as an unprivileged user with a memory limit, and only one Uvicorn worker.
 5. Restrict access to `STORAGE_DIR`, backups and `.env` (`chmod 600 .env`).
-6. Block `/docs` and `/openapi.json` at the proxy.
+6. Leave `API_DOCS` off, and block `/docs` and `/openapi.json` at the proxy too.
 
 The full checklist, with backups and restores: [deployment.md](deployment.md).
 

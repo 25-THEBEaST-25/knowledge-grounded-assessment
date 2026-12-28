@@ -782,7 +782,7 @@ owner.
 
 | Endpoint | Behaviour |
 | --- | --- |
-| `POST /handwritten/ocr`, `/segment`, `/evaluate` | Image → PaddleOCR → segmentation → `evaluation_service.evaluate_answer`, one Gemini call per question. Gemini returns scores directly, clamped server-side to the rubric maximum; `orchestrator_service` adds the breakdown by criterion and a trace. Supports the gated visual fallback (`VISUAL_FALLBACK_ENABLED`) and bounded concurrency (`MAX_EVALUATION_CONCURRENCY`). Used by `/faculty/evaluate`. |
+| `POST /handwritten/ocr`, `/segment`, `/evaluate` | Image → PaddleOCR → segmentation → `evaluation_service.evaluate_answer`, one Gemini call per question. Gemini returns scores directly, clamped server-side to the rubric maximum; `orchestrator_service` adds the breakdown by criterion and a trace. Supports the gated visual fallback (`VISUAL_FALLBACK_ENABLED`, only while `VISUAL_EVALUATION_ENABLED` is on) and bounded concurrency (`MAX_EVALUATION_CONCURRENCY`). Used by `/faculty/evaluate`. |
 | `POST /evaluation/evaluate`, `GET /evaluation/trace/{id}` | `orchestrator_service` routes to `ConceptEvaluator`, `AccuracyMathEvaluator`, `CodeEvaluator` and `DiagramVisualEvaluator`, then `rubric_scoring_service`. These evaluators use **keyword and heuristic matching**; the endpoint does not pass them a Gemini caller. Traces are held in process memory. |
 | `GET /materials/types`, `POST /materials/ingest`, `/approve`, `GET /materials/status/{id}` | Stateless document → question extraction, with approval into the in-memory knowledge repository (and an audit row). |
 

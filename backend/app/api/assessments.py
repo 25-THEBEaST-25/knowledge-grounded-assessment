@@ -17,7 +17,7 @@ from backend.app.db import models as m
 from backend.app.db.session import get_db, is_busy, new_session
 from backend.app.schemas.request_body import RequestBody
 from backend.app.services import materials_service as mat
-from backend.app.services import audit, content_lock, document_sandbox, instructions, read_models, replacements, review_service, storage, submission_service as subs, terms, upload_pause
+from backend.app.services import audit, content_lock, document_sandbox, instructions, photo_metadata, read_models, replacements, review_service, storage, submission_service as subs, terms, upload_pause
 from backend.app.services import student_notices as notices
 from backend.app.services import student_portal as portal
 from backend.app.services.answer_sheet import extension
@@ -355,7 +355,7 @@ def get_submission(submission_id: str, db: Session = Depends(get_db), who: Calle
 
 def _stored_sheet(sub: m.Submission) -> bytes:
     try:
-        return storage.read(sub.storage_path)
+        return photo_metadata.clean(storage.read(sub.storage_path))  # sheets from before December 2026 still have it
     except FileNotFoundError:
         raise HTTPException(404, subs.MISSING_FILE_ERROR)
     except ValueError:
@@ -369,24 +369,24 @@ def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who: 
     ext = extension(sub.filename)
     if ext == ".docx":
         raise HTTPException(404, "A Word document has no page pictures. Download the original instead.")
+    if page < 1 or (page > 1 and ext != ".pdf"):
+        raise HTTPException(404, "Page not found")
     if ext == ".pdf":
-        try:
-            pages = render_pdf_pages(content, scale=1.5, timeout=document_sandbox.PAGE_VIEW_TIMEOUT_SECONDS)
+        try:  # this page only: a sheet of 30 pages is looked at page by page
+            pages = render_pdf_pages(content, scale=1.5, timeout=document_sandbox.PAGE_VIEW_TIMEOUT_SECONDS, only=(page,))
         except ValueError as exc:
             raise HTTPException(422, str(exc))
-        if not 1 <= page <= len(pages):
+        if not pages:
             raise HTTPException(404, "Page not found")
-        if not pages[page - 1]:
+        if not pages[0]:
             raise HTTPException(422, f"Page {page} of this PDF is damaged and cannot be shown. Download the original instead.")
-        return Response(pages[page - 1], media_type="image/png")
-    if page != 1:
-        raise HTTPException(404, "Page not found")
+        return Response(pages[0], media_type="image/png")
     return Response(content, media_type=subs.ALLOWED.get(ext, "image/jpeg"))
 
 
 @router.get("/submissions/{submission_id}/file")
 def get_original(submission_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
-    """The answer sheet exactly as it was uploaded, always as a download: never opened as a page of this site."""
+    """The answer sheet as it was uploaded, without the camera's metadata (place, time, device), always as a download: never opened as a page of this site."""
     sub = _sub(db, who, submission_id, VIEW)
     content = _stored_sheet(sub)
     ext = extension(sub.filename)

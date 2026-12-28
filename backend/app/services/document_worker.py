@@ -50,13 +50,14 @@ def _pdf_texts(content: bytes) -> bytes:
 
 
 def _pdf_pages(content: bytes, scale: float, max_pages: int, max_side: int, max_pixels: int, *only: int) -> bytes:
-    """`only`: the numbers of the pages wanted, from 1; without them all pages, of which there may be `max_pages`."""
+    """`only`: the numbers of the pages wanted, from 1 (those the file does not have are left out); without them all pages,
+    of which there may be `max_pages`."""
     import pypdfium2 as pdfium
     pdf = pdfium.PdfDocument(content)
     if not only and not 1 <= len(pdf) <= max_pages:
         raise Refused(f"PDF must have between 1 and {max_pages} pages (has {len(pdf)}).")
     out, drawn = io.BytesIO(), 0
-    for number in only or range(1, len(pdf) + 1):
+    for number in [n for n in only if 1 <= n <= len(pdf)] if only else range(1, len(pdf) + 1):
         png = io.BytesIO()
         try:
             page = pdf[number - 1]
@@ -69,7 +70,7 @@ def _pdf_pages(content: bytes, scale: float, max_pages: int, max_side: int, max_
             sys.stderr.write(f"page {number}: {exc}\n")
             png = io.BytesIO()
         out.write(_frame(png.getvalue()))
-    if not drawn:
+    if not drawn and not only:
         raise ValueError("no page could be drawn")
     return out.getvalue()
 

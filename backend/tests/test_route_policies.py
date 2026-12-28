@@ -36,11 +36,6 @@ POLICIES = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
     ("GET", "/health/ready"): "public",  # says only which check failed
-    # FastAPI's API documentation; docs/security.md says to block these at the proxy before deployment.
-    ("GET", "/openapi.json"): "public",
-    ("GET", "/docs"): "public",
-    ("GET", "/docs/oauth2-redirect"): "public",
-    ("GET", "/redoc"): "public",
     ("POST", "/auth/login"): "public",  # checks the password itself
     ("POST", "/auth/logout"): "session",
     ("GET", "/auth/me"): "session",

@@ -22,7 +22,7 @@ from backend.app.schemas.handwritten import (
     QuestionSpec,
     SegmentOut,
 )
-from backend.app.services import evaluation_service
+from backend.app.services import evaluation_service, policy
 from backend.app.services.ocr_service import OCRLine, OCRResult, crop_region, extract_text, union_bbox
 from backend.app.services.prompt_data import tries_to_instruct
 from backend.app.services.segmentation_service import (
@@ -174,7 +174,8 @@ def is_uncertain_evidence(evidence: AnswerEvidence, answer_text: str) -> bool:
 
 
 def _visual_fallback_enabled() -> bool:
-    return _env_bool("VISUAL_FALLBACK_ENABLED", True)
+    """Pictures of a student's answer go to the AI provider only if that is switched on for the whole application."""
+    return policy.visual_evaluation_enabled() and _env_bool("VISUAL_FALLBACK_ENABLED", True)
 
 
 def _max_evaluation_concurrency() -> int:

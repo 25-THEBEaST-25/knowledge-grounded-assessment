@@ -169,7 +169,7 @@ them (see the root README).
 | URL | Purpose |
 | --- | --- |
 | http://localhost:8000/health | Liveness check: `{"status": "healthy"}` |
-| http://localhost:8000/docs | Swagger UI (interactive API documentation) |
+| http://localhost:8000/docs | Swagger UI (interactive API documentation), only with `API_DOCS=true` |
 | http://localhost:8000/redoc | ReDoc |
 | http://localhost:8000/openapi.json | OpenAPI schema |
 
@@ -441,7 +441,7 @@ python -m pytest backend/tests/test_assessment_workflow.py -q
   assumed: a real 3-question evaluation was only about 7% faster at concurrency 3 than sequentially, because the
   Gemini API appeared to serialise concurrent requests from one key. See `pipeline_service._max_evaluation_concurrency`.
 - The standalone `/handwritten/evaluate` pipeline flags uncertain OCR evidence (`OCR_UNCERTAINTY_*`) and, when
-  `VISUAL_FALLBACK_ENABLED=true`, sends the cropped answer region to Gemini. The assessment workflow does not
-  send images to Gemini.
+  `VISUAL_FALLBACK_ENABLED=true` and `VISUAL_EVALUATION_ENABLED=true` (off by default), sends the cropped answer region to
+  Gemini. The second setting alone decides for the whole application whether pictures of answers leave the computer.
 - `/materials/*` uses the in-memory knowledge repository (`knowledge_repository.InMemoryKnowledgeRepository`),
   which is lost on restart. The assessment workflow uses PostgreSQL and Qdrant instead.

@@ -16,12 +16,8 @@ of date.
 | Request | Who | Fields |
 | --- | --- | --- |
 | `GET /` | anyone | – |
-| `GET /docs` | anyone | – |
-| `GET /docs/oauth2-redirect` | anyone | – |
 | `GET /health` | anyone | – |
 | `GET /health/ready` | anyone | – |
-| `GET /openapi.json` | anyone | – |
-| `GET /redoc` | anyone | – |
 
 ## Accounts
 
