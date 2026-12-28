@@ -339,8 +339,8 @@ the assessment page warns about the difference. A question that states no maximu
 the AI evaluation failed, proposed no marks or never ran. With neither, there is nothing to give marks out of: marking the
 answer (422) and publishing the sheet (409) are refused until the owner sets the maximum or writes the rubric. Results
 published before these rules, out of a smaller maximum, stay as the student saw them and are listed by `check-marks`.
-Accept saves the marks that were read when the request arrived: if an evaluation that ends meanwhile proposes other marks, or
-none, the review is refused (409) and nothing is saved.
+Accept saves only the AI marks the page showed (`ai_marks`): if an evaluation or a correction has changed or removed them,
+also while the review is being saved, it is refused (409) and nothing is saved.
 Reviews are **append-only**: the AI result is never
 overwritten, and the latest review defines the final marks. Each review writes an audit row and recomputes the
 submission totals. When every answer has been reviewed, the result becomes `FINAL` and the submission `FINAL`.

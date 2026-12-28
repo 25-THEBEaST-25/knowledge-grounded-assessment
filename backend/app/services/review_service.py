@@ -288,9 +288,9 @@ def recompute_submission_result(db: Session, submission_id) -> m.AssessmentResul
 
 
 def record_review(db: Session, response_id, *, reviewer: str, action: str, final_marks: Optional[float],
-                  comment: str = "", max_marks: Optional[float] = None) -> m.HumanReview:
-    """One transaction (caller commits): append review + audit row + recompute totals. `max_marks`: the maximum the
-    reviewer was shown; marks decided out of another maximum are refused."""
+                  comment: str = "", max_marks: Optional[float] = None, ai_marks: Optional[float] = None) -> m.HumanReview:
+    """One transaction (caller commits): append review + audit row + recompute totals. `max_marks`, `ai_marks`: what the
+    reviewer was shown; marks decided out of another maximum, and accepting other AI marks, are refused."""
     action = action.upper()
     if action not in {"ACCEPT", "MODIFY", "REJECT"}:
         raise ReviewError("action must be ACCEPT, MODIFY or REJECT")
@@ -320,6 +320,8 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
             raise ReviewError(f"the AI marks cannot be accepted: the {' and the '.join(marks['ai_outdated'])} changed after "
                               "the AI evaluated this answer. Evaluate it again, or decide the marks yourself with MODIFY or "
                               "REJECT and a comment")
+        if ai_marks is not None:
+            _refuse_other_proposal(ai_marks, ai)
         final = ai
     else:
         sq = db.get(m.SubQuestion, resp.subquestion_id)
@@ -347,10 +349,8 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
     db.refresh(sq, attribute_names=["max_marks"])
     now = response_marks(db, resp)
     _refuse_other_maximum(cap, now["max_marks"])
-    if action == "ACCEPT" and (now["ai_marks"] is None or abs(now["ai_marks"] - ai) > 1e-9):  # evaluated again or corrected meanwhile
-        what = ("this answer was corrected or evaluated again and has no AI marks to accept now" if now["ai_marks"] is None else
-                f"this answer was evaluated again and the AI now proposes {now['ai_marks']:g} marks, not {ai:g}")
-        raise ReviewConflictError(f"Review not saved: {what}. Reload the page and decide the marks again.")
+    if action == "ACCEPT":  # evaluated again or corrected meanwhile
+        _refuse_other_proposal(ai, now["ai_marks"])
     review = m.HumanReview(response_id=resp.id, reviewer=str(reviewer), reviewer_user_id=audit.user_id_of(reviewer),
                            action=action, ai_marks=ai, final_marks=final, max_marks=now["max_marks"], comment=comment.strip())
     db.add(review)
@@ -365,6 +365,13 @@ def _refuse_other_maximum(decided_out_of: Optional[float], now: float) -> None:
     if decided_out_of is not None and abs(decided_out_of - now) > 1e-9:
         raise ReviewConflictError(f"Review not saved: this question is now out of {now:g} marks, not {decided_out_of:g}. "
                                   "Reload the page and decide the marks again.")
+
+
+def _refuse_other_proposal(accepted: float, now: Optional[float]) -> None:
+    if now is None or abs(accepted - now) > 1e-9:
+        what = ("this answer was corrected or evaluated again and has no AI marks to accept now" if now is None else
+                f"this answer was evaluated again and the AI now proposes {now:g} marks, not {accepted:g}")
+        raise ReviewConflictError(f"Review not saved: {what}. Reload the page and decide the marks again.")
 
 
 def _current_result(db: Session, submission_id) -> Optional[m.AssessmentResult]:

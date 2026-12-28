@@ -294,3 +294,16 @@ def test_accept_never_saves_marks_for_a_text_that_was_corrected_meanwhile(world,
     assert refused.status_code == 409 and "has no AI marks" in refused.json()["detail"], refused.text
     r = answer(world)
     assert r["student_text"] == "I do not know." and not r["reviewed"] and r["reviews"] == []
+
+
+def test_accept_saves_only_the_ai_marks_the_page_showed(world):
+    """The page still showed 4 when an evaluation proposed 2: ACCEPT used to save 2, which the person had never seen."""
+    rid = uuid.UUID(answer(world)["id"])
+    with new_session() as db:
+        orchestrator.evaluate_response(db, rid, llm=fake_llm_factory({"C2": "MISSING"}), force=True)
+        db.commit()
+    before = marks_and_reviews()
+    refused = review(world, action="ACCEPT", ai_marks=4)
+    assert refused.status_code == 409 and "now proposes 2 marks, not 4" in refused.json()["detail"], refused.text
+    assert marks_and_reviews() == before
+    assert review(world, action="ACCEPT", ai_marks=2).status_code == 200 and answer(world)["final_marks"] == 2
