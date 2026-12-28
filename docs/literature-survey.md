@@ -2,7 +2,7 @@
 
 > **Draft (28 December 2026): the team must check the sources before this is submitted.**
 > Open each link, confirm the title, authors and year, and confirm that the source says what is written here.
-> Sources marked **abstract only** were not read in full. SNAPTIX has measured no accuracy, on real handwriting or on
+> The source marked **abstract only** was not read beyond its abstract, and section 6 lists those read in part. SNAPTIX has measured no accuracy, on real handwriting or on
 > marks, so no figure below describes SNAPTIX: every number belongs to the study it is quoted from.
 
 This survey covers the research behind SNAPTIX: marking short written answers automatically, using language models as
@@ -439,7 +439,8 @@ suggests what such a study needs:
   section 5 is a statement about these sources and not about the whole field.
 - Many of the sources are arXiv preprints. S2, S3, S4, S5, S7, S10, S12, S16 and S17 were read as preprints, and we did
   not confirm peer review for the version read.
-- S1 was read as an abstract only, and S13 in part. The National Board of Accreditation's own documents could not be
+- S1 was read as an abstract only. S5, S6, S8, S10, S13, S15, S16 and S17 were read in part: the abstract and the
+  sections with the results used here, but not every section or appendix. The National Board of Accreditation's own documents could not be
   opened, so S18 stands alone for attainment; the team should add the current NBA manual.
 - Most studies test language models that have since been replaced, and none tests the Gemini model SNAPTIX is configured
   to use by default.
