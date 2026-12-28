@@ -18,7 +18,7 @@ test("the review page keeps the student's quoted words, the AI's reasoning and t
   await expect(page.locator('[data-testid^="rationale-"]').first()).toContainText("The answer uses");
 
   const history = page.getByTestId("evaluation-history");
-  await history.locator("summary").click();
+  await history.locator("> summary").click(); // not the summaries of the runs inside
   await expect(history).toContainText("text-evidence-v2");
   await expect(history).toContainText("(current)");
 
