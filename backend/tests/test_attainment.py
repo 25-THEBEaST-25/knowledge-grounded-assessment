@@ -278,6 +278,32 @@ def test_a_question_without_a_maximum_gives_no_percentage(w):
     assert co1(w)[0] == "no_data"
 
 
+def give_rubric(question: str, *marks: float) -> None:
+    with new_session() as db:
+        rubric = m.Rubric(subquestion_id=uuid.UUID(question), approved=True)
+        rubric.criteria = [m.RubricCriterion(code=f"C{i}", position=i, description="Made up", max_marks=x) for i, x in enumerate(marks, 1)]
+        db.add(rubric)
+        db.commit()
+
+
+@pytest.mark.parametrize("published_out_of, percent, figures_", [
+    (4, 75, ("calculated", 1, 1, 100, 3)), (0, None, ("no_data", None, None, None, None))], ids=["now", "by an earlier version"])
+def test_a_question_that_states_no_maximum_counts_out_of_its_rubric_as_published(w, published_out_of, percent, figures_):
+    """The AI has scored nothing here. Earlier versions published such an answer out of 0, and it stays what the student saw."""
+    q = add_questions(w["A"], Q9=None)["Q9"]
+    give_rubric(q, 3, 1)
+    map_question(w["alice"], w["plan"], q, w["co"])
+    set_rule(w, 50, 40, 60, 80)
+    sheet(w["A"], "R1", {q: 3 if published_out_of else 0}, maxima={q: published_out_of})
+    link("R1", w["ids"]["sam"])
+    assert co1(w) == figures_
+    shown = w["sam"].get("/students/me/progress").json()["results"][0]["questions"][0]
+    assert (shown["max_marks"], shown["percent"]) == (published_out_of, percent)
+    assert w["sam"].get("/students/me/results").json()[0]["questions"][0]["max_marks"] == published_out_of
+    listed = w["alice"].get(f"/course-plans/{w['plan']}/questions").json()["assessments"][0]["questions"]
+    assert next(x for x in listed if x["question"] == "Q9")["max_marks"] == 4
+
+
 # ---------- whose assessments ----------
 def test_losing_ownership_removes_the_assessment_from_the_figures_at_once(mapped):
     second = new_assessment(mapped["alice"], "Quiz A2")
@@ -426,8 +452,13 @@ def test_the_number_of_queries_does_not_grow_with_the_class_or_the_paper(w, db_e
         questions = list(add_questions(aid, **{f"Q{i}": 1 for i in range(1, 2 + 5 * round_)}).values())
         for q in questions:
             map_question(w["alice"], w["plan"], q, w["co"])
+        with new_session() as db:  # a maximum read from the rubric takes no query of its own
+            db.query(m.SubQuestion).filter(m.SubQuestion.id.in_([uuid.UUID(q) for q in questions])).update({"max_marks": None})
+            db.commit()
+        for q in questions:
+            give_rubric(q, 0.5, 0.5)
         whole_class(aid, questions, students, lambda i: 1.0)
-        sheet(aid, "SAM", dict.fromkeys(questions, 1))
+        sheet(aid, "SAM", dict.fromkeys(questions, 1), maxima=dict.fromkeys(questions, 1))
         if round_ == 0:
             link("SAM", w["ids"]["sam"])
         row = []

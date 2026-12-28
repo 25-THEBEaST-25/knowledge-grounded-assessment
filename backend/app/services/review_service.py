@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from backend.app.db import models as m
 from backend.app.services import audit, content_lock, replacements, text_evaluator
@@ -117,6 +117,10 @@ def _hold_submission_unless_processing(db: Session, submission_id) -> None:
 def latest_review(db: Session, response_id) -> Optional[m.HumanReview]:
     return (db.query(m.HumanReview).filter_by(response_id=response_id)
             .order_by(m.HumanReview.created_at.desc(), m.HumanReview.id.desc()).first())
+
+
+# Option for a query of many questions whose question_maximum() is needed: otherwise each asks for its rubric.
+WITH_RUBRICS = selectinload(m.SubQuestion.rubric).selectinload(m.Rubric.criteria)
 
 
 def question_maximum(sq: m.SubQuestion) -> Optional[float]:
@@ -235,7 +239,7 @@ def published_results(db: Session, *which) -> List[PublishedResult]:
     for submission_id, response_id, question in db.execute(
             select(m.StudentResponse.submission_id, m.StudentResponse.id, m.SubQuestion)
             .join(m.SubQuestion, m.SubQuestion.id == m.StudentResponse.subquestion_id)
-            .where(m.StudentResponse.submission_id.in_(shown))):
+            .where(m.StudentResponse.submission_id.in_(shown)).options(WITH_RUBRICS)):
         answers.setdefault(submission_id, {})[response_id] = question
     for submission_id, questions in answers.items():
         if submission_id not in out:
