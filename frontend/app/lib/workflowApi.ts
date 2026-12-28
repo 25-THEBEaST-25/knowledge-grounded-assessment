@@ -114,14 +114,15 @@ export interface Dashboard {
 }
 export interface CriterionView {
   code: string; description: string; max_marks: number; awarded: number | null; flags: string[];
-  /** text claims to be the student's words (quote_in_answer: checked against the answer; null for older evaluations);
+  /** seen: text describes what the AI saw in a picture, and ocr_quote holds words it took from the read text. Otherwise
+   * text claims to be the student's words (quote_in_answer: checked against the answer; null for older evaluations);
    * rationale is model-generated reasoning; source_refs name the approved passages it relied on. */
-  evidence: { status: string; text: string; confidence: number; source_refs: string[]; rationale: string; quote_in_answer: boolean | null } | null;
+  evidence: { status: string; text: string; confidence: number; source_refs: string[]; rationale: string; quote_in_answer: boolean | null; seen: boolean; ocr_quote: string } | null;
 }
 /** One of the two separate AI readings of an answer. A criterion occurs twice if the reading contradicted itself. */
 export interface ReadingView {
   reading: number;
-  criteria: { code: string; status: string; text: string; rationale: string; confidence: number; source_refs: string[]; quote_in_answer: boolean | null }[];
+  criteria: { code: string; status: string; text: string; rationale: string; confidence: number; source_refs: string[]; quote_in_answer: boolean | null; seen: boolean; ocr_quote: string }[];
 }
 export interface ResponseView {
   id: string; subquestion: string; question_text: string; model_answer: string | null; student_text: string;

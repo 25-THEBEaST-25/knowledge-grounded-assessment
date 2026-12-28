@@ -24,8 +24,12 @@ export function JudgedEvidence({ evidence: e, testId }: { evidence: Omit<Reading
         <Badge variant={statusVariant(e.status)}>{e.status}</Badge>
         <span className="font-medium text-slate-800">{pct(e.confidence)} confidence</span>
       </div>
-      <p className={label}>Student&apos;s words, as quoted by the AI</p>
-      {e.text ? (
+      <p className={label}>{e.seen ? "What the AI says it sees in the picture" : "Student's words, as quoted by the AI"}</p>
+      {e.seen ? (
+        <p className="mt-1 text-sm leading-6 text-slate-950" data-testid={id("seen")}>
+          {e.text || "Nothing visible concerns this criterion."} <span className="text-slate-700">Check it against the sheet.</span>
+        </p>
+      ) : e.text ? (
         <blockquote className="mt-1 whitespace-pre-wrap border-l-2 border-slate-300 pl-2 text-sm leading-6 text-slate-950" data-testid={id("quote")}>{e.text}</blockquote>
       ) : (
         <p className="mt-1 text-sm text-slate-600">None quoted.</p>
