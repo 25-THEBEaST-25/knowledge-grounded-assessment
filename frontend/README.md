@@ -66,7 +66,7 @@ Every page reads the database through the API. The prototype pages built on a sa
 | `/faculty/course-plans` | **Live backend**: the account's course plans, and creating one for a subject |
 | `/faculty/course-plans/[id]` | **Live backend**: one course plan: CO attainment, course outcomes, the CO of each question, the attainment rule, POs/PSOs and the matrix. Only its owner can open it |
 | `/faculty/evaluate` | Standalone `POST /handwritten/evaluate` tool (on an assessment you own) |
-| `/student` | **Live backend**: the student's dashboard of published results |
+| `/student` | **Live backend**: the student's dashboard: assessments, published results, and the percentage of each published result and of its questions |
 | `/student/workflow` | **Live backend**: published results only, question by question |
 | `/login`, `/register`, `/reset-password`, `/account`, `/admin` | **Live backend**: accounts and administration |
 | `/roadmap` | What is implemented vs. planned |
