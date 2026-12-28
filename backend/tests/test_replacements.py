@@ -314,7 +314,7 @@ def test_a_correction_names_students_whose_result_was_published_before(world, cl
     sid = submit(w).json()["submission_id"]
     mark(w, sid)
     assert publish(w, sid).status_code == 200
-    assert w["alice"].post(f"/submissions/{sid}/unpublish", json={"reason": "Wrong instructions"}).status_code == 200
+    assert w["alice"].post(f"/submissions/{sid}/unpublish", json={"reason": "Wrong instructions", "message": "Your result is being checked again."}).status_code == 200
     r = correct(w, until=CLOSES.isoformat())
     assert r.json()["replacements"] == {"permitted": [], "already_permitted": [], "published_before": ["R001"]}
     assert page(w)["can_upload"] is False
@@ -335,7 +335,7 @@ def test_two_unlinked_sheets_are_not_guessed_about_but_only_one_is_published(w):
     assert sheet(w, first(w))["replaced_by"] is None and sheet(w, other_id)["replaces"] is None
     r = publish(w, first(w))
     assert r.status_code == 409 and "another answer sheet of this student is published" in r.json()["detail"]
-    assert w["alice"].post(f"/submissions/{other_id}/unpublish", json={"reason": "The wrong sheet"}).status_code == 200
+    assert w["alice"].post(f"/submissions/{other_id}/unpublish", json={"reason": "The wrong sheet", "message": "Your result is being checked again."}).status_code == 200
     assert publish(w, first(w)).status_code == 200
 
 

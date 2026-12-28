@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
 from backend.app.services import audit, content_lock, replacements, text_evaluator
+from backend.app.services import student_notices as notices
 from backend.app.services.visible_text import has_visible_text
 
 
@@ -571,9 +572,10 @@ def change_max_marks(db: Session, sq: m.SubQuestion, new_max: float, *, reason: 
 _SETTLED = ("EXTRACTED", "EVALUATED", "NEEDS_REVIEW", "FINAL")
 
 
-def unpublish_result(db: Session, submission_id, *, reviewer: str, reason: str) -> m.AssessmentResult:
+def unpublish_result(db: Session, submission_id, *, reviewer: str, reason: str, message: str) -> m.AssessmentResult:
     """Withdraw a published result so it can be corrected: the student no longer sees it until it is published again.
-    Reviews and marks are kept exactly as they are; the reason and the total at this moment go to the audit log."""
+    Reviews and marks are kept exactly as they are; the reason and the total at this moment go to the audit log. The student
+    gets a notice with `message`, never the reason, which is internal."""
     reason = (reason or "").strip()
     if not reason:
         raise ReviewError("a reason is required to unpublish a result")
@@ -587,3 +589,6 @@ def unpublish_result(db: Session, submission_id, *, reviewer: str, reason: str) 
     audit.log(db, reviewer, "result.unpublished", "assessment_result", res.id,
               {"final_total": res.final_total, "reason": reason})
     return res
+    message = notices.clean_reason(message, "taking the result back")
+    sub = db.get(m.Submission, submission_id)
+    notices.tell(db, sub.assessment_id, notices.RESULT_UNPUBLISHED, reason=message, students=[sub.student_id])

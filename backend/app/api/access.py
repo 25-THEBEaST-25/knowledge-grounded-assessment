@@ -12,7 +12,7 @@ Permissions on one assessment:
     VIEW      yes     yes                 no
     GRADE     yes     yes                 no
     PUBLISH   yes     with can_publish    no
-    MANAGE    yes     no                  no
+    MANAGE    yes     no                  no       (unpublishing a result included)
 
 Someone with no membership gets 404, as if the assessment did not exist, so ids cannot be tested. A member without the
 permission gets 403. Admins manage accounts and memberships but are not members, so they see no answer sheet or mark.

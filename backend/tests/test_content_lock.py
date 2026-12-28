@@ -37,7 +37,8 @@ def publish_result(w):
 
 
 def unpublish_result(w):
-    r = w["alice"].post(f"/submissions/{w['X']['submission']}/unpublish", json={"reason": "wrong question text"})
+    r = w["alice"].post(f"/submissions/{w['X']['submission']}/unpublish",
+                        json={"reason": "wrong question text", "message": "Your result is being checked again."})
     assert r.status_code == 200, r.text
 
 

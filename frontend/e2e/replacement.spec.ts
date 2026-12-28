@@ -32,6 +32,7 @@ test("a published result is unpublished, the student sends a new sheet, and only
 
   await page.goto(reviewUrl(id, sid));
   await page.getByTestId("published-lock").getByLabel("Reason for unpublishing").fill("A page is missing");
+  await page.getByLabel("Message to the student").fill("Your sheet has a missing page.");
   await page.getByRole("button", { name: "Unpublish to correct" }).click();
   await expect(page.getByText("Unpublished: the student no longer sees this result.")).toBeVisible();
 

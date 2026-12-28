@@ -621,14 +621,25 @@ export default function ReviewPage({
   const [publishing, setPublishing] = useState(false);
   const [unpublishReason, setUnpublishReason] = useState("");
   // Whether this account may publish here: hidden until known. The server checks again when publishing.
+  const [unpublishMessage, setUnpublishMessage] = useState("");
   const [canPublish, setCanPublish] = useState(false);
 
+  const [canUnpublish, setCanUnpublish] = useState(false); // owners only
   const load = useCallback(async () => {
     try {
       const view = await wf.submission(sid);
       setSub(view);
       setLoadErr("");
-      wf.get(view.assessment_id).then((d) => setCanPublish(d.can_publish), () => setCanPublish(false));
+      wf.get(view.assessment_id).then(
+        (d) => {
+          setCanPublish(d.can_publish);
+          setCanUnpublish(d.can_manage);
+        },
+        () => {
+          setCanPublish(false);
+          setCanUnpublish(false);
+        },
+      );
     } catch (e) {
       setLoadErr(e instanceof Error ? e.message : "Failed to load submission.");
     }
@@ -668,7 +679,7 @@ export default function ReviewPage({
     setMsg("");
     setAlertMsg("");
     try {
-      await wf.unpublish(sid, unpublishReason.trim());
+      await wf.unpublish(sid, unpublishReason.trim(), unpublishMessage.trim());
       setUnpublishReason("");
       setMsg("Unpublished: the student no longer sees this result. Make the correction, then publish again.");
       await load();
@@ -830,11 +841,11 @@ export default function ReviewPage({
           className="mb-4 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm leading-6 text-emerald-950"
         >
           <p className="font-medium">Published: these marks are locked.</p>
-          {canPublish ? (
+          {canUnpublish ? (
             <>
               <p>
-                To correct them, unpublish with a reason. The student sees no result until you publish again, and
-                the reason is kept in the audit log.
+                To correct them, unpublish the result. The student gets your message and sees no result until you publish
+                again. The reason stays in the audit log; the student does not see it.
               </p>
               <div className="mt-2 flex flex-wrap items-end gap-2">
                 <label className="min-w-64 flex-1 text-sm font-medium">
@@ -849,7 +860,17 @@ export default function ReviewPage({
                 </label>
                 <button
                   type="button"
-                  disabled={publishing || !unpublishReason.trim()}
+                <label className="min-w-64 flex-1 text-sm font-medium">
+                  Message to the student
+                  <input
+                    className={`${fieldClass} mt-1 w-full`}
+                    maxLength={500}
+                    value={unpublishMessage}
+                    onChange={(e) => setUnpublishMessage(e.target.value)}
+                    placeholder="e.g. We are checking the marks of question 1 again"
+                  />
+                </label>
+                  disabled={publishing || !unpublishReason.trim() || !unpublishMessage.trim()}
                   onClick={unpublish}
                   className={`${primaryButton} bg-amber-700 hover:bg-amber-800`}
                 >
@@ -858,7 +879,7 @@ export default function ReviewPage({
               </div>
             </>
           ) : (
-            <p>Only someone allowed to publish can unpublish it for a correction.</p>
+            <p>Only the owner of the assessment can unpublish it for a correction.</p>
           )}
         </div>
       )}

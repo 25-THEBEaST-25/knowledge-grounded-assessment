@@ -26,6 +26,9 @@ function describe(n: StudentNotice): string {
       return "You cannot send your new answer sheet at the moment, because your faculty is changing the assessment. Your deadline will be moved by the time lost.";
     case "replacement_resumed":
       return `You can send your new answer sheet again, until ${new Date(n.details.deadline ?? "").toLocaleString()}.`;
+    case "result_unpublished":
+      return "Your faculty has taken your result back to correct it. Your answer sheet and its marks are kept. You will see your result"
+        + " again when your faculty publishes it.";
     case "removed":
       return n.details.submitted
         ? "Your faculty has removed you from the student list. Your answer sheet, its marks and your result are kept, and you can still see them."
@@ -53,7 +56,7 @@ export function StudentNotices({ notices, withTitle = true }: { notices: Student
                   <div><dt className="inline font-semibold">Now: </dt><dd className="inline whitespace-pre-line">{n.details.to}</dd></div>
                 </dl>
               )}
-              {n.reason && <p className="mt-1 whitespace-pre-line break-words text-slate-700"><b>Reason:</b> {n.reason}</p>}
+              {n.reason && <p className="mt-1 whitespace-pre-line break-words text-slate-700"><b>{n.kind === "result_unpublished" ? "Message" : "Reason"}:</b> {n.reason}</p>}
               <p className="mt-1 text-xs text-slate-500">{new Date(n.at).toLocaleString()}</p>
             </li>
           ))}

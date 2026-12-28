@@ -71,7 +71,7 @@ def _wrap(fn, *a, **kw):
             subs.QuestionsChangedError, review_service.ReviewConflictError, content_lock.PublishedContentLockedError,
             replacements.ReplacementConflict) as exc:
         raise HTTPException(409, str(exc))
-    except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError) as exc:
+    except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError, notices.ReasonError) as exc:
         raise HTTPException(422, str(exc))
 
 
@@ -372,10 +372,10 @@ class UnpublishIn(RequestBody):
 @router.post("/submissions/{submission_id}/unpublish")
 def unpublish(submission_id: str, body: UnpublishIn, db: Session = Depends(get_db),
               who: Caller = Depends(access.staff)):
-    """Withdraw a published result for a correction. Same permission as publishing (the owner, or a grader allowed to
-    publish). The student sees no result until it is published again; reviews and marks are kept."""
-    _wrap(review_service.unpublish_result, db, _sub(db, who, submission_id, PUBLISH).id, reviewer=who.actor,
-          reason=body.reason)
+    """Withdraw a published result for a correction. Owners only, not graders who may publish. The student gets a notice
+    with the message and sees no result until it is published again; reviews and marks are kept."""
+    _wrap(review_service.unpublish_result, db, _sub(db, who, submission_id, MANAGE).id, reviewer=who.actor,
+          reason=body.reason, message=body.message)
     db.commit()
     return {"published": False}
 

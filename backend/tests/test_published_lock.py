@@ -19,8 +19,11 @@ def _publish(world, who="alice"):
     return world[who].post(f"/submissions/{_x(world)['submission']}/publish")
 
 
-def _unpublish(world, who="alice", reason="Q1a was marked against the wrong rubric line"):
-    return world[who].post(f"/submissions/{_x(world)['submission']}/unpublish", json={"reason": reason})
+MESSAGE = "We are checking question 1 again."
+
+
+def _unpublish(world, who="alice", reason="Q1a was marked against the wrong rubric line", message=MESSAGE):
+    return world[who].post(f"/submissions/{_x(world)['submission']}/unpublish", json={"reason": reason, "message": message})
 
 
 def _modify(world, who="alice", marks=0, response=0):
@@ -84,16 +87,37 @@ def test_faculty_cannot_change_a_published_result_by_any_route(published):
     assert _student_totals(w) == seen
 
 
-def test_only_someone_allowed_to_publish_can_unpublish(published):
+def test_only_the_owner_can_unpublish(published):
     w = published
     seen = _student_totals(w)
     assert _unpublish(w, "sam").status_code == 403    # the student
     assert _unpublish(w, "gina").status_code == 403   # a grader without the right to publish
     assert _unpublish(w, "bob").status_code == 404    # faculty outside the assessment
     assert _unpublish(w, "admin").status_code == 404  # admins see no marks
+    assert _unpublish(w, "pat").status_code == 403    # a grader who may publish
     assert _student_totals(w) == seen and _audit(w, "result.unpublished") == []
-    assert _unpublish(w, "pat").status_code == 200    # a grader allowed to publish
+    assert _unpublish(w, "alice").status_code == 200
     assert _student_totals(w) == []
+    assert _publish(w, "pat").status_code == 200      # publishing stays possible for that grader
+
+
+def test_the_student_is_told_with_the_message_and_never_the_reason(published):
+    w = published
+    assert _unpublish(w, reason="Suspected copying from R077").status_code == 200
+    [notice] = w["sam"].get("/students/me/notices").json()
+    assert (notice["kind"], notice["reason"], notice["assessment_id"]) == ("result_unpublished", MESSAGE, _x(w)["id"])
+    for route in ("/students/me/notices", "/students/me/results", "/students/me/assessments", f"/students/me/assessments/{_x(w)['id']}"):
+        shown = w["sam"].get(route).text
+        assert "R077" not in shown and "copying" not in shown and "Alice" not in shown, route
+    assert w["sue"].get("/students/me/notices").json() == []
+
+
+@pytest.mark.parametrize("message", [None, "", "  ", "\u200b", "x" * 501, "a\u0007b"])
+def test_nothing_is_unpublished_without_a_message_for_the_student(published, message):
+    w, before = published, _state(published)
+    assert _unpublish(w, message=message).status_code == 422
+    assert w["alice"].post(f"/submissions/{_x(w)['submission']}/unpublish", json={"reason": "Wrong line"}).status_code == 422
+    assert _state(w) == before and _audit(w, "result.unpublished") == [] and w["sam"].get("/students/me/notices").json() == []
 
 
 def test_the_owner_unpublishes_with_a_reason_and_it_is_audited(published):

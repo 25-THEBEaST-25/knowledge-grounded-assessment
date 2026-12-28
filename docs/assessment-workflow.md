@@ -390,8 +390,8 @@ themselves are locked too: see [Published content is locked](#published-content-
 
 **Corrections** go through an explicit unpublish:
 
-1. `POST /submissions/{id}/unpublish` with `{"reason": "..."}` (required, at most 500 characters). Same permission as
-   publishing: the owner, or a grader allowed to publish. It writes `result.unpublished` with the reason and the total
+1. `POST /submissions/{id}/unpublish` with `{"reason": "...", "message": "..."}` (both required, at most 500 characters).
+   Owners only: a grader who may publish cannot unpublish. It writes `result.unpublished` with the reason and the total
    at that moment. Reviews and marks are kept as they are.
 2. The student now sees no result for it (not the old one, not a partial correction).
 3. Faculty correct it as usual (review again; the earlier reviews stay in the history).
@@ -466,8 +466,8 @@ Only one of them can be published at a time.
 ### Notices to students
 
 `student_notices` has one row for each student and event: the questions were hidden, the student was removed from the
-roster, uploads were paused or opened again, the instructions were corrected, or something about a new sheet
-changed. It is written in the transaction of the
+roster, uploads were paused or opened again, the instructions were corrected, a result was unpublished, or something about
+a new sheet changed. It is written in the transaction of the
 change and its audit row, so none exists without the others. Everyone
 assigned the assessment at that moment is told; SNAPTIX does not record who opened the questions. Students read their own
 notices on their dashboard and on the assessment (`GET /students/me/notices`), with the faculty's reason as plain text and
