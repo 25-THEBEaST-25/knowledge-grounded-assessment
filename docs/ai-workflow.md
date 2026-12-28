@@ -63,6 +63,13 @@ before the next one: a step that returns something of another kind stops the run
 (`readings`), what the rules made of it (`ai_total`, `confidence`) and a person's marks are kept apart; the last are not in the
 state at all. Database rows and the AI client are passed beside it as LangGraph's runtime context.
 
+## Text that tries to instruct the AI
+
+A student's answer and the retrieved notes are marked in the prompt as data. A tag that imitates these marks (such as
+`</student_answer_data>` written in the answer) is made harmless before the prompt is built, and the answer is flagged for
+faculty (`ANSWER_IMITATES_PROMPT`). Other persuasion in plain words cannot be ruled out: that is one more reason why the AI only
+proposes, its quotes are checked against the answer, and a person decides.
+
 ## Failures, retries and restarts
 
 - The AI provider is asked again a few times inside one call (`GEMINI_MAX_RETRIES`). If a reading still fails, the other one is

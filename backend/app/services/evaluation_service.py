@@ -9,6 +9,8 @@ from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 
+from backend.app.services.prompt_data import as_data
+
 logger = logging.getLogger(__name__)
 
 _client = None
@@ -306,7 +308,7 @@ CRITICAL SECURITY AND EVALUATION CONSTRAINTS:
 </faculty_rubric>
 
 <student_answer_data>
-{student_answer}
+{as_data(student_answer)}
 </student_answer_data>
 
 Evaluate:

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from backend.app.services import evaluation_service
 from backend.app.services.assessment_engine import VALID_STATUSES
+from backend.app.services.prompt_data import as_data, imitates_tags
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +76,7 @@ def _default_llm(prompt: str) -> str:
 
 
 def build_prompt(inp: EvalInput) -> str:
-    ctx = "\n".join(f"[{c['ref']}] ({c.get('source', '')}) {c['text']}" for c in inp.context) or "(no retrieved context)"
+    ctx = "\n".join(f"[{c['ref']}] ({c.get('source', '')}) {as_data(c['text'])}" for c in inp.context) or "(no retrieved context)"
     crit = json.dumps([{k: c[k] for k in ("code", "description", "expected_concepts")} for c in inp.criteria], indent=2)
     ocr_note = ""
     if inp.ocr_confidence < 1.0:
@@ -107,7 +108,7 @@ In "source_refs" list only the [S#] labels of approved context you actually reli
 {ctx}
 </approved_context>
 <student_answer_data>
-{inp.student_answer}
+{as_data(inp.student_answer)}
 </student_answer_data>
 
 Return ONLY JSON: {{"criteria":[{{"code":"C1","status":"SATISFIED","evidence":"...","rationale":"...","confidence":0.0-1.0,"source_refs":["S1"]}}]}}
@@ -163,5 +164,5 @@ def evaluate(inp: EvalInput, llm: Optional[LLM] = None) -> tuple[EvaluatorOutput
     if missing:  # an incomplete answer would score the missing criteria as 0: treat it as malformed
         raise EvaluatorOutputError(f"Evaluator returned no decision for rubric criteria {', '.join(missing)}.")
     unverified = sorted(c.code for c in kept if c.evidence.strip() and not quote_in_answer(c.evidence, inp.student_answer))
-    return EvaluatorOutput(criteria=kept), {"dropped_codes": dropped, "unverified_quotes": unverified,
+    return EvaluatorOutput(criteria=kept), {"dropped_codes": dropped, "unverified_quotes": unverified, "imitated_tags": imitates_tags(inp.student_answer),
                                             "prompt_version": PROMPT_VERSION, "prompt_sha256": sha256(prompt)}
