@@ -1,40 +1,9 @@
-import { expect, request as newRequest, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, request as newRequest } from "@playwright/test";
 import {
-  ADMIN_EMAIL, ADMIN_PASSWORD, alerts, API_URL, approvedAssessment, createAssessment, csrf, evaluatedSubmission, getSubmission, publish, reviewAll, signInFaculty, test, unique,
+  ADMIN_EMAIL, ADMIN_PASSWORD, alerts, API_URL, approvedAssessment, createAssessment, evaluatedSubmission, signInFaculty, test, unique,
 } from "./support";
+import { addCourseOutcome, addProgrammeOutcome, attained, enterRule, nav, newPlan, publishedWith, RULE_FIELDS } from "./course-plan-support";
 
-const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
-const RULE_FIELDS = ["Target mark", "Level 1 cut-off", "Level 2 cut-off", "Level 3 cut-off"];
-
-async function newPlan(page: Page) {
-  await page.goto("/faculty/course-plans");
-  await page.getByRole("button", { name: "Create a course plan for CN301" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "CN301 Computer Networks" })).toBeVisible();
-}
-
-async function addCourseOutcome(page: Page, code: string, description: string) {
-  const form = page.getByRole("form", { name: "Add a course outcome" });
-  await form.getByLabel("Code").fill(code);
-  await form.getByLabel("Description").fill(description);
-  await form.getByRole("button", { name: "Add" }).click();
-  await expect(page.getByTestId("course-outcomes").getByRole("listitem").filter({ hasText: description })).toBeVisible();
-}
-
-async function addProgrammeOutcome(page: Page, kind: "PO" | "PSO", code: string, description: string) {
-  const form = page.getByRole("form", { name: "Add a PO or PSO" });
-  await form.getByLabel("Kind").selectOption(kind);
-  await form.getByLabel("Code").fill(code);
-  await form.getByLabel("Description").fill(description);
-  await form.getByRole("button", { name: "Add" }).click();
-  await expect(page.getByTestId("programme-outcomes").getByRole("listitem").filter({ hasText: description })).toBeVisible();
-}
-
-async function enterRule(page: Page, values: [string, string, string, string]) {
-  for (const [i, value] of values.entries()) await page.getByLabel(RULE_FIELDS[i]).fill(value);
-  await page.getByRole("button", { name: "Save rule" }).click();
-}
-
-/** The admin removes this account from the assessment it owns. */
 async function endOwnership(assessmentId: string, userId: string) {
   const admin = await newRequest.newContext();
   const login = await admin.post(`${API_URL}/auth/login`, { data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
@@ -43,24 +12,6 @@ async function endOwnership(assessmentId: string, userId: string) {
   });
   expect(res.ok(), await res.text()).toBeTruthy();
   await admin.dispose();
-}
-
-/** The row of a CO in the attainment table of the whole plan, or of one assessment. */
-const attained = (page: Page, code: string, of = "The whole plan") =>
-  page.getByRole("table", { name: `CO attainment: ${of}` }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: code }) });
-
-/** A published result whose first question got `marks` of 4, decided by a person. */
-async function publishedWith(request: APIRequestContext, assessmentId: string, marks: number) {
-  const sid = await evaluatedSubmission(request, assessmentId, unique("R"));
-  await reviewAll(request, sid);
-  if (marks !== 4) { // 4 is what the fake evaluator proposes: accepted above
-    const [first] = (await getSubmission(request, sid)).responses;
-    const res = await request.post(`${API_URL}/responses/${first.id}/review`, {
-      headers: await csrf(request), data: { action: "MODIFY", final_marks: marks, comment: "Checked by hand" },
-    });
-    expect(res.ok(), await res.text()).toBeTruthy();
-  }
-  await publish(request, sid);
 }
 
 test("without an assessment there is nothing to plan; with one, its subject can get a course plan", async ({ page, request }) => {
@@ -144,7 +95,7 @@ test("students whose marks nobody decided are left out, and the page says how ma
   await expect(attained(page, "CO2")).toContainText("1 student left out: nobody decided the marks of one of their answers.");
 });
 
-test("the CO to PO and PSO matrix is kept as entered, and no PO attainment is claimed", async ({ page, request }) => {
+test("the CO to PO and PSO matrix is kept as entered, and no PO attainment is claimed without a method", async ({ page, request }) => {
   await signInFaculty(page, "Dr. Matrix");
   await createAssessment(request);
   await newPlan(page);
@@ -165,8 +116,10 @@ test("the CO to PO and PSO matrix is kept as entered, and no PO attainment is cl
   await page.reload();
   await expect(matrix.getByLabel("CO1 to PO1")).toHaveValue("");
 
-  await expect(page.getByText("PO and PSO attainment is not calculated.")).toBeVisible();
+  await expect(page.getByText("PO and PSO attainment is calculated only by the method you choose.")).toBeVisible();
   await expect(page.getByText("is your college's decision")).toBeVisible();
+  await expect(page.getByText("No PO or PSO figure is calculated until you do.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "PO and PSO attainment" })).toHaveCount(0);
 });
 
 test("an outcome can be corrected, a code is used once, and deleting a CO says how many questions it unmaps", async ({ page, request }) => {

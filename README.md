@@ -48,7 +48,7 @@ SNAPTIX is an AI-assisted academic assessment and learning-analytics platform. T
 6. Faculty review every answer before results are published to students.
 
 The first learning-analytics part is built too: faculty keep a course plan per subject and see the attainment of each
-course outcome (CO) from published results. Attainment of programme outcomes (PO/PSO) is not calculated.
+course outcome (CO) from published results, and of the programme outcomes (PO/PSO) by the method they choose.
 
 ## Problem statement
 
@@ -119,6 +119,9 @@ every mark explainable, traceable and faculty-approved.
   question assesses, and their college's attainment rule (a target and three cut-offs; SNAPTIX suggests no values). Each CO
   then has a level from 0 to 3 with the student counts behind it, from published results only. Without a rule, a mapped
   question or a published result the page says so instead of showing a level.
+- **PO and PSO attainment and class results:** calculated from the CO levels by one of two formulas that faculty choose (none is
+  preset), with every sum shown; for one course, and over a faculty member's own courses of a programme. Distribution of
+  results, students of a course, courses side by side, and CSV reports. See [docs/obe-attainment.md](docs/obe-attainment.md).
 - **Individual accounts:** invite-only accounts for admins, faculty and students, with database-backed sessions.
   Each assessment has owners and graders; students see only their own published results.
 
@@ -132,8 +135,8 @@ every mark explainable, traceable and faculty-approved.
 
 ### B. Planned (not implemented)
 
-- **PO and PSO attainment:** the CO-PO/PSO matrix is kept as entered, but nothing is calculated from it: how CO levels and
-  mapping strengths combine is the college's policy, and it is not decided.
+- **Attainment across faculty members:** each faculty member sees only their own courses; a programme-wide view needs a role
+  that is not decided. Surveys (indirect attainment) are not covered.
 - **LangGraph orchestration:** the current orchestrator is a deterministic Python function, not LangGraph.
 - **Multimodal assessment:** evaluation of diagrams, mathematical working, code and MCQs, and sending answer
   images to a multimodal model. These answer types are currently routed to faculty as `NOT_IMPLEMENTED`.
@@ -350,7 +353,7 @@ on every push and pull request to `main`.
 - **Not security-hardened for deployment.** Known risks and recommendations are in [docs/security.md](docs/security.md).
 - **No live-service tests.** Automated tests use fakes for Gemini, Qdrant and PaddleOCR.
 - **In-process background jobs and local file storage.** There is no durable job queue or object storage.
-- **No PO or PSO attainment.** Only CO attainment is calculated, by the rule faculty enter.
+- **Direct attainment only.** From assessments, for one faculty member's own courses; no surveys.
 - **Rubrics are not versioned.** A rubric already used for grading cannot be replaced.
 
 The complete list, including technical debt, is in
@@ -358,8 +361,8 @@ The complete list, including technical debt, is in
 
 ## Future scope
 
-- **PO and PSO attainment**, once the college has decided how it is calculated; class and student learning-gap analysis on
-  real data.
+- **PO and PSO attainment across faculty members**, once the college has decided who may see it; class and student
+  learning-gap analysis on real data.
 - **LangGraph orchestration:** graph-based evaluation workflows with explicit retry and human-in-the-loop steps,
   while keeping deterministic scoring and faculty review.
 - **Multimodal assessment:** diagram, mathematical, code and MCQ evaluators, and image-aware evaluation of answer
@@ -395,6 +398,7 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | Document | Contents |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Technical architecture and diagrams |
+| [docs/obe-attainment.md](docs/obe-attainment.md) | How CO, PO and PSO attainment is calculated, with a worked example and its limits |
 | [docs/assessment-workflow.md](docs/assessment-workflow.md) | The 12-step workflow, failure handling, technical debt |
 | [docs/proposed-system.md](docs/proposed-system.md) | Proposed system: workflow, who decides what, advantages and limitations |
 | [docs/literature-survey.md](docs/literature-survey.md) | Literature survey (draft; sources to be checked by the team): related research, comparison and the gap SNAPTIX addresses |

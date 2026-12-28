@@ -103,8 +103,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0014 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0015 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans, 0015 programmes, terms and the PO/PSO method
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -147,6 +147,10 @@ table; which sheet replaced which is then only in the audit log.
 
 `0014` adds five empty tables for course plans (outcomes, their mappings and the attainment rule). No existing value changes.
 Downgrading drops them, with everything faculty entered in their plans.
+
+`0015` adds the empty table `programmes`, the term of plans and assessments (none for existing ones, so every plan covers what
+it covered), and a plan's programme and PO/PSO method (NULL). No existing value changes; on SQLite `course_plans` is rebuilt in
+the migration's transaction. Its downgrade refuses, changing nothing, while somebody has plans for two terms of one subject.
 
 After upgrading, run `python -m backend.app.cli check-results` (read-only) too. It lists students with more than one published
 result in an assessment, which earlier versions allowed (the owner unpublishes the ones that do not count, with a reason), and
@@ -310,14 +314,14 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 
 ### Course plans and analytics
 
-A faculty member has one course plan per subject. It covers the assessments of that subject which they **own at this
-moment**; being a grader is not enough. Only its owner can open a plan: everyone else gets 404 (admins and students 403).
+A faculty member has one course plan per subject and term. It covers the assessments of that subject and term which they **own
+at this moment**; being a grader is not enough. Only its owner can open a plan: everyone else gets 404 (admins and students 403).
 Every write answers with the plan (for a question: with the list of questions) as it is afterwards.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/course-plans` | The caller's plans, and the subjects they own an assessment in that have none yet |
-| POST | `/course-plans` | `{"subject_id"}`: create. 409 if there is one already |
+| POST | `/course-plans` | `{"subject_id", "academic_year"?, "semester"?}`: create. 409 if there is one already for this term |
 | GET / DELETE | `/course-plans/{id}` | Outcomes, CO-PO/PSO matrix and rule; delete with everything in it |
 | PATCH / DELETE | `/course-plans/{id}/rule` | The attainment rule: `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`, all four together; DELETE clears it. There are no default values |
 | POST | `/course-plans/{id}/outcomes` | `{"code", "description"}`: add a course outcome. 409 if the code is in use, whatever its case |
@@ -332,7 +336,9 @@ Every write answers with the plan (for a question: with the list of questions) a
 | GET | `/students/me/progress` | Student: percentages of their own published results, per assessment and per question, oldest first |
 
 Attainment is calculated from **published results of current answer sheets** when it is asked for, and not stored. How:
-[architecture.md](../docs/architecture.md#course-outcome-attainment). PO and PSO attainment is not calculated.
+[architecture.md](../docs/architecture.md#course-outcome-attainment). The routes for terms, programmes, PO and PSO
+attainment, distributions, students and reports are listed
+[there](../docs/architecture.md#programme-outcome-attainment-distribution-and-reports) too.
 
 ### Standalone tools (earlier milestones, nothing stored in the database)
 
