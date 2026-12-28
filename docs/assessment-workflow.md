@@ -98,7 +98,8 @@ faculty account that is a member of the assessment; the student endpoint needs t
    (`MODEL_ANSWER_EMPTY`), nothing is approved (422) and the question is named; until it is written, the AI proposes no
    marks for the question, its earlier AI marks cannot be accepted, and results with it cannot be published (409). Existing
    marks and published results are not changed. All reference documents are read **before** anything is
-   approved. If one cannot be read, nothing is approved. Approved material is then indexed into Qdrant and
+   approved. If one cannot be read, nothing is approved. The embedding service, which can take a minute, is asked before
+   anything is locked, so uploads and reviews do not wait for it. Approved material is then indexed into Qdrant and
    the assessment becomes `MATERIALS_APPROVED`.
 4. **Answer-sheet upload.** Allowed only after approval. PDF, PNG and JPEG are accepted; the file's content
    must match its extension (magic bytes), and the size must be under `MAX_UPLOAD_MB`. A student row is
@@ -250,7 +251,7 @@ all three.
 | The change waits for approval | Evaluating a sheet that answers the question is refused (409) and changes nothing, forced or not. Until now it dropped the earlier AI marks. New notes alone do not stop an evaluation |
 | The change is approved | The earlier AI marks stay visible, marked outdated (`ai_outdated`), and cannot be accepted (422). **Evaluate again** on the review page judges only those answers; the earlier run stays in the history |
 | It changes while an evaluation runs | That answer's new marks are discarded (audit `evaluation.discarded_stale`), the earlier ones stay |
-| A person had already decided the marks | They still count and can be published. The review page says what changed since (`changed_since_review`: question, model answer or the answer's text). A new review ends the message |
+| A person had already decided the marks | The marks are kept, but publishing the result is refused (409) until a person decides them again; they may stay the same. The review page says what changed since (`changed_since_review`: question, model answer or the answer's text). A result that is already published stays as it is |
 
 Putting the earlier text back makes the AI marks current again. The question's fingerprint is recorded since this rule
 exists; earlier evaluations are compared by their model answer only. What changed since a review is read from the audit
@@ -339,7 +340,8 @@ the assessment page warns about the difference. A question that states no maximu
 the AI evaluation failed, proposed no marks or never ran. With neither, there is nothing to give marks out of: marking the
 answer (422) and publishing the sheet (409) are refused until the owner sets the maximum or writes the rubric. Results
 published before these rules, out of a smaller maximum, stay as the student saw them and are listed by `check-marks`.
-Accept saves only the AI marks the page showed (`ai_marks`): if an evaluation or a correction has changed or removed them,
+A review is saved only for the texts the page showed (`texts_version`): if the question, the model answer or the answer's
+text has changed since, it is refused (409), whatever the action. Accept saves only the AI marks the page showed (`ai_marks`): if an evaluation or a correction has changed or removed them,
 also while the review is being saved, it is refused (409) and nothing is saved.
 Reviews are **append-only**: the AI result is never
 overwritten, and the latest review defines the final marks. Each review writes an audit row and recomputes the
@@ -377,8 +379,9 @@ It only reads. A published one stays as the student saw it until someone unpubli
 
 ## Publishing and student result access
 
-`POST /submissions/{id}/publish` is refused unless the result is `FINAL` (every answer reviewed), and while the sheet
-is being processed or evaluated. Publishing sets `assessment_results.published = true` and writes a `result.published`
+`POST /submissions/{id}/publish` is refused unless the result is `FINAL` (every answer reviewed), while the sheet
+is being processed or evaluated, and while the question, model answer or text of an answer differs from what its marks were
+[decided from](#when-a-question-or-model-answer-changes-after-marking). Publishing sets `assessment_results.published = true` and writes a `result.published`
 audit row. Publishing an already published result changes and records nothing.
 
 **A published result is locked.** Every change to its answers or marks is refused with 409: reviews (accept, modify,
@@ -389,10 +392,11 @@ themselves are locked too: see [Published content is locked](#published-content-
 
 **Corrections** go through an explicit unpublish:
 
-1. `POST /submissions/{id}/unpublish` with `{"reason": "..."}` (required, at most 500 characters). Same permission as
-   publishing: the owner, or a grader allowed to publish. It writes `result.unpublished` with the reason and the total
+1. `POST /submissions/{id}/unpublish` with `{"reason": "...", "message": "..."}` (both required, at most 500 characters).
+   Owners only: a grader who may publish cannot unpublish. It writes `result.unpublished` with the reason and the total
    at that moment. Reviews and marks are kept as they are.
-2. The student now sees no result for it (not the old one, not a partial correction).
+2. The student gets a [notice](#notices-to-students) with the message, never the reason, which is internal. They now see no
+   result for it (not the old one, not a partial correction).
 3. Faculty correct it as usual (review again; the earlier reviews stay in the history).
 4. `POST /submissions/{id}/publish` again. It writes `result.republished` with the new total and the total when it
    was unpublished. Only then does the student see the corrected marks.
@@ -465,8 +469,8 @@ Only one of them can be published at a time.
 ### Notices to students
 
 `student_notices` has one row for each student and event: the questions were hidden, the student was removed from the
-roster, uploads were paused or opened again, the instructions were corrected, or something about a new sheet
-changed. It is written in the transaction of the
+roster, uploads were paused or opened again, the instructions were corrected, a result was unpublished, or something about
+a new sheet changed. It is written in the transaction of the
 change and its audit row, so none exists without the others. Everyone
 assigned the assessment at that moment is told; SNAPTIX does not record who opened the questions. Students read their own
 notices on their dashboard and on the assessment (`GET /students/me/notices`), with the faculty's reason as plain text and

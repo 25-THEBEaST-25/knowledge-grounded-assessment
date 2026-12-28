@@ -44,6 +44,7 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | One slow upload blocked every other request | Uploads run in worker threads. One never waits for an upload to, or an approval of, another assessment, except that scanned material is read one file at a time | `api/assessments.py`, `api/materials.py` |
 | `Infinity` as marks made an assessment unreadable | Refused with 422; validation errors no longer echo submitted values | `api/assessments.py`, `main.py` |
 | Overlong names caused HTTP 500 | 422, or the stored file name is shortened | `submission_service.py`, `materials_service.py`, `storage.py` |
+| A NUL or half of an emoji (a lone surrogate) in any text caused HTTP 500, on the public sign-in too | Refused with 422 in every JSON body; other values that PostgreSQL refuses are answered with 422 | `schemas/request_body.py`, `main.py` |
 | Internal OCR errors shown to the client | Logged; generic message | `services/ingestion_service.py` |
 | Marks cached on shared computers; content sniffing | `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` on API responses | `http_limits.py` |
 | Clickjacking; unused image optimizer (target of several Next.js advisories) | `frame-ancestors 'none'` and other headers; optimizer disabled | `frontend/next.config.ts` |
@@ -121,8 +122,6 @@ Audit rows and reviews are never deleted or updated by the application.
   in a child process, but with the same user rights: it limits time and memory, not file or network access. On Windows only
   the time limit applies.
 - **Git history is public and permanent.** A file that is cleaned or deleted later stays readable in earlier commits and clones.
-- Text containing a NUL character in an assessment title or file name is answered with HTTP 500 on PostgreSQL (generic
-  message, nothing is stored).
 - **Uploaded answer sheets are stored unencrypted** and have no retention period.
 - **Answer text and reference material are sent to Google Gemini.** Check this against institutional policy before
   using real student data.

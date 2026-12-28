@@ -69,7 +69,7 @@ def publish(w):
 
 
 def unpublish(w):
-    r = w["alice"].post(f"/submissions/{sid(w)}/unpublish", json={"reason": "Wrong maximum"})
+    r = w["alice"].post(f"/submissions/{sid(w)}/unpublish", json={"reason": "Wrong maximum", "message": "Your result is being checked again."})
     assert r.status_code == 200, r.text
 
 

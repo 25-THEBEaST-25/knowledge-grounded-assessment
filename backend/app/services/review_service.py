@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
 from backend.app.services import audit, content_lock, replacements, text_evaluator
+from backend.app.services import student_notices as notices
 from backend.app.services.visible_text import has_visible_text
 
 
@@ -212,6 +213,12 @@ def fingerprints(sq: m.SubQuestion) -> Dict[str, str]:
 _INPUTS = {"question_sha256": "question", "model_answer_sha256": "model answer"}
 
 
+def texts_version(sq: m.SubQuestion, resp: m.StudentResponse) -> str:
+    """Identifies the texts a person decides marks from: the question, its model answer and the answer. The review page
+    sends it back with the review."""
+    return text_evaluator.sha256("".join([*fingerprints(sq).values(), text_evaluator.sha256(resp.text or "")]))
+
+
 def outdated_inputs(db: Session, plan: Optional[m.EvaluationPlan], sq: m.SubQuestion) -> List[str]:
     """Which of the texts the evaluation used were changed since: "question", "model answer". Evaluations from before the
     question was recorded are compared by their model answer only."""
@@ -228,7 +235,7 @@ def outdated_inputs(db: Session, plan: Optional[m.EvaluationPlan], sq: m.SubQues
 def changed_since_review(db: Session, resp: m.StudentResponse, sq: m.SubQuestion, review: Optional[m.HumanReview]) -> List[str]:
     """Which texts read differently now than when a person decided these marks: "question", "model answer", "answer". From
     the audit log, which holds the earlier text of every change (question material: since real edits are recorded). For the
-    reviewer to see: the marks still count until a person decides them again."""
+    reviewer to see, and publishing waits until a person decides these marks again."""
     if review is None:
         return []
     now = {"text": sq.text or "", "model_answer": sq.model_answer.text if sq.model_answer else None, "answer": resp.text}
@@ -288,9 +295,11 @@ def recompute_submission_result(db: Session, submission_id) -> m.AssessmentResul
 
 
 def record_review(db: Session, response_id, *, reviewer: str, action: str, final_marks: Optional[float],
-                  comment: str = "", max_marks: Optional[float] = None, ai_marks: Optional[float] = None) -> m.HumanReview:
-    """One transaction (caller commits): append review + audit row + recompute totals. `max_marks`, `ai_marks`: what the
-    reviewer was shown; marks decided out of another maximum, and accepting other AI marks, are refused."""
+                  comment: str = "", max_marks: Optional[float] = None, ai_marks: Optional[float] = None,
+                  shown_texts: Optional[str] = None) -> m.HumanReview:
+    """One transaction (caller commits): append review + audit row + recompute totals. `max_marks`, `ai_marks`,
+    `shown_texts` (texts_version): what the reviewer was shown; marks decided out of another maximum or from other texts,
+    and accepting other AI marks, are refused."""
     action = action.upper()
     if action not in {"ACCEPT", "MODIFY", "REJECT"}:
         raise ReviewError("action must be ACCEPT, MODIFY or REJECT")
@@ -298,6 +307,7 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
     if resp is None:
         raise ReviewError("response not found")
     marks = response_marks(db, resp)
+    decided_from = shown_texts or texts_version(db.get(m.SubQuestion, resp.subquestion_id), resp)
     ai, cap = marks["ai_marks"], marks["max_marks"]
     has_proposal = ai is not None
     if action == "ACCEPT":
@@ -339,18 +349,25 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
     if not 0 <= final <= cap + 1e-9:
         raise ReviewError(f"final_marks must be between 0 and {cap:g}")
     _hold_submission_unless_processing(db, resp.submission_id)
+    # Question material changes under the assessment row: held, a change is either seen below or comes after this review,
+    # and changed_since_review() then finds it.
+    hold_assessment(db, db.scalar(select(m.Submission.assessment_id).where(m.Submission.id == resp.submission_id)))
     refuse_if_published(db, resp.submission_id)
     # An evaluation locks the answer's row, not the submission's, while it stores its marks: wait for that step, so that the
     # marks read below are the ones this review will stand beside. key_share: but do not wait while it asks the AI provider,
     # when it only refers to the row. Taken after the submission, as a correction does.
     db.refresh(resp, with_for_update={"key_share": True})
-    # A change of the maximum takes the submission too, so the maximum read now cannot change before this commits.
     sq = db.get(m.SubQuestion, resp.subquestion_id)
-    db.refresh(sq, attribute_names=["max_marks"])
+    db.refresh(sq, attribute_names=["max_marks", "text", "model_answer"])
+    if sq.model_answer is not None:
+        db.refresh(sq.model_answer, attribute_names=["text"])
     now = response_marks(db, resp)
     _refuse_other_maximum(cap, now["max_marks"])
     if action == "ACCEPT":  # evaluated again or corrected meanwhile
         _refuse_other_proposal(ai, now["ai_marks"])
+    if texts_version(sq, resp) != decided_from:
+        raise ReviewConflictError(f"Review not saved: the question, the model answer or the answer's text of {sq.full_id} "
+                                  "changed after it was shown to you. Reload the page, read it again and decide the marks.")
     review = m.HumanReview(response_id=resp.id, reviewer=str(reviewer), reviewer_user_id=audit.user_id_of(reviewer),
                            action=action, ai_marks=ai, final_marks=final, max_marks=now["max_marks"], comment=comment.strip())
     db.add(review)
@@ -406,6 +423,7 @@ def publish_result(db: Session, submission_id, *, reviewer: str) -> m.Assessment
     _refuse_without_maximum(db, submission_id)
     _refuse_outdated_marks(db, submission_id)
     _refuse_without_model_answer(db, submission_id)
+    _refuse_changed_texts(db, submission_id)
     content_lock.hold(db, db.scalar(select(m.Submission.assessment_id).where(m.Submission.id == submission_id)))
     res.published = True  # from here on the questions are locked too (content_lock)
     previous = _last_unpublish(db, res)
@@ -437,6 +455,19 @@ def _refuse_without_model_answer(db: Session, submission_id) -> None:
     if without:
         raise ReviewConflictError(f"Not published: the model answer of {', '.join(without)} is empty. Write it, approve the "
                                   "assessment, check the marks, then publish.")
+
+
+def _refuse_changed_texts(db: Session, submission_id) -> None:
+    """A person decided the marks from other texts than the present ones. They may stay the same, but a person must say so."""
+    changed = []
+    for resp in db.query(m.StudentResponse).filter_by(submission_id=submission_id):
+        sq = db.get(m.SubQuestion, resp.subquestion_id)
+        what = changed_since_review(db, resp, sq, latest_review(db, resp.id))
+        if what:
+            changed.append(f"{sq.full_id} ({', '.join(what)})")
+    if changed:
+        raise ReviewConflictError(f"Not published: texts changed after the marks were decided: {', '.join(sorted(changed))}. "
+                                  "Decide the marks of those answers again (they may stay the same), then publish.")
 
 
 def _refuse_outdated_marks(db: Session, submission_id) -> None:
@@ -571,14 +602,16 @@ def change_max_marks(db: Session, sq: m.SubQuestion, new_max: float, *, reason: 
 _SETTLED = ("EXTRACTED", "EVALUATED", "NEEDS_REVIEW", "FINAL")
 
 
-def unpublish_result(db: Session, submission_id, *, reviewer: str, reason: str) -> m.AssessmentResult:
+def unpublish_result(db: Session, submission_id, *, reviewer: str, reason: str, message: str) -> m.AssessmentResult:
     """Withdraw a published result so it can be corrected: the student no longer sees it until it is published again.
-    Reviews and marks are kept exactly as they are; the reason and the total at this moment go to the audit log."""
+    Reviews and marks are kept exactly as they are; the reason and the total at this moment go to the audit log. The student
+    gets a notice with `message`, never the reason, which is internal."""
     reason = (reason or "").strip()
     if not reason:
         raise ReviewError("a reason is required to unpublish a result")
     if len(reason) > UNPUBLISH_REASON_MAX:
         raise ReviewError(f"the reason must be at most {UNPUBLISH_REASON_MAX} characters")
+    message = notices.clean_reason(message, "taking the result back")
     _hold_submission(db, submission_id)
     res = _current_result(db, submission_id)
     if res is None or not res.published:
@@ -586,4 +619,6 @@ def unpublish_result(db: Session, submission_id, *, reviewer: str, reason: str) 
     res.published = False
     audit.log(db, reviewer, "result.unpublished", "assessment_result", res.id,
               {"final_total": res.final_total, "reason": reason})
+    sub = db.get(m.Submission, submission_id)
+    notices.tell(db, sub.assessment_id, notices.RESULT_UNPUBLISHED, reason=message, students=[sub.student_id])
     return res

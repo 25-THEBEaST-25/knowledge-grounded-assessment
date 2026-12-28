@@ -23,6 +23,7 @@ REPLACEMENT_PERMITTED = "replacement_permitted"
 REPLACEMENT_WITHDRAWN = "replacement_withdrawn"
 REPLACEMENT_PAUSED = "replacement_paused"
 REPLACEMENT_RESUMED = "replacement_resumed"
+RESULT_UNPUBLISHED = "result_unpublished"
 
 REASON_MAX = 500
 

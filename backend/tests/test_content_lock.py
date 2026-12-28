@@ -37,7 +37,8 @@ def publish_result(w):
 
 
 def unpublish_result(w):
-    r = w["alice"].post(f"/submissions/{w['X']['submission']}/unpublish", json={"reason": "wrong question text"})
+    r = w["alice"].post(f"/submissions/{w['X']['submission']}/unpublish",
+                        json={"reason": "wrong question text", "message": "Your result is being checked again."})
     assert r.status_code == 200, r.text
 
 
@@ -304,9 +305,16 @@ def test_a_correction_needs_the_result_unpublished_first(with_result):
     assert student_view(w)["results"] == []
     assert edit(w, text="Corrected question?").status_code == 200
     assert w["alice"].post(f"/assessments/{aid(w)}/approve").status_code == 200  # required since the lost-answer PR
+    refused = w["alice"].post(f"/submissions/{w['X']['submission']}/publish")
+    assert refused.status_code == 409 and "Q1a (question)" in refused.json()["detail"]  # those marks were for the old question
+    assert student_view(w)["results"] == [] and graded()["reviews"] == before
+    decided = w["alice"].post(f"/responses/{w['X']['responses'][0]}/review",
+                              json={"action": "MODIFY", "final_marks": 4, "comment": "Right for the corrected question too"})
+    assert decided.status_code == 200
     assert w["alice"].post(f"/submissions/{w['X']['submission']}/publish").status_code == 200
     assert student_view(w)["results"][0]["questions"][0]["question_text"] == "Corrected question?"
-    assert graded()["reviews"] == before
+    after = graded()["reviews"]
+    assert len(after) == len(before) + 1 and all(r in after for r in before)
     locked(edit(w, text="Again?"))
 
 

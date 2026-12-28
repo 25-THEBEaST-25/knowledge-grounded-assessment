@@ -29,11 +29,20 @@ test("a published result is locked; a correction needs an unpublish with a reaso
   const unpublish = lock.getByRole("button", { name: "Unpublish to correct" });
   await expect(unpublish).toBeDisabled();
   await lock.getByLabel("Reason for unpublishing").fill("Q1a was marked against the wrong rubric line");
+  await expect(unpublish).toBeDisabled(); // the student is told too
+  await lock.getByLabel("Message to the student").fill("We are checking question 1 again.");
   await unpublish.click();
   await expect(page.getByText("Unpublished: the student no longer sees this result.")).toBeVisible();
   await expect(lock).toHaveCount(0);
   await student.reload();
   await expect(student.getByText(title)).toHaveCount(0);
+
+  // The student reads the message, not the reason.
+  await student.goto("/student");
+  await expect(student.getByTestId("notices")).toContainText("Your faculty has taken your result back to correct it.");
+  await expect(student.getByTestId("notices")).toContainText("Message: We are checking question 1 again.");
+  await expect(student.getByText("wrong rubric line")).toHaveCount(0);
+  await student.goto("/student/workflow");
 
   // The correction, still hidden from the student until it is published again.
   await page.getByLabel("Review comment").fill("Sequence numbers not mentioned");
