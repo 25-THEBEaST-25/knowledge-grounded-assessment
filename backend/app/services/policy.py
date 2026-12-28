@@ -25,6 +25,11 @@ def ocr_flag_threshold() -> float:
     return _f("CONF_OCR_FLAG", 0.80)
 
 
+def second_reading_enabled() -> bool:
+    """Whether the AI reads each answer twice. Only a clear "off" turns this check off: a typo or an empty value does not."""
+    return os.getenv("SECOND_READING_ENABLED", "").strip().lower() not in {"0", "false", "no", "off"}
+
+
 @dataclass
 class ConfidenceAssessment:
     overall: float

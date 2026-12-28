@@ -1,6 +1,6 @@
 """Orchestrator: classifies the response, writes a persisted EvaluationPlan,
-runs only the needed evaluators, then hands EVIDENCE to the deterministic
-Assessment Engine. It never assigns marks itself."""
+runs only the needed evaluators (the text evaluator reads twice), lets the consensus judge compare the
+readings, then hands EVIDENCE to the deterministic Assessment Engine. It never assigns marks itself."""
 import logging
 import re
 import uuid
@@ -10,7 +10,7 @@ from typing import Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, evaluation_service, policy, rag_service, review_service, text_evaluator
+from backend.app.services import audit, consensus_judge, evaluation_service, policy, rag_service, review_service, text_evaluator
 from backend.app.services.assessment_engine import CriterionSpec, EvidenceItem, score_response
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.visible_text import has_visible_text
@@ -125,6 +125,8 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
         hard_flags.append("EVALUATOR_FAILED")
     if any((t.input_ref or {}).get("unverified_quotes") for t in plan.tasks):
         hard_flags.append("QUOTE_NOT_IN_ANSWER")  # the evaluator cited words the student did not write
+    if review_service.recorded_differences(plan):
+        hard_flags.append("READINGS_DIFFER")
     plan.status = "FAILED" if "EVALUATOR_FAILED" in hard_flags else "DONE"
     provider_error = next((t.error for t in plan.tasks if (t.input_ref or {}).get("provider_unavailable")), None)
     _ensure_unchanged(db, resp, evaluated_text, sq, judged_against)
@@ -154,8 +156,9 @@ def _run_text_task(db, task: m.EvaluationTask, resp, sq, sub, llm) -> List[Evide
                  "expected_concepts": c.expected_concepts or [c.description]} for c in sq.rubric.criteria]
     inp = text_evaluator.EvalInput(question=sq.text, student_answer=resp.text, model_answer=sq.model_answer.text,
                                    criteria=criteria, context=retrieval.chunks, ocr_confidence=resp.ocr_confidence)
-    try:
-        out, diag = text_evaluator.evaluate(inp, llm)
+    twice = policy.second_reading_enabled()
+    try:  # `inp` was built once: both readings judge the same texts, and neither sees the other
+        outputs = [text_evaluator.evaluate(inp, llm) for _ in range(2 if twice else 1)]
     except text_evaluator.EvaluatorOutputError as exc:
         task.status, task.error, task.finished_at = "FAILED", str(exc)[:500], _now()
         return []
@@ -163,6 +166,21 @@ def _run_text_task(db, task: m.EvaluationTask, resp, sq, sub, llm) -> List[Evide
         task.status, task.error, task.finished_at = "FAILED", str(exc)[:500], _now()
         task.input_ref = {**(task.input_ref or {}), "provider_unavailable": True}
         return []
+    readings = [_store_reading(db, task, resp, sq, criteria, retrieval, llm, out, diag, number if twice else None)
+                for number, (out, diag) in enumerate(outputs, start=1)]
+    unverified = sorted({code for _, diag in outputs for code in diag["unverified_quotes"]})
+    if unverified:
+        task.input_ref = {**(task.input_ref or {}), "unverified_quotes": unverified}
+    task.status, task.finished_at, task.error = "DONE", _now(), None
+    if not twice:
+        return readings[0]
+    differing = consensus_judge.differing_criteria(readings)
+    task.input_ref = {**(task.input_ref or {}), "readings_differ": differing}
+    return [] if differing else consensus_judge.agreed_evidence(readings)
+
+
+def _store_reading(db, task: m.EvaluationTask, resp, sq, criteria, retrieval, llm, out, diag, number: Optional[int]) -> List[EvidenceItem]:
+    """One reading with its provenance and evidence. `number` is 1 or 2, or None when the answer is read once."""
     model = evaluation_service.get_model_name() if llm is None else "injected-test-llm"
     provenance = {  # enough to tell whether two evaluations had the same inputs and the same prompt
         "model": model, "prompt_version": diag["prompt_version"], "prompt_sha256": diag["prompt_sha256"],
@@ -171,10 +189,8 @@ def _run_text_task(db, task: m.EvaluationTask, resp, sq, sub, llm) -> List[Evide
         "retrieval": {"status": retrieval.status, "refs": [c["ref"] for c in retrieval.chunks]},
         "ocr_confidence": resp.ocr_confidence, "evaluated_at": _now().isoformat(),
     }
-    if diag["unverified_quotes"]:
-        task.input_ref = {**(task.input_ref or {}), "unverified_quotes": diag["unverified_quotes"]}
     result = m.EvaluationResult(task_id=task.id, response_id=resp.id,
-                                raw_output=out.model_dump() | diag | {"provenance": provenance},
+                                raw_output=out.model_dump() | diag | {"provenance": provenance} | ({"reading": number} if number else {}),
                                 model=model[:100], retrieval_status=retrieval.status,
                                 retrieved_chunks=[{k: c[k] for k in ("ref", "point_id", "source", "doc_type", "scope", "document_id", "score")}
                                                   for c in retrieval.chunks])
@@ -189,7 +205,6 @@ def _run_text_task(db, task: m.EvaluationTask, resp, sq, sub, llm) -> List[Evide
         db.add(ev)
         db.flush()
         items.append(EvidenceItem(ce.code, ce.status, ce.confidence, str(ev.id)))
-    task.status, task.finished_at, task.error = "DONE", _now(), None
     return items
 
 
@@ -200,11 +215,13 @@ def _finalize(db, resp, sq, plan, evidence_items, hard_flags: List[str]) -> None
     res = score_response(criteria, evidence_items, sq.max_marks)
     db.query(m.CriterionScore).filter_by(response_id=resp.id).delete()
     failed = plan.status == "FAILED"  # no evidence to score: store no marks at all, never a row of zeros
-    for a in ([] if failed else res.awards):
+    differing = review_service.recorded_differences(plan)  # two readings, no judgement: no marks either
+    for a in ([] if failed or differing else res.awards):
         db.add(m.CriterionScore(response_id=resp.id, criterion_id=uuid.UUID(a.criterion_id),
                                 evidence_id=uuid.UUID(a.evidence_id) if a.evidence_id else None,
                                 awarded=a.awarded, max_marks=a.max_marks, confidence=a.confidence, flags=a.flags))
-    flags = sorted(set(hard_flags) | set(res.flags))
+    # Differing readings did give evidence; it is not scored, which is not the same as missing.
+    flags = sorted(set(hard_flags) | set(res.flags) - ({"MISSING_EVIDENCE"} if differing else set()))
     ev_conf = (sum(i.confidence for i in evidence_items) / len(evidence_items)) if evidence_items else 0.0
     conf = policy.assess_confidence(ocr=resp.ocr_confidence, mapping=resp.mapping_confidence, evaluator=ev_conf,
                                     hard_flags=flags + (["RESPONSE_FLAGGED_AT_EXTRACTION"] if resp.needs_review else []))
@@ -214,6 +231,9 @@ def _finalize(db, resp, sq, plan, evidence_items, hard_flags: List[str]) -> None
         audit.log(db, "system", "response.evaluation_failed", "student_response", resp.id,
                   {"ai_total": None, "max": res.max_total, "flags": flags,
                    "errors": [t.error for t in plan.tasks if t.status == "FAILED" and t.error][:3]})
+    elif differing:
+        audit.log(db, "system", "response.readings_differ", "student_response", resp.id,
+                  {"ai_total": None, "max": res.max_total, "criteria": differing, "flags": flags})
     else:
         audit.log(db, "system", "response.scored", "student_response", resp.id,
                   {"ai_total": res.total, "max": res.max_total, "flags": flags, "confidence": conf.overall,

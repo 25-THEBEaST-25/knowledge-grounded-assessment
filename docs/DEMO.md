@@ -60,6 +60,7 @@ Optional shortcut for step 3: after the faculty account exists, `scripts/demo.sh
 | Invitation refused | It expired, was revoked, was used already, or is bound to another email: create a new one |
 | Submission `FAILED` | The error is shown honestly; **Retry** |
 | An answer shows `EVALUATOR_FAILED` | Gemini was unreachable or the key is missing; **Confirm OCR & evaluate** again, or modify the mark with a comment |
+| An answer has no AI marks and shows "the two AI readings differ" | Not a fault: Gemini read it twice and did not agree with itself. Show both readings, then **Modify** with a comment |
 | Forgotten demo password | `/admin` → **Reset code** for that account; the admin's own: create another admin with `scripts/demo.sh admin` |
 
 ## Starting again

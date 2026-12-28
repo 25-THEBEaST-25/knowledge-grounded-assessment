@@ -28,6 +28,10 @@ const IMPLEMENTED = [
     detail: "Gemini reports, for each rubric criterion, whether it is satisfied and quotes the evidence. It does not assign marks. Student text is treated as untrusted data.",
   },
   {
+    title: "Two AI readings and a consensus judge",
+    detail: "Gemini reads each answer twice, separately, and fixed rules compare the readings. If any criterion differs, no marks are proposed and faculty decide with both readings side by side. Two readings by one model are not two independent examiners: agreement does not prove that a judgement is right.",
+  },
+  {
     title: "Deterministic rubric scoring and confidence policy",
     detail: "Marks are calculated in Python from the approved rubric, with maxima and partial-credit rules enforced. Low confidence, missing rubrics and evaluator failures force faculty review.",
   },

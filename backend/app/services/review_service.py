@@ -148,7 +148,7 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
             "ai_marks_before_limit": awarded if awarded is not None and awarded > max_marks + 1e-9 else None,
             "review_outdated": ({"final_marks": review.final_marks, "max_marks": review.max_marks}
                                 if review is not None and not counts else None),
-            "ai_outdated": outdated_inputs(db, plan, sq) if awarded is not None else [],
+            "ai_outdated": outdated_inputs(db, plan, sq) if awarded is not None or readings_differ(plan) else [],
             "reviewed": counts, "evaluator_confidence": conf,
             "overall_confidence": round(min(resp.ocr_confidence, resp.mapping_confidence, conf), 4)}
 
@@ -241,13 +241,25 @@ def current_plan(db: Session, response_id) -> Optional[m.EvaluationPlan]:
 def _proposes_marks(plan: Optional[m.EvaluationPlan]) -> bool:
     """True only when an evaluator judged the current text. A FAILED plan (provider error, timeout, quota, malformed
     output, or blocked by a missing answer or rubric) proposes nothing, and neither does a DONE one whose only evaluators
-    do not exist yet (a calculation, code, a drawing): it is never read as 0 marks."""
-    return plan is not None and plan.status == "DONE" and any(t.status == "DONE" for t in plan.tasks)
+    do not exist yet (a calculation, code, a drawing) or whose two readings differ: it is never read as 0 marks."""
+    return (plan is not None and plan.status == "DONE" and any(t.status == "DONE" for t in plan.tasks)
+            and not recorded_differences(plan))
+
+
+def recorded_differences(plan: Optional[m.EvaluationPlan]) -> List[str]:
+    """The criteria on which the two readings of this evaluation differed, as the consensus judge recorded them. Empty when
+    they agreed, and for an evaluation with one reading."""
+    return sorted({code for t in (plan.tasks if plan else ()) for code in (t.input_ref or {}).get("readings_differ") or ()})
+
+
+def readings_differ(plan: Optional[m.EvaluationPlan]) -> List[str]:
+    """The same for an evaluation of the current text: a corrected answer has to be read again first."""
+    return recorded_differences(plan) if plan is not None and plan.status == "DONE" else []
 
 
 def without_evaluator(plan: Optional[m.EvaluationPlan]) -> bool:
     """The evaluation finished, but there is no AI evaluator for this type of answer."""
-    return plan is not None and plan.status == "DONE" and not _proposes_marks(plan)
+    return plan is not None and plan.status == "DONE" and not any(t.status == "DONE" for t in plan.tasks)
 
 
 def fingerprints(sq: m.SubQuestion) -> Dict[str, str]:
@@ -359,6 +371,11 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
             if reason:
                 raise ReviewError(f"there are no AI marks to accept: the AI evaluation of this answer failed ({reason}). "
                                   "Evaluate it again, or decide the marks yourself with MODIFY or REJECT and a comment")
+            differing = readings_differ(current_plan(db, resp.id))
+            if differing:
+                raise ReviewError(f"there are no AI marks to accept: the two AI readings of this answer differ on "
+                                  f"{', '.join(differing)}. Compare them, then decide the marks yourself with MODIFY or REJECT "
+                                  "and a comment")
             if without_evaluator(current_plan(db, resp.id)):
                 raise ReviewError("there are no AI marks to accept: there is no AI evaluator for this type of answer. Decide "
                                   "the marks yourself with MODIFY or REJECT and a comment")
@@ -385,7 +402,11 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
     # A change of the maximum takes this row too, so the maximum read now cannot change before this commits.
     sq = db.get(m.SubQuestion, resp.subquestion_id)
     db.refresh(sq, attribute_names=["max_marks"])
-    _refuse_other_maximum(cap, response_marks(db, resp)["max_marks"])
+    now = response_marks(db, resp)
+    _refuse_other_maximum(cap, now["max_marks"])
+    if action == "ACCEPT" and now["ai_marks"] is None:  # a run that ended meanwhile proposes nothing any more
+        raise ReviewConflictError("Review not saved: this answer was evaluated again and has no AI marks to accept now. "
+                                  "Reload the page and decide the marks again.")
     review = m.HumanReview(response_id=resp.id, reviewer=str(reviewer), reviewer_user_id=audit.user_id_of(reviewer),
                            action=action, ai_marks=ai, final_marks=final, max_marks=sq.max_marks, comment=comment.strip())
     db.add(review)
