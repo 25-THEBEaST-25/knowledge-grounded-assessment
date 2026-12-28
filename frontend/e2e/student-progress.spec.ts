@@ -89,7 +89,7 @@ test("without a published result there is a neutral sentence, whatever is still 
     const student = await (await browser.newContext()).newPage();
     await signInStudent(student, who, name);
     await student.goto("/student");
-    await expect(progress(student)).toContainText("Percentages appear here after your faculty publishes a result.");
+    await expect(progress(student)).toContainText("Percentages appear here when the result of your current answer sheet is published.");
     await expect(entries(student)).toHaveCount(0);
     texts.push(await progress(student).innerText());
   }
@@ -137,7 +137,7 @@ test("an unpublished result disappears, and another student's results never appe
   });
   expect(withdrawn.status(), await withdrawn.text()).toBe(200);
   await student.reload();
-  await expect(progress(student)).toContainText("Percentages appear here after your faculty publishes a result.");
+  await expect(progress(student)).toContainText("Percentages appear here when the result of your current answer sheet is published.");
   await expect(entries(student)).toHaveCount(0);
   await expect(progress(student)).not.toContainText(title);
   await classmate.reload();

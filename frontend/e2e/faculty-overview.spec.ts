@@ -43,7 +43,7 @@ test("with nothing published the cards say so, not 0 or an empty percentage", as
   await shows(page, "Assessments", "0");
   await shows(page, "Answer sheets waiting", "0");
   await shows(page, "Published results", "None yet");
-  await shows(page, "Average of published results", "No published results yet");
+  await shows(page, "Average of published results", "No results to average yet");
   await expect(page.getByRole("region", { name: "Your numbers" })).not.toContainText("%");
 });
 
@@ -90,7 +90,7 @@ test("results published in another tab are counted on returning to this one, eac
   const full = await evaluatedSubmission(request, id, unique("R"));
   const corrected = await evaluatedSubmission(request, id, unique("R"));
   await page.goto("/faculty/workflow");
-  await shows(page, "Average of published results", "No published results yet");
+  await shows(page, "Average of published results", "No results to average yet");
 
   await reviewAll(request, full); // 6/6
   await reviewAll(request, corrected);
