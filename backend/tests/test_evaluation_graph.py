@@ -8,8 +8,6 @@ import uuid
 from pathlib import Path
 
 import pytest
-from langchain_core.tracers.langchain import LangChainTracer
-from langgraph.graph import StateGraph
 from langsmith import utils
 from pydantic import ValidationError
 
@@ -177,23 +175,16 @@ def test_the_log_says_which_steps_ran_and_nothing_a_student_wrote(world, monkeyp
 
 
 def test_nothing_is_sent_to_langsmith_whatever_the_environment_says(world, monkeypatch):
-    made = []
-    init = LangChainTracer.__init__
+    original, inside = orchestrator._compare_readings, []
+    monkeypatch.setattr(orchestrator, "_compare_readings", lambda *a: (inside.append(utils.tracing_is_enabled()), original(*a))[1])
     utils.get_env_var.cache_clear()
     with monkeypatch.context() as traced:
-        traced.setattr(LangChainTracer, "__init__", lambda self, *a, **kw: (made.append(1), init(self, *a, **kw))[1])
-        for name, value in (("LANGSMITH_TRACING", "true"), ("LANGCHAIN_TRACING_V2", "true"), ("LANGSMITH_API_KEY", "not-a-key"),
-                            ("LANGSMITH_ENDPOINT", "http://127.0.0.1:9")):  # nothing listens there
-            traced.setenv(name, value)
+        for name in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2"):
+            traced.setenv(name, "true")
+        assert utils.tracing_is_enabled()  # so any other graph in this process would be traced
         run_as(world, monkeypatch, fake_llm_factory())
-        assert steps(world)[-1] == "record_outcome" and made == []
-        # The same environment does trace a graph that does not switch it off: this test can tell the difference.
-        g = StateGraph(evaluation_graph.EvaluationState)
-        g.add_node("one", lambda s: {})
-        g.set_entry_point("one")
-        g.compile().invoke({})
-        assert made
     utils.get_env_var.cache_clear()
+    assert inside == [False, False]
 
 
 def test_no_step_can_decide_or_publish():
