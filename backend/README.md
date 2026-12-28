@@ -233,6 +233,9 @@ roll number linked to it at registration; nothing in the request (a roll number,
 The older `/handwritten`, `/evaluation` and `/materials` routes need an `assessment_id` of an assessment the account
 belongs to (see below).
 
+A course plan belongs to one faculty member and nobody else can open it: not the graders or other owners of the same
+assessments, not an admin (see [Course plans and analytics](#course-plans-and-analytics)).
+
 ### The first admin, and invitations
 
 ```bash
@@ -301,6 +304,32 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | DELETE | `/assessments/{id}/members/{user_id}` | Remove a member (owner: graders; admin: anyone) |
 
 `kind` is one of `question_paper`, `model_answer`, `rubric`, `reference`, `notes`, `lecture_notes`, `pyq`.
+
+### Course plans and analytics
+
+A faculty member has one course plan per subject. It covers the assessments of that subject which they **own at this
+moment**; being a grader is not enough. Only its owner can open a plan: everyone else gets 404 (admins and students 403).
+Every write answers with the plan (for a question: with the list of questions) as it is afterwards.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/course-plans` | The caller's plans, and the subjects they own an assessment in that have none yet |
+| POST | `/course-plans` | `{"subject_id"}`: create. 409 if there is one already |
+| GET / DELETE | `/course-plans/{id}` | Outcomes, CO-PO/PSO matrix and rule; delete with everything in it |
+| PATCH / DELETE | `/course-plans/{id}/rule` | The attainment rule: `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`, all four together; DELETE clears it. There are no default values |
+| POST | `/course-plans/{id}/outcomes` | `{"code", "description"}`: add a course outcome. 409 if the code is in use, whatever its case |
+| PATCH / DELETE | `/course-plans/{id}/outcomes/{oid}` | Change it, or remove it with its mappings; its questions become unmapped |
+| POST | `/course-plans/{id}/programme-outcomes` | `{"kind": "PO" \| "PSO", "code", "description"}` |
+| PATCH / DELETE | `/course-plans/{id}/programme-outcomes/{oid}` | Change or remove it |
+| PATCH | `/course-plans/{id}/mappings` | `{"course_outcome_id", "programme_outcome_id", "strength": 1 \| 2 \| 3 \| null}`: one cell of the matrix; null empties it |
+| GET | `/course-plans/{id}/questions` | The covered assessments with their questions and the CO of each, or null |
+| PATCH | `/course-plans/{id}/questions/{sqid}` | `{"course_outcome_id"}`: map a question to one CO; null unmaps it |
+| GET | `/course-plans/{id}/attainment` | CO attainment, for the plan and per assessment, with the number of students behind each level. `status` is `calculated`, `rule_not_set`, `no_questions` or `no_data`; the last three have no figures (null, never 0) |
+| GET | `/faculty/overview` | Over the assessments the caller is a member of: how many, sheets waiting for a person, results published, their mean percentage (null if none) |
+| GET | `/students/me/progress` | Student: percentages of their own published results, per assessment and per question, oldest first |
+
+Attainment is calculated from **published results of current answer sheets** when it is asked for, and not stored. How:
+[architecture.md](../docs/architecture.md#course-outcome-attainment). PO and PSO attainment is not calculated.
 
 ### Standalone tools (earlier milestones, nothing stored in the database)
 

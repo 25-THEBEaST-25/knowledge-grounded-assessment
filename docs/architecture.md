@@ -52,7 +52,7 @@ flowchart LR
     end
 
     subgraph Backend["FastAPI backend (backend/app)"]
-        API["API routers<br/>assessments, materials,<br/>handwritten, evaluation"]
+        API["API routers<br/>assessments, analytics, materials,<br/>handwritten, evaluation"]
         AUTH["access.py, accounts.py<br/>account sessions, memberships"]
         SVC["Services<br/>materials, submission, orchestrator,<br/>text_evaluator, assessment_engine,<br/>review, rag, audit"]
         OCR["ocr_service<br/>PaddleOCR, lazy-loaded"]
@@ -143,6 +143,7 @@ backend/app/
   api/               HTTP layer: request parsing, auth dependencies, error -> status mapping
     assessments.py   Assessment workflow (assessments, submissions, responses, student results)
     accounts.py      Individual accounts under /auth: login, invitations, registration, admin
+    analytics.py     Course plans, CO attainment, faculty overview, a student's progress
     access.py        Who is calling (the account's session) and what they may do with one assessment
     login_throttle.py  Limits on wrong passwords and codes
     materials.py     Standalone material ingestion   (/materials)
@@ -183,6 +184,8 @@ frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e
 | `assessment_engine` | Deterministic marks from evidence statuses and the approved rubric |
 | `policy` | Confidence bands and review thresholds (`CONF_*`) |
 | `review_service` | Append-only faculty reviews, submission roll-up, publishing |
+| `course_plans` | Course plans: outcomes, the CO-PO/PSO matrix, the attainment rule, question mapping; which assessments a plan covers |
+| `attainment` | CO attainment, the faculty overview and a student's progress, calculated from published results when asked for |
 | `read_models` | JSON views over the relational trace for the review UI |
 | `audit` | Append-only audit rows and per-assessment audit queries |
 | `storage` | Local file storage under `STORAGE_DIR`, with path-traversal protection |
@@ -310,9 +313,8 @@ The diagram leaves out the account tables (`sessions`, `invites`, `password_rese
 There is no separate reports table and no analytics table:
 
 - **Reports** are `assessment_results`: one row per answer sheet with its totals and whether it is published.
-- **Analytics** start from the course plan tables below. CO attainment is to be **calculated when somebody asks for it and
-  never stored**, so it cannot go stale when a result is published, unpublished or replaced. The schema has no column for it.
-  The calculation itself is not part of the schema and is not built yet ([§15.1](#151-advanced-obe-analytics-planned)).
+- **Analytics** start from the course plan tables below. CO attainment is **calculated when somebody asks for it and never
+  stored**, so it cannot go stale when a result is published, unpublished or replaced. The schema has no column for it.
 
 A **course plan** belongs to one faculty member and one subject. Subjects are shared by code between faculty who must not
 see or change each other's work, so two of them teaching `CN` have a plan each.
@@ -333,6 +335,25 @@ question keeps its mapping when its text, maximum, model answer or rubric change
 stays with its mapping. If a subquestion row is ever deleted, the database deletes its mappings with it; a new question under
 the same number starts unmapped.
 
+### Course-outcome attainment
+
+`services/attainment.py` answers `GET /course-plans/{id}/attainment`. A plan **covers** the assessments of its subject that its
+owner owns at that moment, so the end of an ownership takes the assessment out at once. For each CO:
+
+1. **Which marks:** published results of each student's current answer sheet, with the final marks and maxima as they were
+   published. A replaced sheet never counts, nor the earlier of two sheets that an old version let faculty publish.
+2. **Per student:** final marks divided by maximum, summed over the questions mapped to the CO. The student reaches the target
+   if this is at least `target_percent`.
+3. **Share:** students who reached it, divided by students with at least one such question.
+4. **Level:** the highest cut-off (`level1_percent`, `level2_percent`, `level3_percent`) the share reaches, else 0.
+
+A value exactly at the target or a cut-off reaches it, also when floating point puts a sum of tenths or thirds just below; it
+is compared before it is rounded. The same is done for the whole plan, where a student's marks from all covered assessments
+count together, and for each assessment alone. Every level comes with its counts. Without a rule, a mapped question or a
+published result there is a status saying so and no figure, never level 0. Unmapped questions are listed, not guessed.
+
+The number of queries is the same for any size of class (`review_service.published_results`).
+
 ### Integrity rules enforced by the schema
 
 | Rule | Mechanism |
@@ -352,7 +373,8 @@ the same number starts unmapped.
 | Every state change is attributable | `audit_logs` row written in the same transaction |
 
 The schema does not enforce that both sides of an `outcome_mappings` row belong to the same plan, nor that a mapped
-question belongs to an assessment of the plan's subject which its owner owns: the code that writes these rows must check it.
+question belongs to an assessment of the plan's subject which its owner owns: `services/course_plans.py` checks both. It takes
+the plan's row before every change, so simultaneous edits of one plan run one after the other.
 
 `audit_logs` has no `assessment_id` column. `GET /assessments/{id}/audit` scopes rows by resolving the
 assessment's current entities; see the technical-debt notes in
@@ -645,6 +667,7 @@ Individual accounts only (`api/accounts.py`, `api/access.py`, `services/sessions
 - Writes need the session's CSRF token and an allowed `Origin`, checked before the request body is read
   (`http_limits.AuthBeforeBodyMiddleware`).
 - Login and code attempts are limited per address and per account (`api/login_throttle.py`, in memory per process).
+- A course plan is its owner's alone: everyone else gets 404, graders and other owners of the same assessments included.
 - Per-assessment checks: a non-member gets 404, a member without the permission 403. Ids sent by the client grant
   nothing.
 - Audit rows and reviews record the account id and the name at the time.
@@ -743,6 +766,7 @@ Request handling conventions in `api/assessments.py`:
 | --- | --- |
 | Service validation (`MaterialError`, `SubmissionError`, `ReviewError`) | HTTP 422 with the message |
 | Evaluation requested before extraction or OCR confirmation | HTTP 422, checked **before** the background task is scheduled |
+| Course plan: rule out of order, empty code or description (`PlanError`); code or plan that already exists (`PlanConflict`) | HTTP 422; HTTP 409 |
 | Replacing a rubric already used for grading (`RubricInUseError`) | HTTP 409; grades and reviews are preserved |
 | Unknown or malformed IDs | HTTP 404 |
 | No session, an ended session, or a deactivated account | HTTP 401; a session of the wrong role, or a write without its CSRF token, HTTP 403 |
@@ -775,7 +799,8 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
   during processing can leave work to be retried manually.
 - **Local file storage only**; there is no object-storage adapter.
 - **Rubrics are not versioned**; a rubric used for grading cannot be replaced (409).
-- **No analytics yet:** the prototype dashboards on a sample dataset were removed; OBE analytics is planned for a later semester.
+- **No PO or PSO attainment.** CO attainment is calculated; the CO-PO/PSO matrix is only kept and shown as entered
+  ([§15.1](#151-po-and-pso-attainment-not-decided)).
 - **No automated tests against live Gemini, Qdrant or PaddleOCR**; tests use fakes and SQLite. The CI
   `migrations` job runs the migrations against real PostgreSQL.
 
@@ -785,18 +810,11 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
 
 > Everything in this section is **planned**. None of it is implemented.
 
-### 15.1 Advanced OBE analytics (planned)
+### 15.1 PO and PSO attainment (not decided)
 
-Outcome-Based Education analytics would map questions to Course Outcomes (COs)
-and Programme Outcomes (POs), then compute attainment from **published, faculty-final** marks.
-
-Likely extension points in the current design:
-
-- The tables exist (course plans, [§4](#4-database-layer-and-important-entities)); nothing reads or writes them yet.
-- An analytics service that reads only `assessment_results` with `published = true`, plus `criterion_scores`
-  and `human_reviews`, so analytics never consume unreviewed AI proposals.
-- Replacing the demo-data dashboards (`repository.ts`) with API calls; the repository layer was designed
-  so pages do not need to change.
+How CO levels and mapping strengths combine into PO and PSO attainment, and whether indirect measures such as surveys count,
+is the college's policy. Nobody has decided it, so SNAPTIX does not calculate it. Once decided, it needs no new marks: the
+matrix (`outcome_mappings`) and the CO levels ([§4](#course-outcome-attainment)) are there.
 
 ### 15.2 LangGraph orchestration (planned)
 
