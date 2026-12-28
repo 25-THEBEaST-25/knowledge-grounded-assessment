@@ -22,6 +22,14 @@ test("two AI readings that differ are shown side by side and a person decides", 
   await expect(page.getByLabel("Final marks")).toHaveValue(""); // no marks are suggested, not even 0
   await expect(page.getByRole("button", { name: "Accept AI marks" })).toBeDisabled();
 
+  // On a phone the table scrolls inside its card; the page itself does not get wider than the screen.
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(async () => {
+    expect((await page.getByTestId("readings-differ").boundingBox())!.width).toBeLessThan(390);
+  }).toPass({ timeout: 5_000 });
+  await page.setViewportSize(desktop);
+
   await page.getByLabel("Final marks").fill("4");
   await page.getByLabel("Review comment").fill("The first reading is right");
   await page.getByRole("button", { name: "Modify" }).click();

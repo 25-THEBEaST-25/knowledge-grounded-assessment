@@ -103,6 +103,7 @@ function ResponsePanel({
   const [err, setErr] = useState("");
   const [textErr, setTextErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showReadings, setShowReadings] = useState(false);
   const page = r.region_ref.regions?.[0]?.page ?? 1;
 
   const canAccept = hasProposal(r) && !r.model_answer_empty && r.ai_outdated.length === 0;
@@ -150,7 +151,7 @@ function ResponsePanel({
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
         <Card>
           <CardHeader
             title={`Answer sheet · page ${page}`}
@@ -216,7 +217,7 @@ function ResponsePanel({
         </Card>
       </div>
 
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
         <Card>
           <CardHeader
             title={`${r.subquestion} · ${r.question_text.slice(0, 90)}`}
@@ -335,13 +336,15 @@ function ResponsePanel({
             )}
 
             {r.readings.length > 0 && r.readings_differ.length === 0 && (
-              <details className="mt-3" data-testid="readings-agree">
+              <details className="mt-3" data-testid="readings-agree" onToggle={(e) => setShowReadings(e.currentTarget.open)}>
                 <summary className="cursor-pointer text-sm font-semibold text-slate-950">
                   Read twice by the AI: both readings agree on every criterion
                 </summary>
-                <div className="mt-2">
-                  <ReadingsTable criteria={r.criteria} readings={r.readings} differ={[]} />
-                </div>
+                {showReadings && (
+                  <div className="mt-2">
+                    <ReadingsTable criteria={r.criteria} readings={r.readings} differ={[]} />
+                  </div>
+                )}
               </details>
             )}
 
