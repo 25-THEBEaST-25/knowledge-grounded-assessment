@@ -2,7 +2,7 @@
 /* eslint-disable react-hooks/set-state-in-effect -- data is fetched after mount; state is set after awaited calls */
 "use client";
 
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Check, Download, Loader2, RefreshCw, Send } from "lucide-react";
 import { AppShell } from "../../../../../components/AppShell";
@@ -695,10 +695,22 @@ export default function ReviewPage({
   const [canPublish, setCanPublish] = useState(false);
   const [canUnpublish, setCanUnpublish] = useState(false); // owners only
 
+  // Replies can overtake each other. One that was asked for before what is shown is older, for example from before publishing.
+  const asked = useRef(0);
+  const newest = useRef(0);
+  const look = useCallback(async () => {
+    const number = ++asked.current;
+    const view = await wf.submission(sid);
+    if (number > newest.current) {
+      newest.current = number;
+      setSub(view);
+    }
+    return view;
+  }, [sid]);
+
   const load = useCallback(async () => {
     try {
-      const view = await wf.submission(sid);
-      setSub(view);
+      const view = await look();
       setLoadErr("");
       wf.get(view.assessment_id).then(
         (d) => {
@@ -713,7 +725,7 @@ export default function ReviewPage({
     } catch (e) {
       setLoadErr(e instanceof Error ? e.message : "Failed to load submission.");
     }
-  }, [sid]);
+  }, [look]);
 
   useEffect(() => {
     void load();
@@ -788,12 +800,11 @@ export default function ReviewPage({
     for (let i = 0; i < 60; i++) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       try {
-        latest = await wf.submission(sid);
+        latest = await look();
       } catch (e) {
         setAlertMsg(e instanceof Error ? e.message : "Failed to reload the submission.");
         break;
       }
-      setSub(latest);
       if (latest.status !== "EVALUATING") break;
       latest = null;
     }

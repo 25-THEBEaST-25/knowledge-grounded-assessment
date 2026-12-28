@@ -56,7 +56,7 @@ class Provider:
     def with_pictures(self):
         return [c for c in self.requests if not isinstance(c, str)]
 
-    def __call__(self, _model, contents):
+    def __call__(self, _model, contents, rules=None):
         self.requests.append(contents)
         prompt = contents if isinstance(contents, str) else contents[0].text
         seen = not isinstance(contents, str)
@@ -76,7 +76,7 @@ def drawn(world, monkeypatch):
     """Q1a asks for a drawing and Sam's sheet has one. Returns run(provider, ocr) -> the answer afterwards."""
     monkeypatch.setenv("VISUAL_EVALUATION_ENABLED", "true")
     monkeypatch.setattr(text_evaluator, "_default_llm",  # the world's fake: put the real way to the provider back
-                        lambda prompt: evaluation_service._call_gemini("m", prompt).text)
+                        lambda prompt: evaluation_service._call_gemini("m", str(prompt), rules=prompt.rules).text)
     assert edit(world, text="Draw a diagram of the three-way handshake.").status_code == 200
     assert approve(world).status_code == 200
 

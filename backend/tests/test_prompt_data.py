@@ -42,7 +42,7 @@ def test_ordinary_text_is_not_touched(text):
 def test_the_older_evaluation_is_protected_too(monkeypatch):
     sent = []
 
-    def provider(_model, contents):
+    def provider(_model, contents, rules=None):
         sent.append(contents)
         raise evaluation_service.GeminiUnavailableError("stop here")
 

@@ -84,6 +84,11 @@ def _tokenize(text: str) -> set[str]:
     return set(re.findall(r"\b[a-zA-Z0-9_]{3,}\b", text.lower()))
 
 
+def _says_the_same(a: KnowledgeObject, b: KnowledgeObject) -> bool:
+    return (a.content, a.metadata.source_file, a.metadata.subject, a.metadata.approval_status) == (
+        b.content, b.metadata.source_file, b.metadata.subject, b.metadata.approval_status)
+
+
 class InMemoryKnowledgeRepository:
     """In-memory AcademicKnowledgeRepository. Threads may share it: answers are evaluated in parallel, and each adds its
     question's material while others search."""
@@ -98,18 +103,23 @@ class InMemoryKnowledgeRepository:
             return list(self._storage.values())
 
     def ingest(self, obj: KnowledgeObject) -> str:
-        """Store a new KnowledgeObject with auto-versioning; returns its id."""
+        """Store a new KnowledgeObject with auto-versioning; returns its id. What is there already is not stored twice, so
+        approving again is harmless."""
         norm_qid = obj.metadata.question_id.strip().upper()
         with self._lock:  # two at once would get the same version
-            existing = [
-                ko for ko in self._storage.values()
+            existing = {
+                kid: ko for kid, ko in self._storage.items()
                 if ko.metadata.assessment_id == obj.metadata.assessment_id
                 and ko.metadata.question_id.strip().upper() == norm_qid
                 and ko.metadata.document_type == obj.metadata.document_type
-            ]
+            }
             if existing:
-                highest_version = max(ko.metadata.version for ko in existing)
-                obj.metadata.version = highest_version + 1
+                newest = max(existing, key=lambda kid: existing[kid].metadata.version)
+                # Of a question only the newest text counts; notes for the whole assessment stand side by side.
+                for kid in existing if norm_qid == "GLOBAL" else [newest]:
+                    if _says_the_same(existing[kid], obj):
+                        return kid
+                obj.metadata.version = existing[newest].metadata.version + 1
             else:
                 if obj.metadata.version <= 0:
                     obj.metadata.version = 1
@@ -198,8 +208,9 @@ class InMemoryKnowledgeRepository:
         return matches
 
     def archive(self, knowledge_id: str) -> None:
-        if knowledge_id in self._storage:
-            self._storage[knowledge_id].metadata.approval_status = "archived"
+        with self._lock:
+            if knowledge_id in self._storage:
+                self._storage[knowledge_id].metadata.approval_status = "archived"
 
 
 _default_repository: Optional[InMemoryKnowledgeRepository] = None
