@@ -19,6 +19,7 @@ from backend.app.services.knowledge_repository import (
     get_knowledge_repository,
 )
 from backend.app.services.segmentation_service import normalize_question_id
+from backend.app.services.visible_text import has_visible_text
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ def register_approved_question_material(
     norm_qid = normalize_question_id(question_id)
 
     # 1. Model answer
-    if model_answer.strip():
+    if has_visible_text(model_answer):
         meta_ma = KnowledgeMetadata(
             subject=subject,
             assessment_id=assessment_id,

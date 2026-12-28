@@ -57,3 +57,27 @@ test("an answer without an AI evaluator shows no AI marks, not 0", async ({ page
   await page.getByRole("button", { name: "Modify" }).click();
   await expect(page.getByText("Faculty-reviewed final marks: 3/4")).toBeVisible();
 });
+
+test("a page that shows earlier AI marks cannot accept newer ones unseen", async ({ page, request }) => {
+  await signInFaculty(page, "Dr. Earlier");
+  const { id } = await approvedAssessment(request);
+  const sid = await evaluatedSubmission(request, id, unique("R"));
+
+  // The page as it was before the last evaluation: Q1a had 3 AI marks then, and has 4 now.
+  await page.route(`${API_URL}/submissions/${sid}`, async (route) => {
+    const response = await route.fetch();
+    const sub = await response.json();
+    sub.responses.find((r: { subquestion: string }) => r.subquestion === "Q1a").ai_marks = 3;
+    await route.fulfill({ response, json: sub });
+  });
+  await page.goto(reviewUrl(id, sid));
+  await expect(page.getByText("AI-proposed marks: 3/4")).toBeVisible();
+  await page.getByRole("button", { name: "Accept AI marks" }).click();
+  await expect(page.getByText(/the AI now proposes 4 marks, not 3\. Reload the page/)).toBeVisible();
+
+  await page.unroute(`${API_URL}/submissions/${sid}`);
+  await page.reload();
+  await expect(page.getByText("AI-proposed marks: 4/4")).toBeVisible();
+  await page.getByRole("button", { name: "Accept AI marks" }).click();
+  await expect(page.getByText("Faculty-reviewed final marks: 4/4")).toBeVisible();
+});

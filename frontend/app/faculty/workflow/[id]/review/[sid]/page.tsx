@@ -129,6 +129,7 @@ function ResponsePanel({
         action,
         comment,
         max_marks: r.max_marks, // what this page shows: the server refuses marks decided out of another maximum
+        ai_marks: r.ai_marks, // the same: Accept is refused if the AI proposes other marks by now
         ...(action !== "ACCEPT" ? { final_marks: Number(marks) } : {}),
       });
       setComment("");

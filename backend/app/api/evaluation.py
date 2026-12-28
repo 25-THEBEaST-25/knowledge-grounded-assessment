@@ -11,6 +11,7 @@ from backend.app.schemas.evaluation import (
     EvaluationResponse,
 )
 from backend.app.services import orchestrator_service
+from backend.app.services.visible_text import empty_model_answers
 from backend.app.services.orchestrator_service import NO_OWNER, evaluate_with_orchestrator, get_trace
 from backend.app.services.evaluation_service import (
     GeminiUnavailableError,
@@ -34,6 +35,8 @@ def evaluate(request: EvaluationRequest, db: Session = Depends(get_db), who: Cal
     """Evaluate an answer through the assessment orchestrator. An account must name an assessment it may grade: the
     retrieval uses that assessment's approved material."""
     assessment_id = access.named_assessment(db, who, request.assessment_id, GRADE)
+    if problem := empty_model_answers([(request.question_id, request.model_answer)]):
+        raise HTTPException(status_code=422, detail=problem)
     try:
         result = evaluate_with_orchestrator(
             assessment_id=assessment_id,
