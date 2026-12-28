@@ -16,7 +16,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
     result = results[0] if results else None
     raw_by_result = {x.id: (x.raw_output or {}) for x in results}
     criteria = []
-    unevaluated = review_service.without_evaluator(plan) or review_service.readings_differ(plan)  # stored rows are no judgement
+    unevaluated = review_service.without_evaluator(plan) or review_service.differing_criteria(plan)  # stored rows are no judgement
     for c in (sq.rubric.criteria if sq.rubric else []):
         s = scores.get(c.id)
         e = ev_by_id.get(s.evidence_id) if s and s.evidence_id else None
@@ -38,7 +38,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "final_marks": marks["final_marks"], "reviewed": marks["reviewed"], "criteria": criteria,
         "review_outdated": marks["review_outdated"], "ai_marks_before_limit": marks["ai_marks_before_limit"],
         "ai_outdated": marks["ai_outdated"], "no_evaluator": review_service.without_evaluator(plan),
-        "readings": _readings_view(plan, results, r.text), "readings_differ": review_service.readings_differ(plan),
+        "readings": _readings_view(plan, results, r.text), "readings_differ": review_service.differing_criteria(plan),
         "changed_since_review": review_service.changed_since_review(db, r, sq, reviews[-1] if marks["reviewed"] else None),
         "plan": ({"id": str(plan.id), "type": plan.response_type, "status": plan.status,
                   "tasks": [{"evaluator": t.evaluator, "status": t.status, "reason": t.reason, "attempts": t.attempts,
@@ -68,7 +68,7 @@ def _evidence_view(e: m.Evidence, code: str, raw: Dict, answer: str) -> Dict:
 
 
 def _readings_view(plan, results: List[m.EvaluationResult], answer: str) -> List[Dict]:
-    """Both separate readings of the current text, for the reviewer to compare. Empty if it was read once, or not since the
+    """Both separate readings of the current text, for the person who decides to compare. Empty if it was read once, or not since the
     text was corrected. From the validated output, so a reading that judged a criterion twice shows both."""
     if plan is None or plan.status != "DONE":
         return []

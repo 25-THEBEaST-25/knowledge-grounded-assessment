@@ -15,7 +15,7 @@ from sqlalchemy import Select, func, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock
+from backend.app.services import audit, content_lock, review_service
 from backend.app.services.audit import Actor
 from backend.app.services.visible_text import has_visible_text
 
@@ -140,7 +140,7 @@ def covered_questions(db: Session, plan: m.CoursePlan) -> List[tuple[m.Assessmen
             select(m.Question.assessment_id, m.SubQuestion, m.QuestionOutcome.course_outcome_id)
             .join(m.SubQuestion, m.SubQuestion.question_id == m.Question.id)
             .outerjoin(m.QuestionOutcome, (m.QuestionOutcome.subquestion_id == m.SubQuestion.id) & (m.QuestionOutcome.plan_id == plan.id))
-            .where(m.Question.assessment_id.in_(covered(plan)))):
+            .where(m.Question.assessment_id.in_(covered(plan))).options(review_service.WITH_RUBRICS)):
         if assessment_id in out:
             out[assessment_id][1].append((sq, outcome_id))
     for _, questions in out.values():
@@ -151,7 +151,7 @@ def covered_questions(db: Session, plan: m.CoursePlan) -> List[tuple[m.Assessmen
 def questions_view(db: Session, plan: m.CoursePlan) -> Dict:
     return {"assessments": [
         {"id": str(a.id), "title": a.title,
-         "questions": [{"id": str(sq.id), "question": sq.full_id, "text": sq.text, "max_marks": sq.max_marks,
+         "questions": [{"id": str(sq.id), "question": sq.full_id, "text": sq.text, "max_marks": review_service.question_maximum(sq),
                         "course_outcome_id": outcome_id and str(outcome_id)} for sq, outcome_id in questions]}
         for a, questions in covered_questions(db, plan)]}
 

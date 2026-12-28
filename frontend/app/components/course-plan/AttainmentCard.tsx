@@ -9,8 +9,18 @@ import { counted } from "../../lib/words";
 const NO_LEVEL: Record<Exclude<OutcomeAttainment["status"], "calculated">, [string, string]> = {
   rule_not_set: ["Rule not set.", "Enter the attainment rule first."],
   no_questions: ["No question is mapped", "to this CO."],
-  no_data: ["No data yet.", "Questions are mapped, but no published result has marks for them."],
+  no_data: ["No data yet.", "Questions are mapped, but no published result has all the marks for them."],
 };
+
+/** Students the figures beside it are not about. Old results can hold an answer that no person ever gave marks for. */
+function LeftOut({ of }: { of: OutcomeAttainment }) {
+  if (!of.undecided) return null;
+  return (
+    <span className="mt-1 block text-xs text-amber-900">
+      {counted(of.undecided, "student")} left out: nobody decided the marks of one of their answers.
+    </span>
+  );
+}
 
 function AttainmentTable({ name, rows }: { name: string; rows: OutcomeAttainment[] }) {
   return (
@@ -39,10 +49,11 @@ function AttainmentTable({ name, rows }: { name: string; rows: OutcomeAttainment
                 </td>
                 <td className="py-3 pr-3 text-slate-800">
                   {o.reached} of {counted(o.students, "student")} <span className="block text-xs text-slate-500">{o.share_percent}%</span>
+                  <LeftOut of={o} />
                 </td>
               </>
             ) : (
-              <td colSpan={2} className="py-3 pr-3 text-slate-500"><b className="font-medium text-slate-700">{NO_LEVEL[o.status][0]}</b> {NO_LEVEL[o.status][1]}</td>
+              <td colSpan={2} className="py-3 pr-3 text-slate-500"><b className="font-medium text-slate-700">{NO_LEVEL[o.status][0]}</b> {NO_LEVEL[o.status][1]}<LeftOut of={o} /></td>
             )}
             <td className="py-3 text-right tabular-nums text-slate-800">{o.questions}</td>
           </tr>

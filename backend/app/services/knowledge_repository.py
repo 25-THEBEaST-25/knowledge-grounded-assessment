@@ -1,27 +1,11 @@
-"""Storage abstraction for approved academic knowledge -- model answers,
-question papers, rubrics (B5/B6).
+"""Approved question papers, model answers and rubrics for the older /materials, /evaluation and /handwritten endpoints.
 
-This defines the CONTRACT a future implementation must satisfy (PostgreSQL
-first, a Qdrant-backed semantic layer later per B6) so the rest of the
-application never depends on a specific storage technology.
+`InMemoryKnowledgeRepository` is what they use. It lives in the memory of one process and is empty after a restart.
+`AcademicKnowledgeRepository` is the interface it follows. Approving an assessment registers its material here for them
+(materials_service), but the assessment workflow never reads it back: it uses the database, and rag_service to search.
 
-THERE IS NO CONCRETE IMPLEMENTATION OF THIS INTERFACE IN THE RUNNING SYSTEM.
-For this milestone, ingested + faculty-approved material is stored via the
-existing frontend localStorage mechanism
-(frontend/app/lib/localAssessments.ts) exactly as B5 instructs ("use the
-project's existing available persistence mechanism"). This file exists so
-that swapping in a real repository later is a matter of implementing these
-methods against the metadata shape already defined here, not redesigning
-every caller -- it is a documented roadmap interface point, not a live
-component. Do not import this into API routes and do not claim it is wired
-up; nothing in this codebase currently calls it.
-
-B7 (question-specific retrieval): once a real implementation exists,
-retrieve_by_question must always be preferred over retrieve_semantically for
-grading -- an evaluation should never be grounded in a different question's
-model answer merely because it's semantically similar. Grading correctness
-depends on this.
-"""
+For marking, retrieve_by_question comes before retrieve_semantically: an answer must never be judged against another
+question's model answer because the two read alike."""
 
 from __future__ import annotations
 
@@ -82,9 +66,8 @@ class AcademicKnowledgeRepository(Protocol):
     def retrieve_semantically(
         self, query: str, *, subject: Optional[str] = None, top_k: int = 5
     ) -> List[KnowledgeObject]:
-        """Roadmap (B6): requires an embedding model + a vector store
-        (Qdrant), neither of which is configured anywhere in this repository.
-        Not implemented -- exists to document the intended future signature."""
+        """The passages most like the query. The implementation here compares words, not meaning: the search with
+        embeddings is rag_service's."""
         ...
 
     def version_history(self, assessment_id: str, question_id: str) -> List[KnowledgeObject]: ...

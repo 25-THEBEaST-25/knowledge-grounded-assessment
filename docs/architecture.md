@@ -417,8 +417,9 @@ owner owns at that moment, so the end of an ownership takes the assessment out a
 1. **Which marks:** published results of each student's current answer sheet, with the final marks and maxima as they were
    published. A replaced sheet never counts, nor the earlier of two sheets that an old version let faculty publish.
 2. **Per student:** final marks divided by maximum, summed over the questions mapped to the CO. The student reaches the target
-   if this is at least `target_percent`.
-3. **Share:** students who reached it, divided by students with at least one such question.
+   if this is at least `target_percent`. A very old result can hold an answer whose marks nobody decided. The student is then
+   left out of this CO, neither given 0 nor measured without the question, and counted in `undecided`, which the page shows.
+3. **Share:** students who reached it, divided by the students left with at least one such question.
 4. **Level:** the highest cut-off (`level1_percent`, `level2_percent`, `level3_percent`) the share reaches, else 0.
 
 A value exactly at the target or a cut-off reaches it, also when floating point puts a sum of tenths or thirds just below; it
@@ -705,7 +706,8 @@ For each response, `evaluate_response`:
 
 In the words of the design, the question agent is step 3, the retrieval agent is `rag_service`, the semantic agent is the
 Gemini text evaluator and the consensus judge is step 6. They are ordinary functions called in order, not autonomous
-agents, and only the semantic agent is a model. **Two readings by one model are not two independent examiners**: they show
+agents. Only the semantic agent judges the answer; the retrieval agent uses a model too, but only for the embeddings that find
+passages. **Two readings by one model are not two independent examiners**: they show
 where the model does not agree with itself, not whether it is right. `SECOND_READING_ENABLED=false` returns to one reading
 without a judge. The rules and their limits are in
 [assessment-workflow.md](assessment-workflow.md#two-readings-and-the-consensus-judge).

@@ -243,12 +243,13 @@ answer was found (`ANSWER_NOT_FOUND`).
 
 ### Two readings and the consensus judge
 
-Four parts evaluate an answer. Only one of them is an AI model:
+Four parts evaluate an answer. Only the semantic agent judges it. The retrieval agent asks a model too, for something else:
+Gemini turns texts into embeddings (vectors), by which the search finds similar passages.
 
 | Part | What it is | Where |
 | --- | --- | --- |
 | Question agent | Fixed rules that classify the answer and plan the evaluators | `orchestrator.classify_response`, `create_plan` |
-| Retrieval agent | Scoped search in the approved material | `rag_service.retrieve` |
+| Retrieval agent | Scoped search in the approved material, by Gemini embeddings | `rag_service.retrieve` |
 | Semantic agent | Gemini, asked twice in two separate calls for the same answer | `text_evaluator.evaluate` |
 | Consensus judge | Fixed rules that compare the two readings | `consensus_judge` |
 
@@ -377,8 +378,12 @@ Implemented in `review_service.record_review`:
 
 Final marks must be between 0 and the question's maximum marks. That maximum is the same for every student, whether the AI
 evaluated the answer or not. A rubric that adds up to less limits what the AI can propose, not what a person can give;
-the assessment page warns about the difference. Only a question without a maximum is out of its rubric's total. Results
-published before this rule, out of a smaller rubric total, stay as the student saw them and are listed by `check-marks`.
+the assessment page warns about the difference. A question that states no maximum is out of its rubric's total, also when
+the AI evaluation failed, proposed no marks or never ran. With neither, there is nothing to give marks out of: marking the
+answer (422) and publishing the sheet (409) are refused until the owner sets the maximum or writes the rubric. Results
+published before these rules, out of a smaller maximum, stay as the student saw them and are listed by `check-marks`.
+Accept saves the marks that were read when the request arrived: if an evaluation that ends meanwhile proposes other marks, or
+none, the review is refused (409) and nothing is saved.
 Reviews are **append-only**: the AI result is never
 overwritten, and the latest review defines the final marks. Each review writes an audit row and recomputes the
 submission totals. When every answer has been reviewed, the result becomes `FINAL` and the submission `FINAL`.
@@ -395,6 +400,8 @@ a person decides again. SNAPTIX never converts, lowers or removes a mark.
 - It is refused with 409 while a published result contains the question. Unpublish those results first, with a reason.
 - A question paper that states another maximum for a marked question is refused as a whole (409): an upload has no
   reason. Change the maximum on the question.
+- If the question states no maximum, a rubric with another total would change it too, so that is refused (409) in the
+  same way. Set the maximum on the question first.
 - The answers go back to review: the result is no longer `FINAL` and cannot be published. The review page shows the
   earlier marks and what they were out of. Putting the old maximum back makes the earlier review count again.
 - If the AI's criteria add up to more than the new maximum, its proposal is limited to it and the page says so.
@@ -779,7 +786,8 @@ student/document text is delimited as untrusted data.
   agree on a mistake, has not been measured.
 - Confidence thresholds (0.90 / 0.75 / OCR 0.80) are provisional, uncalibrated, and model confidence is only a hint.
 - Handwriting accuracy is unvalidated: no genuine handwriting sample has been tested.
-- Accounts are invite-only and codes are handed over by hand; there is no SSO or email delivery.
+- Accounts are invite-only; there is no SSO. Codes are handed over by hand, or also emailed if a mail server is configured
+  ([deployment.md](deployment.md#email-delivery-of-codes)); that is not tested against a real one.
 - Page images are shown unannotated; bbox regions are stored but not overlaid.
 - Technical debt: `GET /assessments/{id}/audit` scopes rows by resolving the assessment's current entities, because
   `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission replaces its uncorrected

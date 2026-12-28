@@ -9,7 +9,7 @@ import { AppShell } from "../../../../../components/AppShell";
 import { SessionBar } from "../../../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../../../components/ui/Card";
 import { Badge } from "../../../../../components/ui/Badge";
-import { ReadingsTable, statusVariant } from "../../../../../components/ReadingsTable";
+import { JudgedEvidence, ReadingsTable } from "../../../../../components/ReadingsTable";
 import { SheetTaskCard } from "../../../../../components/SheetTaskCard";
 import { reasonLabel } from "../../../../../lib/reviewReasons";
 import { wf, type ResponseView, type SubmissionView } from "../../../../../lib/workflowApi";
@@ -275,44 +275,7 @@ function ResponsePanel({
                       </td>
                       <td className="py-3 pr-3 text-sm leading-6 text-slate-900">
                         {c.evidence ? (
-                          <>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Badge variant={statusVariant(c.evidence.status)}>
-                                {c.evidence.status}
-                              </Badge>
-                              <span className="font-medium text-slate-800">
-                                {pct(c.evidence.confidence)} confidence
-                              </span>
-                            </div>
-                            <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Student&apos;s words, as quoted by the AI</p>
-                            {c.evidence.text ? (
-                              <blockquote className="mt-1 whitespace-pre-wrap border-l-2 border-slate-300 pl-2 text-sm leading-6 text-slate-950" data-testid={`quote-${c.code}`}>
-                                {c.evidence.text}
-                              </blockquote>
-                            ) : (
-                              <p className="mt-1 text-sm text-slate-600">None quoted.</p>
-                            )}
-                            {c.evidence.quote_in_answer === false && (
-                              <p className="mt-1" data-testid={`quote-check-${c.code}`}>
-                                <Badge variant="danger">Not found in the answer: check it against the sheet</Badge>
-                              </p>
-                            )}
-                            {c.evidence.quote_in_answer === true && (
-                              <p className="mt-1 text-xs text-emerald-700" data-testid={`quote-check-${c.code}`}>Found in the answer text</p>
-                            )}
-                            {c.evidence.rationale && (
-                              <>
-                                <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">AI reasoning (generated, not evidence)</p>
-                                <p className="mt-1 text-sm italic leading-6 text-slate-700" data-testid={`rationale-${c.code}`}>{c.evidence.rationale}</p>
-                              </>
-                            )}
-                            {c.evidence.source_refs.length > 0 && (
-                              <p className="mt-2 break-words text-xs leading-5 text-slate-800">
-                                <strong>Approved sources it relied on:</strong>{" "}
-                                {c.evidence.source_refs.join(", ")}
-                              </p>
-                            )}
-                          </>
+                          <JudgedEvidence evidence={c.evidence} testId={c.code} />
                         ) : (
                           <span className="font-medium text-slate-800">
                             No evidence available

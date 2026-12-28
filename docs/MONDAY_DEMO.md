@@ -3,6 +3,7 @@
 > **Historical runbook.** Written for an earlier demo, when access used shared role keys, which no longer exist. For a
 > demonstration now, with accounts and a separate demo database, follow [DEMO.md](DEMO.md). The talk track and the
 > answers to likely questions below still apply.
+> Exceptions: CO attainment exists now, and an answer the AI could not judge has no AI marks, not 0.
 
 ~8 minutes. One repeatable vertical slice. Rehearse it once the night before with the real stack.
 

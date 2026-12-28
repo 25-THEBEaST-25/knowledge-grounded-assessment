@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ClipboardList, FileClock, GraduationCap, Percent } from "lucide-react";
 import { StatTile } from "./ui/StatTile";
 import { wf, type FacultyOverviewNumbers } from "../lib/workflowApi";
+import { percentText } from "../lib/words";
 
 /** What the signed-in faculty member's assessments add up to, counted by the server: when the page opens, when the
  * person returns to its tab, and when `changes` does. If that fails, only this section says so. */
@@ -46,18 +47,18 @@ function Cards({ numbers }: { numbers: FacultyOverviewNumbers | null }) {
       <StatTile label="Assessments" icon={ClipboardList} tone="slate" value={value((n) => n.assessments)}
         hint="The ones you own or grade. The other numbers here are about these." />
       <StatTile label="Answer sheets waiting" icon={FileClock} tone="amber" value={value((n) => n.sheets_waiting)}
-        hint={<>Not published, and the next step is a person&apos;s. {numbers
+        hint={<>Current sheets that are not published and need a person next. {numbers
           ? `Includes sheets that only need publishing: ${numbers.waiting_to_publish}.` : "Includes sheets that only need publishing."}</>} />
       <StatTile label="Published results" icon={GraduationCap} tone="indigo" value={value((n) => n.results_published || "None yet")}
-        hint="Results students can see now." />
+        hint="Of students' current answer sheets. Students can see them now." />
       <StatTile label="Average of published results" icon={Percent} tone="emerald" value={value(average)}
-        hint="The mean of their percentages. Every result counts the same." />
+        hint="The mean of the percentages of those results. Every result counts the same." />
     </div>
   );
 }
 
 function average(n: FacultyOverviewNumbers) {
-  if (n.mean_percent !== null) return `${Math.round(n.mean_percent * 10) / 10}%`;
+  if (n.mean_percent !== null) return percentText(n.mean_percent);
   // A published result without a total or a maximum has no percentage: then there are results, but no mean.
-  return n.results_published ? "Not available" : <span className="block text-base leading-snug">No published results yet</span>;
+  return n.results_published ? "Not available" : <span className="block text-base leading-snug">No results to average yet</span>;
 }

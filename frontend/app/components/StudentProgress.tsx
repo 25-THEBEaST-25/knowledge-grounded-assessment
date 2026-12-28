@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Card, CardBody, CardHeader } from "./ui/Card";
 import { wf, type ProgressResult } from "../lib/workflowApi";
+import { percentText } from "../lib/words";
 
-const percentText = (percent: number | null) => (percent === null ? "No percentage" : `${Math.round(percent * 10) / 10}%`);
 const marksText = (marks: number | null, max: number) => (marks === null ? "No marks recorded" : `${marks} of ${max} marks`);
 
 /**
@@ -24,7 +24,7 @@ function MarksRow({ name, detail, marks, max, percent }: {
         <span className="block text-xs text-slate-500">{detail}</span>
       </span>
       <span className="text-right sm:col-start-3 sm:row-start-1">
-        <span className="block font-semibold tabular-nums text-slate-900">{percentText(percent)}</span>
+        <span className="block font-semibold tabular-nums text-slate-900">{percent === null ? "No percentage" : percentText(percent)}</span>
         <span className="block text-xs tabular-nums text-slate-500">{marksText(marks, max)}</span>
       </span>
       {percent !== null && (
@@ -36,7 +36,8 @@ function MarksRow({ name, detail, marks, max, percent }: {
   );
 }
 
-/** The student's own published results as percentages, oldest answer sheet first, each opening to its questions. */
+/** The student's own published results as percentages, oldest answer sheet first, each opening to its questions. Only current
+ * sheets count: a result published for an earlier sheet can still be listed elsewhere on the page, so the texts say which. */
 export function StudentProgress() {
   const [rows, setRows] = useState<ProgressResult[] | null>(null);
   const [err, setErr] = useState("");
@@ -52,7 +53,7 @@ export function StudentProgress() {
   return (
     <section ref={section} tabIndex={-1} aria-label="My progress" className="mt-6 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600">
       <Card>
-        <CardHeader title="My progress" subtitle={rows?.length ? "Your published results as percentages, in the order your answer sheets were uploaded. Open one to see each question. A full bar is full marks." : undefined} />
+        <CardHeader title="My progress" subtitle={rows?.length ? "The published results of your current answer sheets as percentages, in the order the sheets were uploaded. Open one to see each question. A full bar is full marks." : undefined} />
         <CardBody>
           {err && (
             <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
@@ -61,7 +62,7 @@ export function StudentProgress() {
             </div>
           )}
           {!rows && !err && <p className="text-sm text-slate-500">Loading…</p>}
-          {rows?.length === 0 && <p className="text-sm text-slate-600">Percentages appear here after your faculty publishes a result.</p>}
+          {rows?.length === 0 && <p className="text-sm text-slate-600">Percentages appear here when the result of your current answer sheet is published.</p>}
           {!!rows?.length && <ol className="divide-y divide-slate-100 text-sm">
             {rows.map((r) => (
               <li key={r.assessment_id} data-testid="progress-assessment">
