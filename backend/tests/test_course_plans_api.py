@@ -6,6 +6,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+import sqlalchemy as sa
 
 from backend.app.db import models as m
 from backend.app.db.session import new_session
@@ -429,3 +430,25 @@ def test_many_different_edits_at_once_all_stay(w):
     plan = view(w)
     assert [o["code"] for o in plan["outcomes"]] == [f"CO{c}" for c in range(1, 7)]
     assert plan["outcomes"][0]["questions"] == 1 and plan["mappings"][0]["strength"] == 3
+
+
+def test_a_mapping_that_appears_while_the_plan_is_read_does_not_break_the_answer(w, db_engine):
+    """The plan is read in several queries. Another request adds an outcome and its mapping between two of them."""
+    done = []
+
+    def add_between(_conn, _cursor, statement, *_):
+        if "FROM outcome_mappings" in statement and not done:
+            done.append(True)
+            with new_session() as db:
+                po = m.ProgrammeOutcome(plan_id=uuid.UUID(w["plan"]), kind="PO", code="PO2", description="New")
+                db.add(po)
+                db.flush()
+                db.add(m.OutcomeMapping(course_outcome_id=uuid.UUID(w["co"]), programme_outcome_id=po.id, strength=1))
+                db.commit()
+    sa.event.listen(db_engine, "before_cursor_execute", add_between)
+    try:
+        plan = view(w)
+    finally:
+        sa.event.remove(db_engine, "before_cursor_execute", add_between)
+    assert done and [o["code"] for o in plan["programme_outcomes"]] == ["PO1"] and plan["mappings"] == []
+    assert len(view(w)["mappings"]) == 1

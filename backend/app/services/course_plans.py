@@ -121,7 +121,8 @@ def view(db: Session, plan: m.CoursePlan) -> Dict:
         .group_by(m.QuestionOutcome.course_outcome_id)).all())
     row = {o.id: i for i, o in enumerate(outcomes)}
     column = {o.id: i for i, o in enumerate(programme)}
-    cells = sorted(_mappings(db, plan), key=lambda x: (row[x.course_outcome_id], column[x.programme_outcome_id]))
+    cells = [x for x in _mappings(db, plan) if x.course_outcome_id in row and x.programme_outcome_id in column]  # none added meanwhile
+    cells.sort(key=lambda x: (row[x.course_outcome_id], column[x.programme_outcome_id]))
     return {
         "id": str(plan.id), "subject": _subject(db.get(m.Subject, plan.subject_id)), "rule": rule_of(plan),
         "outcomes": [{"id": str(o.id), "code": o.code, "description": o.description, "questions": questions.get(o.id, 0)} for o in outcomes],
