@@ -71,7 +71,7 @@ class ScriptedOCR:
         return ocr_service.OCRResult(text="\n".join(script["lines"]), lines=lines, mean_confidence=conf, engine="e2e-fake")
 
 
-def scripted_gemini(_model: str, prompt: str):
+def scripted_gemini(_model: str, prompt: str, rules=None):
     """A criterion is SATISFIED when its last word appears in the answer, else MISSING: correcting the OCR text
     therefore changes the marks. `[gemini-fails:N]` in an answer makes its first N calls fail. `[readings-differ]` makes
     every second reading of that answer find the first criterion MISSING."""
