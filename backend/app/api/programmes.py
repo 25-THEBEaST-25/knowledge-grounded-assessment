@@ -1,9 +1,10 @@
 """Programmes and the attainment of their POs and PSOs over the caller's own course plans.
 
 Faculty session accounts only. A programme is its owner's alone: everyone else gets 404. See services/programmes.py."""
+from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from backend.app.api import access
@@ -11,7 +12,7 @@ from backend.app.api.access import Caller
 from backend.app.api.analytics import _change, _wrap
 from backend.app.db.session import get_db
 from backend.app.schemas.request_body import RequestBody
-from backend.app.services import programme_attainment, programmes
+from backend.app.services import programme_attainment, programmes, report_csv
 
 router = APIRouter(tags=["Analytics"])
 
@@ -58,3 +59,13 @@ def get_attainment(programme_id: str, academic_year: Optional[str] = Query(None,
                    db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     """Over the caller's own plans of the programme. Nobody sees a programme across several faculty members."""
     return programme_attainment.of_programme(db, _wrap(programmes.owned, db, programme_id, who.user.id), academic_year, semester)
+
+
+@router.get("/programmes/{programme_id}/export")
+def export_attainment(programme_id: str, academic_year: Optional[str] = Query(None, max_length=100), semester: Optional[str] = Query(None, max_length=100),
+                      db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """The same figures as a CSV file. That it was made is recorded."""
+    programme = _wrap(programmes.owned, db, programme_id, who.user.id)
+    name, content = report_csv.export_programme(db, programme, academic_year, semester, who.actor, datetime.now(timezone.utc))
+    db.commit()
+    return Response(content, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": report_csv.content_disposition(name)})

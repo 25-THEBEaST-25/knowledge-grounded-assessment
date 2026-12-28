@@ -193,7 +193,8 @@ def _retrieve_context(_state: EvaluationState, run: Run) -> Dict:
     """The approved notes that bear on the answer, and the approved rubric: everything both readings are given."""
     resp, sq, work = run.resp, run.sq, run.work
     work.task.status, work.task.attempts, work.task.started_at = "RUNNING", work.task.attempts + 1, _now()
-    work.retrieval = rag_service.retrieve(rag_service.get_rag(), str(run.sub.assessment_id), sq.full_id, f"{sq.text}\n{resp.text}"[:2000])
+    work.retrieval = rag_service.approved_only(run.db, run.sub.assessment_id, rag_service.retrieve(
+        rag_service.get_rag(), str(run.sub.assessment_id), sq.full_id, f"{sq.text}\n{resp.text}"[:2000]))
     work.criteria = [{"code": c.code, "description": c.description, "max_marks": c.max_marks,
                       "expected_concepts": c.expected_concepts or [c.description]} for c in sq.rubric.criteria]
     given = {"question": sq.text, "model_answer": sq.model_answer.text, "criteria": work.criteria, "context": work.retrieval.chunks}

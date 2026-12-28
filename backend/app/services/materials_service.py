@@ -93,9 +93,17 @@ def parse_rubric_text(text: str) -> Dict[str, List[Dict]]:
     return out
 
 
+def _subject_key(code: str) -> str:
+    return "".join(m.roll_key(code).split())
+
+
 def create_assessment(db: Session, *, subject_code: str, subject_name: str, title: str, actor: str,
                       is_demo: bool = False) -> m.Assessment:
-    subject = db.query(m.Subject).filter_by(code=subject_code).first() or m.Subject(code=subject_code, name=subject_name)
+    subject_code, subject_name = subject_code.strip(), subject_name.strip()
+    same = [s for s in db.query(m.Subject).order_by(m.Subject.created_at) if _subject_key(s.code) == _subject_key(subject_code)]
+    # "CS 301" and "cs301" are one course: two subjects would split its course plan and its attainment.
+    subject = (next((s for s in same if s.code == subject_code), None) or next(iter(same), None)
+               or m.Subject(code=subject_code, name=subject_name))
     db.add(subject)
     db.flush()
     a = m.Assessment(subject_id=subject.id, title=title, created_by=str(actor), is_demo=is_demo)
@@ -127,8 +135,7 @@ def _content(sq: m.SubQuestion) -> Dict:
     """What faculty edit of one question, as recorded in the audit log."""
     return {"text": sq.text or "", "max_marks": sq.max_marks,
             "model_answer": sq.model_answer.text if sq.model_answer else None,
-            "criteria": [{"code": c.code, "description": c.description, "max_marks": c.max_marks,
-                          "partial_credit": c.partial_credit} for c in sq.rubric.criteria] if sq.rubric else []}
+            "criteria": review_service.criteria_of(sq)}
 
 
 def _changes(before: Dict, after: Dict) -> Dict:

@@ -657,3 +657,17 @@ def test_0015_downgrade_refuses_two_plans_of_one_subject_and_changes_nothing(db_
     with pytest.raises(RuntimeError, match="more than one course plan"):
         alembic("downgrade", "0014")
     assert version(db_url) == "0015" and snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0016: indexes ----------
+def test_0016_only_adds_indexes_and_can_be_undone(db_url):
+    alembic("upgrade", "0015")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0016")
+    assert version(db_url) == "0016" and snapshot(db_url) == before
+    after = schema(db_url)
+    assert {t for t in after if after[t] != shape[t]} == {"audit_logs", "evidence", "criterion_scores"}
+    assert all(after[t]["columns"] == shape[t]["columns"] for t in shape)
+    alembic("downgrade", "0015")
+    assert snapshot(db_url) == before and schema(db_url) == shape

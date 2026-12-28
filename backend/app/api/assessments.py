@@ -444,7 +444,7 @@ def get_dashboard(assessment_id: str, db: Session = Depends(get_db), who: Caller
 @router.get("/assessments/{assessment_id}/audit")
 def get_audit(assessment_id: str, limit: int = Query(200, le=1000), db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     rows = audit.for_assessment(db, _a(db, who, assessment_id, VIEW).id, limit)
-    return [{"at": r.created_at, "actor": r.actor, "actor_user_id": str(r.actor_user_id) if r.actor_user_id else None,
+    return [{"at": upload_pause.aware(r.created_at), "actor": r.actor, "actor_user_id": str(r.actor_user_id) if r.actor_user_id else None,
              "action": r.action, "entity": r.entity, "entity_id": r.entity_id, "payload": r.payload} for r in rows]
 
 

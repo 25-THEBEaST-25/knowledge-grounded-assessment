@@ -77,7 +77,8 @@ POLICIES = {
         ("PATCH", "/course-plans/{plan_id}/method"),
         # Programmes: their owner only, in the same way.
         ("GET", "/programmes"), ("POST", "/programmes"), ("PATCH", "/programmes/{programme_id}"), ("DELETE", "/programmes/{programme_id}"),
-        ("GET", "/programmes/{programme_id}/attainment"), ("GET", "/course-plans/{plan_id}/programme-attainment"),
+        ("GET", "/programmes/{programme_id}/attainment"), ("GET", "/programmes/{programme_id}/export"),
+        ("GET", "/course-plans/{plan_id}/programme-attainment"),
         ("GET", "/course-plans/{plan_id}/distribution"), ("GET", "/course-plans/{plan_id}/students"),
         ("GET", "/course-plans/{plan_id}/export/{report}"), ("GET", "/faculty/course-comparison"),
         # Members of the assessment, graders included (404 for everyone else).

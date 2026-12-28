@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 
 GLOBAL_SCOPE = "*"
 EMBED_MODEL = os.getenv("EMBEDDING_MODEL", "gemini-embedding-001")
+EMBED_BATCH = 100  # texts in one call: more are refused by the provider
+UPSERT_BATCH = 64  # points in one request: a large assessment would exceed the vector store's request limit
+QDRANT_TIMEOUT_SECONDS = 30
 _NS = uuid.UUID("6f1b7c0e-3b1d-4c55-9a77-0d5b6f7a1e11")
 
 
@@ -28,11 +31,20 @@ class Embedder(Protocol):
 class GeminiEmbedder:
     def embed(self, texts: Sequence[str]) -> List[List[float]]:
         from backend.app.services import evaluation_service
+        vectors: List[List[float]] = []
         try:
-            resp = evaluation_service.get_client().models.embed_content(model=EMBED_MODEL, contents=list(texts))
-            return [list(e.values) for e in resp.embeddings]
+            client = evaluation_service.get_client()
+            for at in range(0, len(texts), EMBED_BATCH):
+                batch = list(texts[at:at + EMBED_BATCH])
+                found = client.models.embed_content(model=EMBED_MODEL, contents=batch).embeddings or []
+                if len(found) != len(batch):  # a vector would belong to another text
+                    raise RAGUnavailableError(f"The embedding service answered {len(found)} of {len(batch)} texts.")
+                vectors += [list(e.values) for e in found]
+        except RAGUnavailableError:
+            raise
         except Exception as exc:  # provider/key/network: surface as unavailable, never fake vectors
             raise RAGUnavailableError(f"Embedding service unavailable: {type(exc).__name__}") from exc
+        return vectors
 
 
 @dataclass
@@ -60,7 +72,8 @@ def get_rag() -> Optional[RAG]:
         return None
     try:
         from qdrant_client import QdrantClient
-        client = QdrantClient(":memory:") if url == ":memory:" else QdrantClient(url=url, api_key=os.getenv("QDRANT_API_KEY"))
+        client = QdrantClient(":memory:") if url == ":memory:" else QdrantClient(
+            url=url, api_key=os.getenv("QDRANT_API_KEY") or None, timeout=QDRANT_TIMEOUT_SECONDS)
         return RAG(client=client, embedder=GeminiEmbedder())
     except Exception:
         logger.exception("Qdrant client init failed")
@@ -99,6 +112,12 @@ def _ensure_collection(rag: RAG, dim: int) -> None:
             except Exception:
                 if not rag.client.collection_exists(rag.collection):  # else another approval made it just now
                     raise
+        size = getattr(rag.client.get_collection(rag.collection).config.params.vectors, "size", dim)
+        if size != dim:
+            raise RAGUnavailableError(f"The vector store holds vectors of length {size}, and EMBEDDING_MODEL makes {dim}. Set "
+                                      "QDRANT_COLLECTION to a new name, then approve every assessment again.")
+    except RAGUnavailableError:
+        raise
     except Exception as exc:
         raise RAGUnavailableError(f"Vector store unavailable: {type(exc).__name__}") from exc
 
@@ -175,17 +194,17 @@ def collect_chunks(db, assessment: m.Assessment, read_text: Callable[[m.Document
 
 
 def index_assessment(db, assessment: m.Assessment, rag: Optional[RAG], read_text: Callable[[m.Document], str]) -> Dict:
-    """Idempotent: replaces all points of this assessment. Returns {status, chunks}."""
+    """Idempotent: replaces all points of this assessment. Returns {status, chunks}. What was indexed before is deleted last,
+    once everything new is stored: a failure on the way leaves the earlier notes in place, not nothing."""
     if rag is None:
         return {"status": "UNAVAILABLE", "chunks": 0, "detail": "Vector store not configured (QDRANT_URL)."}
     chunks = collect_chunks(db, assessment, read_text)
     try:
-        from qdrant_client.models import FilterSelector, PointStruct
+        from qdrant_client.models import Filter, FilterSelector, HasIdCondition, PointStruct
         if not chunks:
             return {"status": "EMPTY", "chunks": 0, "detail": "No approved material to index."}
         vectors = rag.embedder.embed([c.text for c in chunks])
         _ensure_collection(rag, len(vectors[0]))
-        rag.client.delete(rag.collection, points_selector=FilterSelector(filter=_assessment_filter(str(assessment.id))))
         points = [
             PointStruct(
                 id=str(uuid.uuid5(_NS, f"{assessment.id}:{i}:{c.doc_type}:{c.scope}:{c.text[:64]}")),
@@ -196,7 +215,10 @@ def index_assessment(db, assessment: m.Assessment, rag: Optional[RAG], read_text
             )
             for i, (c, v) in enumerate(zip(chunks, vectors))
         ]
-        rag.client.upsert(rag.collection, points=points)
+        for at in range(0, len(points), UPSERT_BATCH):
+            rag.client.upsert(rag.collection, points=points[at:at + UPSERT_BATCH])
+        earlier = Filter(must=_assessment_filter(str(assessment.id)).must, must_not=[HasIdCondition(has_id=[p.id for p in points])])
+        rag.client.delete(rag.collection, points_selector=FilterSelector(filter=earlier))
         return {"status": "INDEXED", "chunks": len(points)}
     except RAGUnavailableError as exc:
         return {"status": "UNAVAILABLE", "chunks": 0, "detail": str(exc)}
@@ -210,6 +232,21 @@ class Retrieval:
     status: str  # USED | NO_MATCH | UNAVAILABLE
     chunks: List[Dict] = field(default_factory=list)  # {ref, point_id, source, doc_type, scope, document_id, score, text}
     detail: str = ""
+
+
+def approved_only(db, assessment_id, retrieval: Retrieval) -> Retrieval:
+    """Without passages of a document that is not approved now. The index is written just before an approval is committed: if
+    that fails, it holds text nobody approved."""
+    if not retrieval.chunks:
+        return retrieval
+    approved = {str(i) for (i,) in db.query(m.Document.id).filter_by(assessment_id=assessment_id, approved=True)}
+    kept = [c for c in retrieval.chunks if c["document_id"] is None or c["document_id"] in approved]
+    if len(kept) == len(retrieval.chunks):
+        return retrieval
+    logger.warning("Assessment %s: %d indexed passages of documents that are not approved were left out.", assessment_id,
+                   len(retrieval.chunks) - len(kept))
+    return replace(retrieval, chunks=kept, status="USED" if kept else "NO_MATCH",
+                   detail="" if kept else "No approved material matched.")
 
 
 def retrieve(rag: Optional[RAG], assessment_id: str, subquestion_full_id: str, query: str, k: int = 4) -> Retrieval:

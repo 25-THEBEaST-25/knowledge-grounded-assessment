@@ -588,10 +588,17 @@ def run_claimed_evaluation(session_factory, submission_id, *, llm=None, force: b
                     audit.log(db, actor, "evaluation.discarded_stale", "student_response", rid, {"reason": str(exc)})
                     db.commit()
                     continue
-                except Exception:
+                except Exception as exc:
                     db.rollback()
                     logger.exception("Evaluation of response %s failed", rid)
                     outcome["failed"] += 1
+                    # Nothing of the run was stored: without this, faculty would see an answer that was never evaluated.
+                    audit.log(db, actor, "evaluation.failed", "student_response", rid, {"error": type(exc).__name__})
+                    flagged = db.get(m.StudentResponse, rid)
+                    if "EVALUATION_CRASHED" not in (flagged.review_reasons or []):
+                        flagged.needs_review = True
+                        flagged.review_reasons = [*(flagged.review_reasons or []), "EVALUATION_CRASHED"]
+                    db.commit()
                     continue
             key = {"ALREADY_EVALUATED": "skipped", "BLOCKED": "blocked", "FAILED": "failed"}.get(res["status"], "evaluated")
             outcome[key] += 1

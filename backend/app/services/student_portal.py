@@ -74,7 +74,7 @@ def _submission_view(db: Session, sub: m.Submission, user: m.User) -> Dict:
     res = db.query(m.AssessmentResult).filter_by(submission_id=sub.id).first()
     published = bool(res and res.published)
     return {
-        "id": str(sub.id), "filename": sub.filename, "submitted_at": sub.created_at.isoformat(),
+        "id": str(sub.id), "filename": sub.filename, "submitted_at": upload_pause.aware(sub.created_at).isoformat(),
         "by_you": sub.submitted_by_user_id == user.id,
         "status": ("Replaced by your newer sheet" if replacements.replaced_by(db, sub) else
                    "Result published" if published else _STATUS.get(sub.status, "Received")),

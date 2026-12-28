@@ -9,6 +9,7 @@ const LABELS: Record<string, string> = {
   MODEL_ANSWER_NOT_APPROVED: "The model answer is not approved",
   MODEL_ANSWER_EMPTY: "The model answer is empty: the AI had nothing to compare with",
   EVALUATOR_FAILED: "The AI evaluation failed: no AI marks",
+  EVALUATION_CRASHED: "The evaluation of this answer broke off and nothing was stored: evaluate again, or mark it yourself",
   EVALUATOR_NOT_IMPLEMENTED: "This answer type has no AI evaluator: mark it yourself",
   READINGS_DIFFER: "The two AI readings differ: no AI marks, decide them yourself",
   JUDGED_FROM_PICTURE: "The AI judged a drawing: compare what it says it saw with the sheet",
