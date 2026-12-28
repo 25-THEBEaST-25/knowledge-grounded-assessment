@@ -622,12 +622,12 @@ def my_results(db: Session = Depends(get_db), who: Caller = Depends(access.stude
         if not res or not res.published:
             continue
         a = db.get(m.Assessment, s.assessment_id)
-        qs = []
+        qs, maxima = [], review_service.published_maxima(db, res)
         for r in db.query(m.StudentResponse).filter_by(submission_id=s.id):
             v = read_models.response_view(db, r)
             review = review_service.latest_review(db, r.id)  # as published, even if a check now finds it outdated
             qs.append({"subquestion": v["subquestion"], "question_text": v["question_text"], "final_marks": review.final_marks if review else None,
-                       "max_marks": v["max_marks"], "comment": (v["reviews"][-1]["comment"] if v["reviews"] else ""),
+                       "max_marks": maxima[r.id], "comment": (v["reviews"][-1]["comment"] if v["reviews"] else ""),
                        "criteria": [{"description": c["description"], "max_marks": c["max_marks"]} for c in v["criteria"]]})
         out.append({"assessment": a.title, "final_total": res.final_total, "max_total": res.max_total, "questions": sorted(qs, key=lambda x: x["subquestion"])})
     return out

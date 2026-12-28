@@ -132,9 +132,9 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
     longer does is given as `review_outdated`; it is never converted or removed."""
     scores = db.query(m.CriterionScore).filter_by(response_id=resp.id).all()
     sq = db.get(m.SubQuestion, resp.subquestion_id)
-    max_marks = sum(s.max_marks for s in scores) if scores else (sq.max_marks or 0.0)
-    if sq.max_marks is not None:
-        max_marks = min(max_marks, sq.max_marks) if scores else sq.max_marks
+    # The question's own maximum, whether the AI marked the answer or not. A rubric that adds up to less limits what the AI
+    # can propose, not what the answer is out of.
+    max_marks = sq.max_marks if sq.max_marks is not None else sum(s.max_marks for s in scores)
     # AI marks exist only after a successful evaluation of the current text. A failed, blocked or missing evaluation
     # has none (None), never 0: a person must decide those marks.
     plan = current_plan(db, resp.id)
@@ -154,6 +154,21 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
 
 def has_model_answer(sq: m.SubQuestion) -> bool:
     return sq.model_answer is not None and has_visible_text(sq.model_answer.text)
+
+
+def published_maxima(db: Session, res: m.AssessmentResult) -> Dict:
+    """What each answer of a published result is out of, by response id, as it was published. Results from before the
+    question's own maximum always counted may have used a smaller rubric total instead; their stored total tells. They stay
+    as the student saw them until someone unpublishes them (`check-marks` lists them)."""
+    responses = db.query(m.StudentResponse).filter_by(submission_id=res.submission_id).all()
+    now = {r.id: response_marks(db, r)["max_marks"] for r in responses}
+    if abs(sum(now.values()) - res.max_total) < 1e-3:
+        return now
+    before = {}
+    for r in responses:
+        by_rubric = [s.max_marks for s in db.query(m.CriterionScore).filter_by(response_id=r.id)]
+        before[r.id] = min(sum(by_rubric), now[r.id]) if by_rubric else now[r.id]
+    return before if abs(sum(before.values()) - res.max_total) < 1e-3 else now
 
 
 def current_plan(db: Session, response_id) -> Optional[m.EvaluationPlan]:
