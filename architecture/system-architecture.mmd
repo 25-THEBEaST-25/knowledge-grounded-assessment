@@ -1,0 +1,152 @@
+---
+title: "SNAPTIX: Next.js pages (top), FastAPI routers and services, AI, stores"
+config:
+  layout: elk
+  theme: base
+  themeCSS: ".flowchartTitleText{font-size:38px;font-weight:bold} .edgeLabel rect,.edgeLabel .background{opacity:1 !important;fill:#fff !important} [id$=svc] .cluster-label text{transform:translateX(450px)}"
+  htmlLabels: false
+  fontFamily: Arial
+  themeVariables:
+    fontFamily: Arial
+    fontSize: "36px"
+    lineColor: "#475569"
+    textColor: "#0f172a"
+    edgeLabelBackground: "#ffffff"
+  flowchart:
+    wrappingWidth: 600
+---
+flowchart TB
+    %% Every arrow is a call, a result passed on, or a store used in the code. Check it there before adding one.
+    %% Export: see README.md in this folder.
+    P5["`**Student pages**
+        /student
+        results, progress`"]
+    P2["`**Assessments page**
+        /faculty/workflow
+        **A PERSON DECIDES**
+        1. approve material`"]
+    P3["`**Answer review page**
+        .../[id]/review/[sid]
+        **A PERSON DECIDES**
+        2. confirm the text read
+        3. marks of every answer
+        4. publish the result`"]
+    P4["`**Course plans page**
+        /faculty/course-plans
+        **A PERSON DECIDES**
+        5. outcomes, rule`"]
+    P1["`**Account pages**
+        /login, /account,
+        /admin`"]
+    P6["`**Single-answer check**
+        /faculty/evaluate`"]
+
+    R4["`**students** router
+        /students/me`"]
+    R2["`**assessments** router
+        /assessments,
+        /submissions, /responses`"]
+    R3["`**analytics** router
+        /course-plans,
+        /faculty/overview`"]
+    R1["`**accounts** router
+        /auth`"]
+    R5["`**Older tools** (routers)
+        /handwritten,
+        /evaluation, /materials`"]
+
+    subgraph svc["FastAPI services"]
+        S2["`**materials_service**
+        material, approval`"]
+        S6["`**course_plans, attainment**
+        CO attainment, progress`"]
+        S4["`**student_portal**
+        assignments, uploads`"]
+        S1["`**sessions, passwords,**
+        **invitations**`"]
+        S3["`**submission_service**
+        answer sheets, runs`"]
+    end
+    subgraph ev["Evaluation and marks of one answer"]
+        S5["`**review_service**
+        final marks, publishing`"]
+        E1["`**orchestrator**
+        fixed rules: plan`"]
+        E2["`**rag_service**
+        approved passages`"]
+        E3["`**text_evaluator**
+        reading 1`"]
+        E4["`**text_evaluator**
+        reading 2`"]
+        E5["`**consensus_judge**
+        fixed rules compare`"]
+        E6["`**assessment_engine**
+        fixed rules: AI proposal`"]
+        E7["`**No AI marks**`"]
+    end
+    OCR["`**ocr_service**
+        PaddleOCR`"]
+    FS[("`**File storage**
+        uploaded files`")]
+    PG[("`**PostgreSQL**
+        records, audit log`")]
+    QD[("`**Qdrant**
+        approved material`")]
+    GEM(["`**Google Gemini API**`"])
+
+    P2 --> R2
+    P3 --> R2
+    P4 --> R3
+    P2 --> R3
+    P5 --> R2
+    P5 --> R3
+    P5 --> R4
+    P1 --> R1
+    P1 --> R2
+    P6 --> R5
+    R2 --> S2
+    R2 --> S3
+    R2 --> S4
+    R2 --> S5
+    R3 --> S6
+    R4 --> S4
+    R1 --> S1
+    S4 --> S3
+    S6 --> S5
+    S3 --> E1
+    E1 --> E2
+    E2 --> E3
+    E2 --> E4
+    E3 --> E5
+    E4 --> E5
+    E5 -->|agree| E6
+    E5 -->|differ| E7
+    E1 -->|cannot be judged| E7
+    E6 --> S5
+    E7 --> S5
+    S2 -->|index| E2
+    S2 --> OCR
+    S3 --> OCR
+    R5 --> OCR
+    S2 --> FS
+    S3 --> FS
+    svc --> PG
+    ev --> PG
+    E2 --> QD
+    E2 -->|embeddings| GEM
+    E3 --> GEM
+    E4 --> GEM
+    R5 --> GEM
+    linkStyle default stroke-width:2.5px
+    classDef page fill:#f1f5f9,stroke:#475569,color:#0f172a
+    classDef person fill:#fde68a,stroke:#92400e,stroke-width:4px,color:#0f172a
+    classDef code fill:#ffffff,stroke:#334155,color:#0f172a
+    classDef ai fill:#ede9fe,stroke:#6d28d9,stroke-width:3px,color:#0f172a
+    classDef store fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+    class P1,P5,P6 page
+    class P2,P3,P4 person
+    class R1,R2,R3,R4,R5,S1,S2,S3,S4,S5,S6,E1,E2,E5,E6,E7 code
+    class E3,E4,GEM,OCR ai
+    class QD,PG,FS store
+    style svc fill:#f8fafc,stroke:#94a3b8
+    style ev fill:#f8fafc,stroke:#94a3b8

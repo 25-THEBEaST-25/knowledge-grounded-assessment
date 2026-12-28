@@ -63,6 +63,7 @@ Every page reads the database through the API. The prototype pages built on a sa
 | `/` | Sign in, or go to the signed-in account's portal | **Live backend** (`/auth/me`) |
 | `/faculty` | Redirects to `/faculty/workflow` | — |
 | `/faculty/workflow`, `/faculty/workflow/[id]`, `/faculty/workflow/[id]/review/[sid]` | **Live backend**: the 12-step assessment workflow |
+| `/faculty/workflow` (cards) | **Live backend** (`/faculty/overview`): assessments, answer sheets waiting for a person, published results and their average. Counted again when the page opens, when its tab is shown again and after creating an assessment; if they cannot be loaded, the rest of the page still works |
 | `/faculty/course-plans` | **Live backend**: the account's course plans, and creating one for a subject |
 | `/faculty/course-plans/[id]` | **Live backend**: one course plan: CO attainment, course outcomes, the CO of each question, the attainment rule, POs/PSOs and the matrix. Only its owner can open it |
 | `/faculty/evaluate` | Standalone `POST /handwritten/evaluate` tool (on an assessment you own) |
