@@ -391,6 +391,7 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Technical architecture and diagrams |
 | [docs/assessment-workflow.md](docs/assessment-workflow.md) | The 12-step workflow, failure handling, technical debt |
+| [docs/proposed-system.md](docs/proposed-system.md) | Proposed system: workflow, who decides what, advantages and limitations |
 | [docs/literature-survey.md](docs/literature-survey.md) | Literature survey (draft; sources to be checked by the team): related research, comparison and the gap SNAPTIX addresses |
 | [docs/existing-systems.md](docs/existing-systems.md) | Existing system analysis: how answers are marked today, comparison with SNAPTIX (draft, sources to be checked) |
 | [docs/handwriting-validation.md](docs/handwriting-validation.md) | Handwriting OCR and answer-mapping benchmark: dataset format, metrics, validation plan |

@@ -164,7 +164,15 @@ export interface StudentResult {
   questions: { subquestion: string; question_text: string; final_marks: number; max_marks: number; comment: string; criteria: { description: string; max_marks: number }[] }[];
 }
 
+/** One published result of the student's current sheet, for GET /students/me/progress. A percentage is null when there is none. */
+export interface ProgressResult {
+  assessment_id: string; assessment: string; subject: string; submitted_at: string;
+  final_total: number | null; max_total: number; percent: number | null;
+  questions: { question: string; question_text: string; final_marks: number | null; max_marks: number; percent: number | null }[];
+}
+
 export interface RosterRow { roll_no: string; name: string; on_roster: boolean; has_account: boolean; submitted: boolean; replacement?: OpenReplacement }
+
 export interface StudentAccess {
   instructions: string; questions_visible: boolean; student_uploads_open: boolean; uploads_close_at: string | null;
   /** `paused`: open uploads stopped by a change of the faculty; the deadline moves by the time lost. */
@@ -228,6 +236,8 @@ export const wf = {
     return URL.createObjectURL(await res.blob());
   },
   myResults: () => call<StudentResult[]>("/students/me/results"),
+  /** The student's own published results in date order of their answer sheets (services/attainment.py). */
+  myProgress: () => call<{ results: ProgressResult[] }>("/students/me/progress"),
   // Students: assigned assessments and their own upload (services/student_portal.py)
   myAssessments: () => call<MyAssessment[]>("/students/me/assessments"),
   myNotices: () => call<StudentNotice[]>("/students/me/notices"),
