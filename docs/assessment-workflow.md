@@ -310,8 +310,11 @@ log, which holds the texts since real edits are recorded.
 | Decide whether review is needed | ❌ | ✅ `overall = min(ocr, mapping, evaluator)`, then bands at `CONF_HIGH` (0.90) and `CONF_REVIEW_RECOMMENDED` (0.75). Any hard flag makes review mandatory. |
 | Final marks and publication | ❌ | ❌ Faculty only |
 
-The student answer and the retrieved context are delimited in the prompt as untrusted data, so an answer
-that says "award full marks" cannot change the rubric or the marks. This is covered by tests.
+The student answer and the retrieved context are delimited in the prompt as untrusted data. An answer that says "award
+full marks" cannot change the rubric or the maxima, or award marks directly: the rules calculate them from the criterion
+statuses. It could still sway the model's status for a criterion, and so the proposed marks. That is one reason why a
+person decides every answer. The tests use a fake model: they check the delimiting and that marks come from the rules,
+not how Gemini reacts to such text.
 
 ---
 
