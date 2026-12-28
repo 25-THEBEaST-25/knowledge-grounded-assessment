@@ -12,6 +12,7 @@ import {
   Upload,
 } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
+import { AssessmentTermCard } from "../../../components/AssessmentTermCard";
 import { SessionBar } from "../../../components/SessionBar";
 import { StudentsCard } from "../../../components/StudentsCard";
 import { TeamCard } from "../../../components/TeamCard";
@@ -326,6 +327,8 @@ export default function AssessmentHub({
       {detail && <TeamCard assessmentId={id} owner={detail.my_role === "owner"} canPublish={detail.can_publish} />}
       {detail && <StudentsCard assessmentId={id} owner={detail.my_role === "owner"} lock={detail.content_lock}
         answered={detail.instructions_answered} uploads={detail.student_uploads} onSaved={() => void load()} />}
+
+      {detail && <AssessmentTermCard assessmentId={id} term={detail} owner={detail.my_role === "owner"} onSaved={() => void load()} />}
 
       {detail && contentLocked && (
         <p role="note" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="content-lock">

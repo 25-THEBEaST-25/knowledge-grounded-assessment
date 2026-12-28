@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  ChartColumn,
   ClipboardList,
   GraduationCap,
   LayoutDashboard,
@@ -25,6 +26,7 @@ const NAV: Record<Role, NavItem[]> = {
   faculty: [
     { label: "Assessments", href: "/faculty/workflow", icon: ClipboardList },
     { label: "Course plans", href: "/faculty/course-plans", icon: Target },
+    { label: "Analytics", href: "/faculty/analytics", icon: ChartColumn },
     { label: "Single-answer check", href: "/faculty/evaluate", icon: ScanText },
     { label: "Account", href: "/account", icon: UserRound },
   ],

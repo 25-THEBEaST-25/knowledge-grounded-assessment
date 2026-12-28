@@ -7,10 +7,11 @@ import { useRouter } from "next/navigation";
 import { Loader2, Plus, Target } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { SessionBar } from "../../components/SessionBar";
+import { NewTermPlan } from "../../components/course-plan/NewTermPlan";
 import { Badge } from "../../components/ui/Badge";
 import { Card, CardBody, CardHeader } from "../../components/ui/Card";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { coursePlans, type PlanList, type Subject } from "../../lib/coursePlans";
+import { coursePlans, termText, type PlanList, type Subject, type Term } from "../../lib/coursePlans";
 import { counted } from "../../lib/words";
 
 /** The account's own course plans, and the subjects it could make one for. */
@@ -30,11 +31,11 @@ export default function CoursePlans() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  async function create(subject: Subject) {
+  async function create(subject: Subject, term?: Term) {
     setCreating(subject.id);
     setError("");
     try {
-      router.push(`/faculty/course-plans/${(await coursePlans.create(subject.id)).id}`);
+      router.push(`/faculty/course-plans/${(await coursePlans.create(subject.id, term)).id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "The course plan was not created.");
       setCreating("");
@@ -61,6 +62,7 @@ export default function CoursePlans() {
                         {p.subject.code} {p.subject.name}
                       </Link>
                       <span className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+                        {termText(p)}<span aria-hidden="true">·</span>
                         {counted(p.outcomes, "course outcome")}
                         <Badge variant={p.rule_set ? "live" : "review"}>{p.rule_set ? "Rule set" : "Rule not set"}</Badge>
                       </span>
@@ -77,9 +79,11 @@ export default function CoursePlans() {
             </CardBody>
           </Card>
 
+          {data.plans.length > 0 && <NewTermPlan plans={data.plans} busy={!!creating} onCreate={(subject, term) => void create(subject, term)} />}
+
           {data.subjects_without_plan.length > 0 && (
             <Card>
-              <CardHeader title="Subjects without a course plan" subtitle="Subjects in which you own an assessment. Each has one plan, for all your assessments in it." />
+              <CardHeader title="Subjects without a course plan" subtitle="Subjects in which you own an assessment. A new plan is for your assessments in it without a term; you can give it a term afterwards." />
               <CardBody>
                 <ul className="divide-y divide-slate-100">
                   {data.subjects_without_plan.map((s) => (
