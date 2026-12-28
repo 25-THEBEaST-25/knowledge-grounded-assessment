@@ -694,7 +694,7 @@ retrieval `UNAVAILABLE` at once.
 | Timeout | `GEMINI_TIMEOUT_MS` (default 60,000 ms) per request |
 | Retry | Up to `GEMINI_MAX_RETRIES` (default 2, clamped to 0–5) extra attempts with 1 s, 2 s, ... backoff, only for 429, 500, 502, 503, 504, timeouts and network errors. Permanent errors (bad key, malformed request, invalid model) are never retried. |
 | Errors | Provider failures become `GeminiUnavailableError` with a safe message; raw provider errors and stack traces are not returned to clients |
-| Output | `_extract_json` pulls the JSON object out of the response text |
+| Output | `_extract_json` pulls the JSON object out of the response text. If the answer tries to instruct the AI, the whole response must be the JSON |
 
 **Use in the workflow** (`text_evaluator.build_prompt`): the prompt contains the question, the
 approved model answer, the rubric criteria (code, description, expected concepts), the retrieved
