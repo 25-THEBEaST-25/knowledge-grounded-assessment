@@ -87,7 +87,7 @@ def test_reconfirmed_correction_is_reevaluated_without_rerunning_other_answers(e
     r = env.post(f"/submissions/{sid}/evaluate", headers=F)  # background mode, no force
     assert r.status_code == 202, r.text
 
-    assert len(calls) == 1 and CORRECTED in calls[0]  # only the corrected answer, with the corrected text
+    assert len(calls) == 2 and all(CORRECTED in c for c in calls)  # only the corrected answer, with the corrected text
     q1a = _q1a(env, sid)
     assert q1a["plan"]["status"] == "DONE" and q1a["extraction_edited"]
     view = env.get(f"/submissions/{sid}", headers=F).json()

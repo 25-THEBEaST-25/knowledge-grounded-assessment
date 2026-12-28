@@ -102,6 +102,11 @@ export interface CriterionView {
    * rationale is model-generated reasoning; source_refs name the approved passages it relied on. */
   evidence: { status: string; text: string; confidence: number; source_refs: string[]; rationale: string; quote_in_answer: boolean | null } | null;
 }
+/** One of the two separate AI readings of an answer. A criterion occurs twice if the reading contradicted itself. */
+export interface ReadingView {
+  reading: number;
+  criteria: { code: string; status: string; text: string; rationale: string; confidence: number; source_refs: string[]; quote_in_answer: boolean | null }[];
+}
 export interface ResponseView {
   id: string; subquestion: string; question_text: string; model_answer: string | null; student_text: string;
   /** No visible model answer: AI marks compare with nothing and cannot be accepted, and the result cannot be published. */
@@ -118,6 +123,10 @@ export interface ResponseView {
   changed_since_review: string[];
   /** The evaluation ran, but no AI evaluator exists for this type of answer: there are no AI marks. */
   no_evaluator: boolean;
+  /** Both AI readings of the current text; empty if it was read once or not at all. */
+  readings: ReadingView[];
+  /** The criteria on which they differ. If there are any, there are no AI marks: a person decides. */
+  readings_differ: string[];
   /** What the AI's criteria add up to, when that is more than the question's maximum. */
   ai_marks_before_limit: number | null;
   criteria: CriterionView[];
@@ -128,7 +137,7 @@ export interface ResponseView {
     model: string; prompt_version: string; prompt_sha256: string; answer_sha256: string; evaluated_at: string;
     retrieval: { status: string; refs: string[] };
   } | null;
-  history: { plan_id: string; status: string; current: boolean; at: string; model: string | null; prompt_version: string | null; errors: string[] }[];
+  history: { plan_id: string; status: string; current: boolean; at: string; model: string | null; prompt_version: string | null; readings_differ: string[]; errors: string[] }[];
 }
 /** The questions and instructions an answer sheet was uploaded for. Recorded once, never changed. */
 export interface SheetTask {

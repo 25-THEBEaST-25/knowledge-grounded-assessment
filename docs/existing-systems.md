@@ -36,8 +36,8 @@ that with SNAPTIX as it is now. SNAPTIX is described in [architecture.md](archit
 4. **Questions asked of every system.** Can it take scanned handwriting? What does the AI do, if there is any? Who
    decides the marks? What must happen before students see them? Does it report outcome attainment?
 5. **SNAPTIX** is described from its README, architecture and workflow documents and source code on 28 December 2026.
-   Work that was planned or unfinished on that day (CO attainment, a second AI reading of each answer) is not counted
-   as built.
+   This includes CO attainment and the second AI reading of each answer, which were added that day. What is only planned,
+   and PO attainment, is not counted as built.
 
 No product was installed or tested, and no accuracy was measured.
 
@@ -239,7 +239,7 @@ ND = not documented in the pages we read. It does not mean "no".
 | Graide | Yes | Learns from the marker, suggests feedback | A person confirms; module lead moderates | Moderation by the module lead | ND | [[24]][s24] [[25]][s25] |
 | Pensieve Grader* | Yes | Transcribes, makes rubrics, grades, rates its confidence | AI or person; the instructor chooses | Manual confirmation can be switched on | ND | [[26]][s26] |
 | Eklavvya* | Yes | Reads, scores and explains | AI with "human oversight" (extent ND) | Moderation | ND | [[27]][s27] [[28]][s28] |
-| **SNAPTIX** (prototype) | Yes, but accuracy on real handwriting **not measured** | Judges each rubric criterion of a *text* answer and quotes evidence; gives no marks | Fixed rules propose, **a person must decide every answer** | Every answer reviewed, then published | **Planned** | [architecture](architecture.md) |
+| **SNAPTIX** (prototype) | Yes, but accuracy on real handwriting **not measured** | Judges each rubric criterion of a *text* answer in two separate readings and quotes evidence; gives no marks | Fixed rules propose, unless the readings differ; **a person must decide every answer** | Every answer reviewed, then published | CO attainment from published results, with a rule faculty enter; PO attainment not calculated | [architecture](architecture.md) |
 
 \* Vendor claims only.
 
@@ -276,7 +276,7 @@ ND = not documented in the pages we read. It does not mean "no".
 | Unclear how the AI reached a mark | In the assessment workflow the AI returns a status and quoted evidence per criterion; fixed rules turn them into marks. The AI proposal is kept beside the person's decision | PrairieLearn also works per rubric item and explains itself. **This is not unique to SNAPTIX** |
 | AI marks from general knowledge | The AI is given the approved model answer, rubric and reference material, and cites which passages it used. If retrieval is unavailable this is shown, and only the model answer and rubric are used | PrairieLearn and Eklavvya also use a reference or model answer. Citing retrieved course notes: ND elsewhere |
 | Marks changed without a trace | Reviews are only added, never overwritten; a published result must be openly withdrawn, with a reason, before it changes | Moodle has a release step. An equivalent for withdrawing results: ND |
-| CO attainment is a separate job | **Planned, not counted as built.** Faculty would enter the target and levels themselves | IonCUDOS already offers attainment (vendor claim) |
+| CO attainment is a separate job | CO attainment is calculated from the published marks. Faculty map questions to COs and enter the target and levels themselves; without them there are no figures. PO attainment is not calculated | IonCUDOS already offers CO and PO attainment (vendor claim) |
 
 The honest summary: no single feature of SNAPTIX is clearly unique. What it contributes is the **combination**, for
 handwritten descriptive answers, of confirmed text, evidence per criterion, marks from fixed rules, and a compulsory

@@ -10,8 +10,8 @@ student until faculty have reviewed every answer and published the result.
 
 ```
 Faculty setup → material approval (+ RAG indexing) → answer-sheet upload → OCR / question mapping
-→ faculty OCR confirmation → evaluation plan → RAG retrieval → Gemini TEXT evaluator (evidence only)
-→ deterministic scoring + confidence policy → faculty review → publish → student result access
+→ faculty OCR confirmation → evaluation plan → RAG retrieval → Gemini TEXT evaluator (evidence only, two readings)
+→ consensus judge → deterministic scoring + confidence policy → faculty review → publish → student result access
 ```
 
 ---
@@ -114,7 +114,8 @@ faculty account that is a member of the assessment; the student endpoint needs t
    After a correction, only the corrected answers are re-evaluated; answers that were already evaluated are skipped.
 7. **Retrieval.** For each response, scoped approved material is retrieved from Qdrant. See [Reference retrieval](#reference-retrieval).
 8. **Gemini evaluation.** The TEXT evaluator asks Gemini for a status and quoted evidence per rubric criterion.
-   No marks are requested.
+   No marks are requested. It reads each answer twice, separately, and the consensus judge compares the readings. See
+   [Two readings and the consensus judge](#two-readings-and-the-consensus-judge).
 9. **Scoring.** `assessment_engine` converts statuses into marks; `policy` decides the confidence band and
    whether review is mandatory. The submission returns to `NEEDS_REVIEW` with AI-proposed marks.
 10. **Faculty review.** Faculty accept, modify or reject each answer. See [Faculty review](#faculty-review).
@@ -240,6 +241,43 @@ Before running, the orchestrator blocks evaluation (plan `FAILED`, no proposed m
 the rubric is missing (`RUBRIC_MISSING`), the model answer is not approved (`MODEL_ANSWER_NOT_APPROVED`), or no
 answer was found (`ANSWER_NOT_FOUND`).
 
+### Two readings and the consensus judge
+
+Four parts evaluate an answer. Only one of them is an AI model:
+
+| Part | What it is | Where |
+| --- | --- | --- |
+| Question agent | Fixed rules that classify the answer and plan the evaluators | `orchestrator.classify_response`, `create_plan` |
+| Retrieval agent | Scoped search in the approved material | `rag_service.retrieve` |
+| Semantic agent | Gemini, asked twice in two separate calls for the same answer | `text_evaluator.evaluate` |
+| Consensus judge | Fixed rules that compare the two readings | `consensus_judge` |
+
+Both readings get exactly the same texts and the same prompt, and neither is told about the other. They **agree** when
+every rubric criterion has the same status in both, after the usual validation. The confidence, the quotes and the
+reasoning are not compared.
+
+| Outcome | What happens |
+| --- | --- |
+| Both agree | One AI proposal, scored by the rules as before. For each criterion the less sure reading's evidence and confidence are used; the status, and so the marks, are the same in both |
+| They differ on any criterion, or one contradicts itself | **No AI marks**: `ai_marks` is `null`, never 0, an average or one of the two. No criterion score is stored, the AI total is `null`, the answer is flagged `READINGS_DIFFER`, and Accept is refused (422). The review page shows both readings side by side and marks the criteria that differ; a person decides with Modify or Reject. Audit: `response.readings_differ` |
+| Either reading fails | The evaluation fails as described under [Gemini failure](#gemini-failure-and-why-faculty-must-intervene): no marks, and it can be evaluated again. After a failed first reading the second is not attempted |
+| The answer, question or model answer changes during either reading | Both readings are discarded (audit `evaluation.discarded_stale`) |
+
+A disagreement is a finished evaluation: evaluating the sheet again skips it, so that nobody gets marks by trying until the
+readings agree. It is read again when its text, question or model answer changes, or with `force=true` on the API. The
+earlier disagreement then stays under **Evaluation runs**. Marks a person already decided are not changed by it.
+
+Both readings are stored as two `evaluation_results` of the one TEXT task (`raw_output.reading` 1 and 2) with their own
+`evidence` rows; the judge's finding is `evaluation_tasks.input_ref.readings_differ`.
+
+**What this does not mean.** Two readings by one model are not two independent examiners. The same model with the same
+prompt can make the same mistake twice, so agreement does not show that a judgement is right. It only finds answers on
+which the model does not agree with itself. How often that happens has not been measured. A person still decides every mark.
+
+**Cost.** Each answer needs two Gemini calls instead of one, so evaluation takes about twice as long and uses twice the
+quota. `SECOND_READING_ENABLED=false` switches the second reading off: each answer is then read once, without a judge.
+Disagreements already stored stay disagreements until the answer is evaluated again.
+
 ### When a question or model answer changes after marking
 
 AI marks are a proposal for one answer, one question text and one model answer. Each evaluation records fingerprints of
@@ -267,12 +305,16 @@ log, which holds the texts since real edits are recorded.
 | Report a confidence | ✅ (treated as a hint only) | Combines it with OCR and mapping confidence |
 | Assign marks | ❌ Never asked | ✅ SATISFIED = full; PARTIAL = half **only** if the criterion allows partial credit; otherwise 0 |
 | Enforce maxima | ❌ | ✅ Capped at criterion and subquestion maxima |
+| Compare the two readings | ❌ Never asked | ✅ `consensus_judge`: any difference means no AI marks |
 | Prevent double-awarding | ❌ | ✅ Conflicting evidence takes the lowest award; one score per criterion (unique constraint) |
 | Decide whether review is needed | ❌ | ✅ `overall = min(ocr, mapping, evaluator)`, then bands at `CONF_HIGH` (0.90) and `CONF_REVIEW_RECOMMENDED` (0.75). Any hard flag makes review mandatory. |
 | Final marks and publication | ❌ | ❌ Faculty only |
 
-The student answer and the retrieved context are delimited in the prompt as untrusted data, so an answer
-that says "award full marks" cannot change the rubric or the marks. This is covered by tests.
+The student answer and the retrieved context are delimited in the prompt as untrusted data. An answer that says "award
+full marks" cannot change the rubric or the maxima, or award marks directly: the rules calculate them from the criterion
+statuses. It could still sway the model's status for a criterion, and so the proposed marks. That is one reason why a
+person decides every answer. The tests use a fake model: they check the delimiting and that marks come from the rules,
+not how Gemini reacts to such text.
 
 ---
 
@@ -314,7 +356,7 @@ inputs were the same, and faculty decide every mark.
 - `audit_logs` records every state change, including `assessment.created`, `document.uploaded`, `subquestion.edited`,
   `subquestion.max_marks_changed`,
   `assessment.approved`, `submission.uploaded`, `submission.extracted`, `submission.failed`, `response.text_corrected`
-  (with the previous text), `submission.ocr_review_confirmed`, `plan.created`, `response.scored`, `review.accept`,
+  (with the previous text), `submission.ocr_review_confirmed`, `plan.created`, `response.scored`, `response.readings_differ`, `review.accept`,
   `review.modify`, `review.reject`, `result.published`, `result.unpublished` and `result.republished`. View them with `GET /assessments/{id}/audit`.
 
 The review page shows the page image, extracted text, each criterion with its evidence and status, the
@@ -329,7 +371,7 @@ Implemented in `review_service.record_review`:
 
 | Action | Final marks | Requirements |
 | --- | --- | --- |
-| `ACCEPT` | The AI-proposed marks | The answer's current text has been evaluated (422 before evaluation, or after a correction until it is evaluated again), against the present question and model answer |
+| `ACCEPT` | The AI-proposed marks | The answer's current text has been evaluated (422 before evaluation, or after a correction until it is evaluated again), against the present question and model answer, and its two AI readings agree |
 | `MODIFY` | `final_marks` supplied by faculty | Must differ from the AI proposal, if there is one that can be accepted; comment required |
 | `REJECT` | `final_marks` if supplied, otherwise 0 | Comment required |
 
@@ -632,6 +674,7 @@ Roster changes and setting changes are audited (`roster.added`, `roster.removed`
 | Evaluation requested while one is already running | HTTP 409; no second run is scheduled | Wait for the running evaluation to finish |
 | Qdrant or embeddings unavailable | Retrieval `UNAVAILABLE`; evaluation continues without context, and this is shown | Start Qdrant and approve again to re-index |
 | Gemini unavailable or invalid output | See next section | See next section |
+| The two AI readings of an answer differ | No AI marks, flagged `READINGS_DIFFER`, Accept refused; both readings are shown | Compare them with the sheet and decide with **Modify** or **Reject** and a comment |
 | One response fails unexpectedly | Its transaction is rolled back, logged and counted as failed; other responses continue; the submission still leaves `EVALUATING` | Evaluate again |
 | An answer's text changed while it was being evaluated (only possible if the `EVALUATING` guard was bypassed) | That answer's result is discarded, never stored; audit `evaluation.discarded_stale` | Re-confirm and evaluate again |
 | Server restarted during evaluation | At the next start, submissions left `EVALUATING` are released to `NEEDS_REVIEW` (audit `submission.evaluation_interrupted`); answers already evaluated keep their results | Evaluate again; only unfinished answers re-run |
@@ -708,8 +751,9 @@ On a separate demo database only; the full ten-step version, with accounts, is [
 | OCR + mapping | `student_responses` (text, OCR/mapping confidence, page+bbox, review reasons) |
 | Faculty OCR correction / confirmation | `student_responses.text`, `extraction_edited`; `submissions.ocr_review_confirmed`; `audit_logs` |
 | Orchestrate | `evaluation_plans`, `evaluation_tasks` |
-| Evaluate | `evaluation_results` (raw output, retrieved sources), `evidence` |
-| Score (Python engine) | `criterion_scores`, `assessment_results` |
+| Evaluate | `evaluation_results` (raw output, retrieved sources; one row per reading), `evidence` |
+| Consensus judge | `evaluation_tasks.input_ref.readings_differ` |
+| Score (Python engine) | `criterion_scores` (none if the readings differ), `assessment_results` |
 | Faculty review | `human_reviews` (append-only; AI result is never overwritten), `audit_logs` |
 | Publish | `assessment_results.published` |
 
@@ -719,7 +763,8 @@ On a separate demo database only; the full ten-step version, with accounts, is [
 
 LLM never computes marks; criterion/question maxima enforced; duplicate evidence can't double-award
 (plus a unique constraint); AI marks stay proposals until faculty review; missing rubric / uncertain mapping /
-evaluator failure each force review; evaluator failure is recorded and a retry recovers;
+evaluator failure / differing readings each force review; differing readings propose no marks
+(`test_second_reading.py`); evaluator failure is recorded and a retry recovers;
 evaluation is refused (HTTP 422) until faculty confirm the OCR text, and a text correction requires
 re-confirmation before only the corrected answers are re-evaluated (`test_ocr_correction_reevaluation.py`);
 student/document text is delimited as untrusted data.
@@ -730,6 +775,8 @@ student/document text is delimited as untrusted data.
 
 - Only the TEXT evaluator exists. MATH/CODE/VISUAL/MCQ responses are routed and labelled `NOT_IMPLEMENTED`
   (no marks simulated); they require faculty marking.
+- The two readings come from one model with one prompt. They are not independent examiners, and how often they differ, or
+  agree on a mistake, has not been measured.
 - Confidence thresholds (0.90 / 0.75 / OCR 0.80) are provisional, uncalibrated, and model confidence is only a hint.
 - Handwriting accuracy is unvalidated: no genuine handwriting sample has been tested.
 - Accounts are invite-only and codes are handed over by hand; there is no SSO or email delivery.
