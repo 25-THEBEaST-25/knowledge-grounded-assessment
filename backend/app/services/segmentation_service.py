@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Iterable, List, Optional, Sequence
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 _NUM = r"(?P<num>[0-9OoIl]{1,3})"
 # sub-question: "(a)" / "(iv)" / "(A)" anywhere after number, or a bare letter
@@ -70,6 +70,9 @@ class Segment:
 class SegmentationResult:
     segments: List[Segment] = field(default_factory=list)
     unassigned_preamble: str = ""
+    # Every accepted marker as (line index, question id), in reading order. Segments of one question are merged below;
+    # these still say where each piece starts.
+    markers: List[Tuple[int, str]] = field(default_factory=list)
 
     @property
     def question_ids(self) -> List[str]:
@@ -202,6 +205,7 @@ def segment_answers(
                 detected=True,
             )
             result.segments.append(current)
+            result.markers.append((idx, qid))
             buffers.append([rest] if rest else [])
         elif current is None:
             preamble.append(raw)
