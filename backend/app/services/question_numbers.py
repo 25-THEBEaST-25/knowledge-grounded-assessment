@@ -61,8 +61,15 @@ class Number:
         return bool(_CONTINUED.match(self.rest))
 
 
+def _squeezed(line: str) -> Tuple[str, List[int]]:
+    """The line with one space for every run of them, and where each character stands in `line`. The patterns allow spaces in
+    many places: a student's line with hundreds in a row would keep the server busy for minutes."""
+    at = [i for i, c in enumerate(line) if not (c.isspace() and i and line[i - 1].isspace())]
+    return "".join(line[i] for i in at), [*at, len(line)]
+
+
 def read(line: str) -> Optional[Number]:
-    plain = line.translate(_DEVANAGARI)  # one character for one: positions in `plain` are positions in `line`
+    plain, at = _squeezed(line.translate(_DEVANAGARI))  # one character for one: positions in `at` are positions in `line`
     for pattern in (_NAMED, _A, _MISREAD, _BARE):
         found = pattern.match(plain)
         if not found:
@@ -85,10 +92,10 @@ def read(line: str) -> Optional[Number]:
                 continue
             if not part and re.match(r"\s*[.:\-–—]\d", after):
                 continue  # 2.5 kg, 2:30 pm, 3-12-2026
-        rest_with_part = re.sub(rf"^(?:{_SEP}){{0,2}}\s*", "", line[found.end("num"):]).strip()
+        rest_with_part = re.sub(rf"^(?:{_SEP}){{0,2}}\s*", "", line[at[found.end("num")]:]).strip()
         if part and found["p1"] and not rest_with_part.startswith("("):
-            rest_with_part = line[found.start("p1") - 1:].strip()
-        return Number(int(digits), part, line[found.start("rest"):].strip(), rest_with_part, named,
+            rest_with_part = line[at[found.start("p1") - 1]:].strip()
+        return Number(int(digits), part, line[at[found.start("rest")]:].strip(), rest_with_part, named,
                       bool(not named and re.match(r"[\-–—][^\W\d_]", after)),
                       pattern is _A or (pattern is _NAMED and found["word"].lower().startswith(("ans", "उत्तर"))))
     return None

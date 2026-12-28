@@ -74,7 +74,7 @@ def normalize_question_id(raw: str, sub: Optional[str] = None) -> str:
     # If already a number/sub directly passed
     if sub is not None or stripped.isdigit():
         num = stripped.translate(_DIGIT_FIX)
-        num = str(int(num)) if num.isdigit() else num
+        num = str(int(num)) if num.isdecimal() and len(num) < 10 else num
         qid = f"Q{num}"
         if sub:
             qid += sub.lower()

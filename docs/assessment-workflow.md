@@ -210,7 +210,9 @@ embedded with Gemini (`EMBEDDING_MODEL`), and stored in Qdrant with payload meta
 
 At evaluation, the query is the subquestion text plus the student answer. The Qdrant filter requires the same
 assessment, `approved = true`, and a scope of this subquestion or `*`. **Material from another assessment can
-never be retrieved.** Up to four chunks are returned and labelled `S1`–`S4`.
+never be retrieved.** Up to four chunks are returned and labelled `S1`–`S4`. Each is then compared with the database: a passage of
+a document that is not approved, or of an earlier version of the question, its model answer or its criteria, is left out. The
+index can be behind, because an approval also goes through when the vector store fails.
 
 | `retrieval_status` | Meaning |
 | --- | --- |

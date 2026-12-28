@@ -5,7 +5,7 @@ import pytest
 from backend.app.services import policy
 from backend.app.services.answer_mapping import AnswerSheetMapper, DocumentPart
 from backend.app.services.ocr_service import OCRLine, OCRResult, build_result
-from backend.app.services.question_numbers import read
+from backend.app.services.question_numbers import decide, read
 from backend.app.services.segmentation_service import segment_answers
 
 Q123 = ["Q1", "Q2", "Q3"]
@@ -183,3 +183,30 @@ def test_no_text_is_ever_lost_or_duplicated():
             found = mapper.answers()
             everything = " ".join([mapper.above_first_number, *(a.text for a in found.values())])
             assert sorted(w for w in words if everything.count(w) == 1) == sorted(words), pages
+
+
+# ---------- hostile text ----------
+SEEDS = (" ", "\n", " \n", "\t", "Q", "Q ", "Q No ", "Ans ", "1", "1.", "1 .", "1)", "(a)", "(", "- ", "0 ", "0 . ", "...", "; ", "<", "</")
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_no_text_keeps_the_server_busy(seed):
+    """A sheet or a rubric of 200,000 characters, the most that is accepted, in under two seconds for each step. Before, 300 spaces
+    after a "Q" took four seconds, and 3,000 did not come to an end. Python cannot do anything else while it matches a pattern, so
+    this would stop the server for everyone."""
+    import time
+
+    from backend.app.services import materials_service, orchestrator, prompt_data
+    for text in (seed * (200_000 // len(seed)), seed * (200_000 // len(seed)) + "x", "Q" + seed * 50_000 + "No" + seed * 50_000 + "1"):
+        for step in (lambda: decide([text.splitlines()], ["Q1", "Q2a"]), lambda: orchestrator.classify_response(text, text),
+                     lambda: prompt_data.as_data(text), lambda: prompt_data.tries_to_instruct(text, material=True),
+                     lambda: materials_service.parse_rubric_text("Q1\n" + text)):
+            began = time.process_time()
+            step()
+            assert time.process_time() - began < 2
+
+
+def test_many_spaces_change_nothing_but_the_time():
+    wide, narrow = read("Q  \t 1   ( a )   two   words  "), read("Q 1 ( a ) two   words")
+    assert (wide.num, wide.part, wide.rest) == (narrow.num, narrow.part, narrow.rest) == (1, "a", "two   words")
+    assert read("Q" + " " * 5000 + "1. SYN").rest == "SYN"

@@ -39,6 +39,7 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | Tests ran with the developer's real keys, because a service loaded `.env` again | One loader that respects `SNAPTIX_SKIP_DOTENV` | `project_env.py` |
 | Non-ASCII `Authorization` header caused HTTP 500 | HTTP 401 | `api/access.py` |
 | Request bodies were read completely before the caller was checked | Every writing request without a staff session and its CSRF token is refused before its body is read; HTTP 413 above twice `MAX_UPLOAD_MB` (at least 2 MB) | `http_limits.py` |
+| Text made to slow down a pattern (hundreds of spaces after a "Q", long runs of digits): matching holds up the whole server | A run of spaces counts as one while question numbers are looked for; every step that reads a sheet or a rubric is tested with hostile texts of 200,000 characters | `services/question_numbers.py`, `tests/test_question_numbers.py` |
 | Small PDF declaring a huge page (a 188-byte file used about 2 GB) | Render scale reduced to stay within the OCR image limits | `services/document_worker.py` |
 | Rare image formats, where most Pillow advisories are | Only JPEG, PNG and WebP are decoded | `services/ocr_service.py` |
 | DOCX that unpacks to a huge size | Refused above 100 MB unpacked; its pictures are checked for size before they are decoded, and linked ones are never fetched | `services/docx_utils.py`, `services/document_worker.py` |

@@ -243,7 +243,7 @@ _MARKS_RE = re.compile(
 )
 
 _CRIT_MARKS = re.compile(
-    r"[\[\(]\s*(\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*[\]\)]|(\d+(?:\.\d+)?)\s*(?:marks?|m)\b|[-–:]\s*(\d+(?:\.\d+)?)\s*$",
+    r"[\[\(]\s*(\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*[\]\)]|(?<!\d)(\d+(?:\.\d+)?)\s*(?:marks?|m)\b|[-–:]\s*(\d+(?:\.\d+)?)\s*$",
     re.I,
 )
 
@@ -268,7 +268,7 @@ def parse_rubric_text(text: str) -> Dict[str, List[Dict[str, Any]]]:
         for line in seg.text.splitlines():
             clean = line.strip(" \t•*-–")
             partial = bool(re.search(r"(?i)\(partial credit\)", clean))
-            clean = re.sub(r"(?i)\s*\(partial credit\)", "", clean)
+            clean = re.sub(r"(?i)(?<!\s)\s*\(partial credit\)", "", clean)
             mt = _CRIT_MARKS.search(clean)
             if not mt or not clean:
                 continue

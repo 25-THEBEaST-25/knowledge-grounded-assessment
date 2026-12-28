@@ -121,6 +121,29 @@ def test_a_passage_of_a_document_that_is_not_approved_is_not_given_to_the_ai(env
     assert prompts and not any("advertises receiver buffer" in p for p in prompts)
 
 
+@pytest.mark.parametrize("working_again", [False, True])
+def test_a_model_answer_that_was_replaced_is_not_given_to_the_ai(env, monkeypatch, working_again):
+    """The vector store failed while the new one was approved, so the index still holds the earlier one, marked as approved."""
+    aid = setup_assessment(env)
+    with new_session() as db:
+        q1a = db.query(m.SubQuestion).filter_by(full_id="Q1a").one()
+        sq_id, earlier = str(q1a.id), q1a.model_answer.text
+    rag = rag_service.get_rag()
+    with monkeypatch.context() as broken:
+        broken.setattr(rag.client, "upsert", lambda *a, **k: (_ for _ in ()).throw(TimeoutError()))
+        r = env.patch(f"/assessments/{aid}/subquestions/{sq_id}", json={"model_answer": "Three segments: SYN, SYN-ACK, ACK. Reworded."}, headers=F)
+        assert r.status_code == 200, r.text
+        assert env.post(f"/assessments/{aid}/approve", headers=F).status_code == 200
+    assert any(earlier in p.payload["text"] for p in rag.client.scroll("t", limit=100)[0])
+    if working_again:
+        assert env.post(f"/assessments/{aid}/approve", headers=F).status_code == 200
+    prompts = []
+    monkeypatch.setattr(text_evaluator, "_default_llm", fake_llm_factory(calls=prompts))
+    run(env, submit(env, aid))
+    assert prompts and any("Reworded" in p for p in prompts) and not any(earlier in p for p in prompts)
+    assert any("[S1]" in p for p in prompts)  # what is approved and current is still given
+
+
 # ---------- the rubric is part of what a person decides from ----------
 def test_a_rubric_added_after_the_marks_were_decided_is_noticed(env):
     aid = setup_assessment(env, rubric=False)

@@ -163,25 +163,32 @@ def embed_ahead(db, assessment: m.Assessment, rag: Optional[RAG], read_text: Cal
     return replace(rag, embedder=_EmbeddedAhead(rag.embedder, [c.text for c in chunks]))
 
 
+def _question_chunks(sq: m.SubQuestion, *, approving: bool = False) -> List[ChunkRecord]:
+    """The question, its model answer and its criteria as they are now, as far as they are approved."""
+    out: List[ChunkRecord] = []
+    if not (sq.text.strip() and sq.model_answer is not None if approving else sq.approved):
+        return out
+    if sq.text:
+        out.append(ChunkRecord(f"Question {sq.full_id}: {sq.text}", "question", sq.full_id, None, "question_paper"))
+    ma = sq.model_answer
+    if ma and (approving or ma.approved):
+        for c in chunk_text(ma.text):
+            out.append(ChunkRecord(c, "model_answer", sq.full_id,
+                                   str(ma.source_document_id) if ma.source_document_id else None,
+                                   f"model_answer {sq.full_id}", ma.version))
+    if sq.rubric and (approving or sq.rubric.approved):
+        text = "; ".join(f"{c.code}: {c.description} ({c.max_marks:g})" for c in sq.rubric.criteria)
+        out.append(ChunkRecord(f"Rubric {sq.full_id}: {text}", "rubric", sq.full_id, None, f"rubric {sq.full_id}"))
+    return out
+
+
 def collect_chunks(db, assessment: m.Assessment, read_text: Callable[[m.Document], str], *,
                    approving: bool = False) -> List[ChunkRecord]:
     """Only APPROVED items become chunks. `approving`: those an approval now would approve."""
     out: List[ChunkRecord] = []
     for q in db.query(m.Question).filter_by(assessment_id=assessment.id):
         for sq in q.subquestions:
-            if not (sq.text.strip() and sq.model_answer is not None if approving else sq.approved):
-                continue
-            if sq.text:
-                out.append(ChunkRecord(f"Question {sq.full_id}: {sq.text}", "question", sq.full_id, None, "question_paper"))
-            ma = sq.model_answer
-            if ma and (approving or ma.approved):
-                for c in chunk_text(ma.text):
-                    out.append(ChunkRecord(c, "model_answer", sq.full_id,
-                                           str(ma.source_document_id) if ma.source_document_id else None,
-                                           f"model_answer {sq.full_id}", ma.version))
-            if sq.rubric and (approving or sq.rubric.approved):
-                text = "; ".join(f"{c.code}: {c.description} ({c.max_marks:g})" for c in sq.rubric.criteria)
-                out.append(ChunkRecord(f"Rubric {sq.full_id}: {text}", "rubric", sq.full_id, None, f"rubric {sq.full_id}"))
+            out += _question_chunks(sq, approving=approving)
     for doc in db.query(m.Document).filter(
         m.Document.assessment_id == assessment.id,
         m.Document.kind.in_(["reference", "notes", "lecture_notes", "pyq"]),
@@ -234,17 +241,20 @@ class Retrieval:
     detail: str = ""
 
 
-def approved_only(db, assessment_id, retrieval: Retrieval) -> Retrieval:
-    """Without passages of a document that is not approved now. The index is written just before an approval is committed: if
-    that fails, it holds text nobody approved."""
+def approved_only(db, sq: m.SubQuestion, retrieval: Retrieval) -> Retrieval:
+    """Without passages that are not approved now. The index can be behind: it is written just before an approval is committed,
+    and when the vector store or the embedding service fails, an approval goes through and the earlier passages stay. So a
+    passage of this question must read as the question, model answer or criteria do now, and one of a document must belong
+    to an approved document (whose text never changes)."""
     if not retrieval.chunks:
         return retrieval
-    approved = {str(i) for (i,) in db.query(m.Document.id).filter_by(assessment_id=assessment_id, approved=True)}
-    kept = [c for c in retrieval.chunks if c["document_id"] is None or c["document_id"] in approved]
+    approved = {str(i) for (i,) in db.query(m.Document.id).filter_by(assessment_id=sq.question.assessment_id, approved=True)}
+    current = {(c.doc_type, c.text) for c in _question_chunks(sq)}
+    kept = [c for c in retrieval.chunks
+            if (c["document_id"] in approved if c["scope"] == GLOBAL_SCOPE else (c["doc_type"], c["text"]) in current)]
     if len(kept) == len(retrieval.chunks):
         return retrieval
-    logger.warning("Assessment %s: %d indexed passages of documents that are not approved were left out.", assessment_id,
-                   len(retrieval.chunks) - len(kept))
+    logger.warning("Question %s: %d indexed passages that are not approved now were left out.", sq.id, len(retrieval.chunks) - len(kept))
     return replace(retrieval, chunks=kept, status="USED" if kept else "NO_MATCH",
                    detail="" if kept else "No approved material matched.")
 
