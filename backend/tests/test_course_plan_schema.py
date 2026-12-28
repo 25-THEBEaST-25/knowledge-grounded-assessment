@@ -62,6 +62,73 @@ def test_a_faculty_member_has_one_plan_for_a_subject(ids):
     add(m.CoursePlan(subject_id=add(m.Subject(code="OS", name="Operating Systems")), owner_user_id=ids["ada"]))
 
 
+def test_a_plan_for_each_term_and_no_term_is_one_of_them(ids):
+    """NULLs are distinct in a unique constraint, so the constraint is on term_key, which is never NULL."""
+    def plan(**term):
+        return m.CoursePlan(subject_id=ids["subject"], owner_user_id=ids["ada"], **term)
+    refused(plan(academic_year=None, semester=None))
+    add(plan(academic_year="2026-27", semester="Sem 1"))
+    add(plan(academic_year="2027-28", semester="Sem 1"))
+    add(plan(academic_year="2026-27"))
+    add(plan(semester="2026-27"))  # a semester is no year, even with the same text
+    for same in ({"academic_year": "2026-27", "semester": " sem  1"}, {"semester": "ＳＥＭ 1", "academic_year": "2026-27"}, {"academic_year": "2026-27"}):
+        refused(plan(**same))
+
+
+def test_the_term_key_follows_every_change_of_the_term(ids):
+    keys = []
+    with new_session() as db:
+        plan = db.get(m.CoursePlan, ids["ada_plan"])
+        for field, value in (("semester", "Sem 1"), ("academic_year", "Y1"), ("semester", None), ("academic_year", None)):
+            setattr(plan, field, value)
+            keys.append(plan.term_key)
+    assert keys == ["\nsem 1", "y1\nsem 1", "y1\n", ""]
+
+
+def programme(owner, name="B.E. Computer"):
+    return m.Programme(owner_user_id=owner, institution="Example College", department="Computer", name=name)
+
+
+def test_a_programme_exists_once_for_its_owner_whatever_its_case(ids):
+    add(programme(ids["ada"]))
+    refused(programme(ids["ada"], " b.e.  COMPUTER "))
+    add(programme(ids["ada"], "B.E. Electronics"))
+    add(programme(ids["ben"]))
+
+
+def test_a_plan_is_part_of_its_owners_programme_only_and_the_programme_stays_while_it_has_plans(ids):
+    adas, bens = add(programme(ids["ada"])), add(programme(ids["ben"]))
+
+    def put(value):
+        with new_session() as db:
+            db.execute(sa.update(m.CoursePlan).where(m.CoursePlan.id == ids["ada_plan"]).values(programme_id=value))
+            db.commit()
+    with pytest.raises(sa.exc.IntegrityError):
+        put(bens)
+    put(adas)
+    with new_session() as db, pytest.raises(sa.exc.IntegrityError):
+        db.execute(sa.delete(m.Programme).where(m.Programme.id == adas))
+        db.commit()
+    put(None)
+    with new_session() as db:
+        db.execute(sa.delete(m.Programme).where(m.Programme.id == adas))
+        db.commit()
+    assert count(m.Programme) == 1
+
+
+def test_the_method_is_empty_or_one_of_the_two(ids):
+    def choose(value):
+        with new_session() as db:
+            db.execute(sa.update(m.CoursePlan).where(m.CoursePlan.id == ids["ada_plan"]).values(po_method=value))
+            db.commit()
+    with new_session() as db:
+        assert db.get(m.CoursePlan, ids["ada_plan"]).po_method is None
+    for value in ("weighted_mean", "scaled_strength", None):
+        choose(value)
+    with pytest.raises(sa.exc.IntegrityError):
+        choose("average")
+
+
 def test_a_new_plan_has_no_attainment_rule(ids):
     with new_session() as db:
         plan = db.get(m.CoursePlan, ids["ada_plan"])
@@ -237,7 +304,7 @@ def rules(url) -> dict:
                "indexes": sorted((i["name"], tuple(i["column_names"])) for i in insp.get_indexes(t)),
                "foreign_keys": sorted((tuple(f["constrained_columns"]), f["referred_table"], tuple(f["referred_columns"]),
                                        f["options"].get("ondelete")) for f in insp.get_foreign_keys(t))}
-           for t in COURSE_PLAN_TABLES}
+           for t in COURSE_PLAN_TABLES | {"programmes"}}
     engine.dispose()
     return out
 

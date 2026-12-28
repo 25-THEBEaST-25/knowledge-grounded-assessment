@@ -128,7 +128,26 @@ class Subject(_Row, Base):
     name: Mapped[str] = mapped_column(String(200))
 
 
-class Assessment(_Row, Base):
+def term_key(academic_year: str | None, semester: str | None) -> str:
+    """Terms compare as roll numbers do, and without regard to repeated spaces. No term is "", so that a unique constraint
+    treats it as one value (it would let any number of NULLs through)."""
+    parts = [" ".join(roll_key(part or "").split()) for part in (academic_year, semester)]
+    return "\n".join(parts) if any(parts) else ""
+
+
+class _Term:
+    """The academic year and semester as faculty entered them (0015), both NULL until they do."""
+    academic_year: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    semester: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    term_key: Mapped[str] = mapped_column(String(200), default="", server_default="")  # set from the two
+
+    @validates("academic_year", "semester")
+    def _keep_term_key(self, field, value):
+        self.term_key = term_key(**{"academic_year": self.academic_year, "semester": self.semester, field: value})
+        return value
+
+
+class Assessment(_Term, _Row, Base):
     __tablename__ = "assessments"
     subject_id: Mapped[uuid.UUID] = fk("subjects.id", ondelete="RESTRICT", index=True)
     title: Mapped[str] = mapped_column(String(300))
@@ -375,13 +394,37 @@ class AssessmentResult(_Row, Base):
     published: Mapped[bool] = mapped_column(Boolean, default=False)  # visible to student only after faculty finalize
 
 
-class CoursePlan(_Row, Base):
-    """One faculty member's outcomes, mappings and attainment rule for one subject (0014). It belongs to a person because
+PO_METHODS = ("weighted_mean", "scaled_strength")
+
+
+class Programme(_Row, Base):
+    """A degree programme as one faculty member entered it, to see their own course plans of it together (0015)."""
+    __tablename__ = "programmes"
+    __table_args__ = (UniqueConstraint("owner_user_id", "match_key"),
+                      UniqueConstraint("id", "owner_user_id"))  # so that course_plans can refer to both together
+    owner_user_id: Mapped[uuid.UUID] = fk("users.id", ondelete="RESTRICT")
+    institution: Mapped[str] = mapped_column(String(200))
+    department: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(200))
+    match_key: Mapped[str] = mapped_column(String(640))  # set from the three, compared as terms are
+
+    @validates("institution", "department", "name")
+    def _keep_match_key(self, field, value: str) -> str:
+        parts = {f: getattr(self, f) for f in ("institution", "department", "name")} | {field: value}
+        self.match_key = "\n".join(" ".join(roll_key(p or "").split()) for p in parts.values())
+        return value
+
+
+class CoursePlan(_Term, _Row, Base):
+    """One faculty member's outcomes, mappings and attainment rule for one subject in one term (0014, 0015). It belongs to a person because
     subjects are shared by code between faculty who must not see or change each other's work. Attainment is calculated
     from it when asked for and stored nowhere."""
     __tablename__ = "course_plans"
     __table_args__ = (
-        UniqueConstraint("subject_id", "owner_user_id"),
+        UniqueConstraint("subject_id", "owner_user_id", "term_key"),
+        ForeignKeyConstraint(["programme_id", "owner_user_id"], ["programmes.id", "programmes.owner_user_id"],
+                             ondelete="RESTRICT"),  # the owner's own programme
+        CheckConstraint("po_method IN ('weighted_mean', 'scaled_strength')", name="ck_course_plans_po_method"),
         CheckConstraint(  # all or none, and in order; each IS NOT NULL is needed: a CHECK accepts NULL as an answer
             "(target_percent IS NULL AND level1_percent IS NULL AND level2_percent IS NULL AND level3_percent IS NULL) OR "
             "(target_percent IS NOT NULL AND level1_percent IS NOT NULL AND level2_percent IS NOT NULL "
@@ -396,6 +439,8 @@ class CoursePlan(_Row, Base):
     level1_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
     level2_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
     level3_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    programme_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
+    po_method: Mapped[str | None] = mapped_column(String(30), nullable=True)  # PO_METHODS; NULL until faculty choose
 
 
 class _Coded:

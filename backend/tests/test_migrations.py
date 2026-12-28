@@ -591,3 +591,68 @@ def test_0014_adds_five_empty_tables_and_the_downgrade_removes_only_them(db_url)
     assert snapshot(db_url) == before and schema(db_url) == shape
     alembic("upgrade", "0014")
     assert version(db_url) == "0014"
+
+
+# ---------- 0015: programmes, terms and the PO/PSO method ----------
+TERM = {"academic_year", "semester", "term_key"}
+NEW_IN_0015 = {"course_plans": TERM | {"programme_id", "po_method"}, "assessments": TERM}
+
+
+def _run(url: str, *statements: str) -> None:
+    engine = sa.create_engine(url)
+    with engine.begin() as c:
+        for statement in statements:
+            c.execute(sa.text(statement))
+    engine.dispose()
+
+
+def test_0015_keeps_every_existing_value_and_sets_no_term_programme_or_method(db_url):
+    alembic("upgrade", "0014")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0015")
+    assert version(db_url) == "0015"
+    after = schema(db_url)
+    assert {t: {c[0] for c in s["columns"]} - {c[0] for c in shape[t]["columns"]} for t, s in after.items() if t in shape and s != shape[t]} == NEW_IN_0015
+    keep = {t: [c[0] for c in s["columns"]] for t, s in shape.items()}
+    assert snapshot(db_url, keep) == before  # outcomes, mappings and questions too: SQLite rebuilds the plans' table
+    engine = sa.create_engine(db_url)
+    with engine.connect() as c:
+        for table, columns in NEW_IN_0015.items():
+            rows = c.execute(sa.text(f"SELECT {', '.join(sorted(columns - {'term_key'}))}, term_key FROM {table}")).all()
+            assert rows and all(tuple(r) == (None,) * (len(columns) - 1) + ("",) for r in rows)
+        assert c.execute(sa.text("SELECT COUNT(*) FROM programmes")).scalar() == 0
+        if engine.dialect.name == "sqlite":
+            assert c.execute(sa.text("PRAGMA foreign_key_check")).all() == []
+    engine.dispose()
+
+
+def test_0015_down_and_up_again_restores_the_0014_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0014")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0015")
+    _run(db_url, "UPDATE course_plans SET academic_year = 'Y1', term_key = 'y1', po_method = 'weighted_mean'",
+         "UPDATE assessments SET semester = 'S1', term_key = 's1'")
+    alembic("downgrade", "0014")
+    assert version(db_url) == "0014"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+    alembic("upgrade", "0015")
+    assert version(db_url) == "0015"
+
+
+def test_0015_downgrade_refuses_two_plans_of_one_subject_and_changes_nothing(db_url):
+    """0014 allows one plan for a subject. Which of two terms to drop is not the migration's to decide."""
+    alembic("upgrade", "0014")
+    seed(db_url)
+    alembic("upgrade", "0015")
+    engine = sa.create_engine(db_url)
+    with engine.begin() as c:
+        plan = m.CoursePlan.__table__
+        row = dict(c.execute(sa.select(plan)).mappings().first())
+        c.execute(plan.insert(), {**row, "id": uuid.uuid4(), "academic_year": "Y2", "term_key": "y2"})
+    engine.dispose()
+    before, shape = snapshot(db_url), schema(db_url)
+    with pytest.raises(RuntimeError, match="more than one course plan"):
+        alembic("downgrade", "0014")
+    assert version(db_url) == "0015" and snapshot(db_url) == before and schema(db_url) == shape
