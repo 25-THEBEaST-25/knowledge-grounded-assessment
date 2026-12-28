@@ -384,6 +384,7 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Technical architecture and diagrams |
 | [docs/assessment-workflow.md](docs/assessment-workflow.md) | The 12-step workflow, failure handling, technical debt |
+| [docs/existing-systems.md](docs/existing-systems.md) | Existing system analysis: how answers are marked today, comparison with SNAPTIX (draft, sources to be checked) |
 | [docs/handwriting-validation.md](docs/handwriting-validation.md) | Handwriting OCR and answer-mapping benchmark: dataset format, metrics, validation plan |
 | [backend/README.md](backend/README.md) | Backend setup, configuration, API, curl walkthrough, tests |
 | [frontend/README.md](frontend/README.md) | Frontend setup and route overview |
