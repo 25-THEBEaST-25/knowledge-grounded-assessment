@@ -67,6 +67,7 @@ Never commit `.env`; it is ignored by `.gitignore`. Run `chmod 600 .env` so that
 | `GEMINI_MODEL` | `gemini-3.6-flash` | Generation model; override if unavailable for your project |
 | `GEMINI_TIMEOUT_MS` | `60000` | Per-request timeout |
 | `GEMINI_MAX_RETRIES` | `2` | Extra attempts for transient 429/5xx/timeout errors only; clamped to 0–5 |
+| `SECOND_READING_ENABLED` | `true` | Assessment workflow: Gemini reads each answer twice and rules compare the readings; if they differ there are no AI marks. Twice the calls. `false`: one reading |
 | `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model for RAG |
 | `DATABASE_URL` | SQLite fallback | `postgresql+psycopg://user:pass@host:5432/db` |
 | `QDRANT_URL` | unset | Unset means retrieval is reported `UNAVAILABLE` |
@@ -187,6 +188,8 @@ All Gemini calls go through `backend/app/services/evaluation_service.py` (`googl
 - Transient errors (429, 500, 502, 503, 504, timeouts) are retried up to `GEMINI_MAX_RETRIES` times (clamped to 0–5)
   with 1 s, 2 s, ... backoff. Permanent errors (bad key, malformed request, invalid model) are never retried. Once the
   provider has failed in an evaluation run, the run's remaining answers are not sent to it ("Not attempted").
+- Each answer is read twice, so an evaluation needs two calls per answer. `SECOND_READING_ENABLED=false` returns to one. See
+  [Two readings and the consensus judge](../docs/assessment-workflow.md#two-readings-and-the-consensus-judge).
 - Raw provider errors and stack traces are never returned to clients.
 - Embeddings for RAG use the same client with `EMBEDDING_MODEL`.
 

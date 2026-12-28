@@ -147,7 +147,7 @@ def test_second_evaluate_during_a_run_is_refused_and_not_scheduled(env, monkeypa
     for r in replies[0]:
         assert r.status_code == 409, r.text
         assert "already" in r.json()["detail"].lower()
-    assert len(prompts) == 2  # one evaluator call per answer: no duplicate run
+    assert len(prompts) == 4  # two readings per answer: no duplicate run
 
 
 # ---------------------------------------------------------------- 2. correction during evaluation
@@ -266,7 +266,7 @@ def test_evaluator_timeout_releases_the_submission_and_correction_then_works(env
     assert env.post(f"/submissions/{sid}/confirm-ocr", headers=F).status_code == 200
     assert env.post(f"/submissions/{sid}/evaluate", headers=F).status_code == 202
     assert _resp(env, sid, "Q1a")["plan"]["status"] == "DONE" and _resp(env, sid, "Q1b")["plan"]["status"] == "DONE"
-    assert len(prompts) == 2 and any(CORRECTED in p for p in prompts)  # both failed answers re-ran, nothing else
+    assert len(prompts) == 4 and any(CORRECTED in p for p in prompts)  # both failed answers re-ran, nothing else
 
 
 def test_unexpected_crash_mid_run_releases_the_submission(env, monkeypatch):
@@ -326,7 +326,7 @@ def test_evaluation_interrupted_by_a_restart_is_released_at_startup(env, monkeyp
     monkeypatch.setattr(subs, "_release_evaluation", release)
     prompts = _recording_llm(monkeypatch)
     assert env.post(f"/submissions/{sid}/evaluate", headers=F).status_code == 202  # still confirmed
-    assert len(prompts) == 1 and "sliding window" in prompts[0].lower()  # only the unfinished Q1(b) re-ran
+    assert len(prompts) == 2 and all("sliding window" in p.lower() for p in prompts)  # only the unfinished Q1(b) re-ran
     assert env.patch(f"/responses/{rid}/text", json={"text": CORRECTED}, headers=F).status_code == 200
 
 
@@ -355,7 +355,7 @@ def test_correction_after_evaluation_completes_is_saved_and_reevaluated(env, mon
     prompts = _recording_llm(monkeypatch)
     assert env.post(f"/submissions/{sid}/confirm-ocr", headers=F).status_code == 200
     assert env.post(f"/submissions/{sid}/evaluate", headers=F).status_code == 202
-    assert len(prompts) == 1 and CORRECTED in prompts[0]
+    assert len(prompts) == 2 and all(CORRECTED in p for p in prompts)
     assert _resp(env, sid, "Q1a")["plan"]["status"] == "DONE"
     assert _status(sid) == "NEEDS_REVIEW"
 

@@ -54,7 +54,7 @@ flowchart LR
     subgraph Backend["FastAPI backend (backend/app)"]
         API["API routers<br/>assessments, analytics, materials,<br/>handwritten, evaluation"]
         AUTH["access.py, accounts.py<br/>account sessions, memberships"]
-        SVC["Services<br/>materials, submission, orchestrator,<br/>text_evaluator, assessment_engine,<br/>review, rag, audit"]
+        SVC["Services<br/>materials, submission, orchestrator,<br/>text_evaluator, consensus_judge,<br/>assessment_engine,<br/>review, rag, audit"]
         OCR["ocr_service<br/>PaddleOCR, lazy-loaded"]
         STO["storage.py<br/>local file adapter"]
     end
@@ -177,9 +177,10 @@ frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e
 | `pipeline_service` | Per-question OCR evidence (confidence, bounding box); also the standalone handwritten pipeline |
 | `pdf_utils` | Render PDF pages to PNG (pypdfium2) |
 | `document_sandbox`, `document_worker` | Run the PDF and DOCX parsers in a child process with time and memory limits |
-| `orchestrator` | Classify each response, persist an evaluation plan and tasks, run the TEXT evaluator, hand evidence to the engine |
+| `orchestrator` | Classify each response, persist an evaluation plan and tasks, run the TEXT evaluator (two readings), hand the evidence they agree on to the engine |
 | `rag_service` | Chunking, Gemini embeddings, Qdrant indexing and scoped retrieval |
 | `text_evaluator` | Build the Gemini prompt; validate the JSON evidence it returns |
+| `consensus_judge` | Fixed rules that compare the two readings; any difference means no AI proposal |
 | `evaluation_service` | Shared Gemini client: timeout, bounded retry, safe error mapping, JSON extraction |
 | `assessment_engine` | Deterministic marks from evidence statuses and the approved rubric |
 | `policy` | Confidence bands and review thresholds (`CONF_*`) |
@@ -210,6 +211,7 @@ flowchart TB
     RAG["rag_service"]
     TXE["text_evaluator"]
     EVS["evaluation_service<br/>Gemini client"]
+    JUD["consensus_judge"]
     ENG["assessment_engine"]
     POL["policy"]
     REV["review_service"]
@@ -231,6 +233,7 @@ flowchart TB
     ORC --> TXE
     TXE --> EVS
     RAG --> EVS
+    ORC --> JUD
     ORC --> ENG
     ORC --> POL
     ORC --> REV
@@ -455,12 +458,14 @@ flowchart TD
     E --> F{"Step 6: Faculty OCR review"}
     F -->|"correct text"| F
     F -->|"confirm"| G["Step 7: Orchestrator plan +<br/>RAG retrieval"]
-    G --> H["Step 8: Gemini TEXT evaluator<br/>returns criterion evidence"]
-    H --> I["Step 9: Deterministic rubric scoring<br/>+ confidence policy"]
+    G --> H["Step 8: Gemini TEXT evaluator<br/>reads twice, returns criterion evidence"]
+    H --> Q{"Consensus judge:<br/>do both readings agree?"}
+    Q -->|"no: no AI marks,<br/>READINGS_DIFFER flag"| J
+    Q -->|"yes"| I["Step 9: Deterministic rubric scoring<br/>+ confidence policy"]
     I --> J{"Step 10: Faculty review<br/>accept / modify / reject"}
     J --> K["Step 11: Publish result"]
     K --> L["Step 12: Student views<br/>published marks"]
-    H -.->|"Gemini fails"| X["Task FAILED, 0 proposed marks,<br/>EVALUATOR_FAILED flag"]
+    H -.->|"Gemini fails"| X["Task FAILED, no AI marks,<br/>EVALUATOR_FAILED flag"]
     X -.-> J
 ```
 
@@ -606,9 +611,21 @@ For each response, `evaluate_response`:
 4. Runs every `PENDING` task. Only the **TEXT** evaluator is implemented. `MATH`, `CODE`, `VISUAL` and
    `MCQ` tasks are recorded as `NOT_IMPLEMENTED` and add the `EVALUATOR_NOT_IMPLEMENTED` flag; no marks are
    simulated. For `MIXED` responses the TEXT task always runs for the conceptual part.
-5. Persists `evaluation_results` (raw output, retrieval status, retrieved chunk references) and one
-   `evidence` row per criterion.
-6. Calls `_finalize`: deterministic scoring, confidence assessment and the submission roll-up.
+   The TEXT evaluator is called **twice**, separately, with one and the same input; the second call does not see
+   the first result. If either call fails, the task fails and nothing of it is stored.
+5. Persists each reading as an `evaluation_results` row (raw output, retrieval status, retrieved chunk references) with one
+   `evidence` row per criterion, both under the one TEXT task.
+6. Asks the **consensus judge** (`consensus_judge.differing_criteria`, plain rules, no model) which criteria do not have the
+   same status in both readings, and records them on the task. If there are any, no criterion score is stored, so there is no AI
+   proposal anywhere (`ai_marks` and the AI total are `null`), and the answer is flagged `READINGS_DIFFER`.
+7. Calls `_finalize`: deterministic scoring, confidence assessment and the submission roll-up.
+
+In the words of the design, the question agent is step 3, the retrieval agent is `rag_service`, the semantic agent is the
+Gemini text evaluator and the consensus judge is step 6. They are ordinary functions called in order, not autonomous
+agents, and only the semantic agent is a model. **Two readings by one model are not two independent examiners**: they show
+where the model does not agree with itself, not whether it is right. `SECOND_READING_ENABLED=false` returns to one reading
+without a judge. The rules and their limits are in
+[assessment-workflow.md](assessment-workflow.md#two-readings-and-the-consensus-judge).
 
 ### 9.2 Deterministic scoring and confidence
 
@@ -738,10 +755,17 @@ sequenceDiagram
         Orc->>DB: evaluation plan and tasks
         Orc->>RAG: retrieve scoped approved chunks
         RAG-->>Orc: USED, NO_MATCH or UNAVAILABLE
-        Orc->>LLM: question, model answer, criteria, context, answer
-        LLM-->>Orc: criterion statuses and evidence
-        Orc->>Eng: score_response
-        Eng-->>Orc: marks and flags
+        loop two separate readings
+            Orc->>LLM: question, model answer, criteria, context, answer
+            LLM-->>Orc: criterion statuses and evidence
+        end
+        Note over Orc: consensus judge compares the readings (rules)
+        alt every criterion has the same status
+            Orc->>Eng: score_response
+            Eng-->>Orc: marks and flags
+        else any difference
+            Note over Orc: no AI marks, a person decides
+        end
         Orc->>DB: results, evidence, criterion scores, audit
     end
     Sub->>DB: recompute result, status NEEDS_REVIEW
@@ -778,6 +802,7 @@ Request handling conventions in `api/assessments.py`:
 | Process requested while the submission is `EVALUATING` or already `PROCESSING` | HTTP 409, checked atomically **before** anything is scheduled; nothing changes |
 | Reference document unreadable at approval | HTTP 422; nothing is approved and nothing is indexed |
 | Gemini unavailable, timed out, rate-limited, or invalid or incomplete output | Evaluation task `FAILED`; **no marks** (AI marks `null`, no criterion scores), flagged `EVALUATOR_FAILED`; Accept refused; a person evaluates again or decides with Modify/Reject; the rest of the run skips a failed provider (see [assessment-workflow.md](assessment-workflow.md#gemini-failure-and-why-faculty-must-intervene)) |
+| The two AI readings of an answer differ | Not an error: the task is `DONE`, **no marks**, flagged `READINGS_DIFFER`; Accept refused; a person decides with Modify/Reject |
 | Qdrant or embeddings unavailable | Retrieval `UNAVAILABLE`; evaluation continues without context and says so |
 | Standalone endpoints: Gemini unavailable | HTTP 503 with a safe message; other errors HTTP 500 with a generic message |
 
@@ -790,6 +815,8 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
 
 - **Only the TEXT evaluator exists** in the workflow. MATH, CODE, VISUAL and MCQ responses are routed
   and labelled `NOT_IMPLEMENTED`; faculty must mark them.
+- **Two readings, one model.** The consensus judge compares two readings by the same Gemini model; a mistake made in both
+  passes it. Nothing about its effect has been measured.
 - **Workflow evaluation is text-only.** The answer image is not sent to Gemini in the workflow.
 - **No single sign-on or email.** Accounts are invite-only and codes are handed over by hand; there is no
   college SSO or multi-factor sign-in.
