@@ -418,13 +418,17 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
         raise ReviewError(f"final_marks must be between 0 and {cap:g}")
     _hold_submission_unless_processing(db, resp.submission_id)
     refuse_if_published(db, resp.submission_id)
-    # A change of the maximum takes this row too, so the maximum read now cannot change before this commits.
+    # A running evaluation holds the answer's row, not the submission's, until its marks are committed: wait for it, so that
+    # the marks read below are the ones this review will stand beside. Taken after the submission, as a correction does.
+    db.refresh(resp, with_for_update=True)
+    # A change of the maximum takes the submission too, so the maximum read now cannot change before this commits.
     sq = db.get(m.SubQuestion, resp.subquestion_id)
     db.refresh(sq, attribute_names=["max_marks"])
     now = response_marks(db, resp)
     _refuse_other_maximum(cap, now["max_marks"])
-    if action == "ACCEPT" and now["ai_marks"] is None:  # a run that ended meanwhile proposes nothing any more
-        raise ReviewConflictError("Review not saved: this answer was evaluated again and has no AI marks to accept now. "
+    if action == "ACCEPT" and (now["ai_marks"] is None or abs(now["ai_marks"] - ai) > 1e-9):  # a run ended meanwhile
+        proposal = "has no AI marks to accept now" if now["ai_marks"] is None else f"the AI now proposes {now['ai_marks']:g} marks, not {ai:g}"
+        raise ReviewConflictError(f"Review not saved: this answer was evaluated again and {proposal}. "
                                   "Reload the page and decide the marks again.")
     review = m.HumanReview(response_id=resp.id, reviewer=str(reviewer), reviewer_user_id=audit.user_id_of(reviewer),
                            action=action, ai_marks=ai, final_marks=final, max_marks=now["max_marks"], comment=comment.strip())
