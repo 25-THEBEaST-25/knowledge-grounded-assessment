@@ -283,7 +283,8 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | POST | `/submissions/{id}/confirm-ocr` | Faculty confirms the extracted text |
 | POST | `/submissions/{id}/evaluate` | Plan, retrieve, evaluate, score (`?force=`, `?sync=`); 422 if not extracted or OCR not confirmed; 409 if already being evaluated or processed |
 | GET | `/submissions/{id}` | Full review view |
-| GET | `/submissions/{id}/page/{n}` | Answer-sheet page image |
+| GET | `/submissions/{id}/page/{n}` | Answer-sheet page image (not for Word documents) |
+| GET | `/submissions/{id}/file` | The answer sheet as it was uploaded, as a download |
 | PATCH | `/responses/{rid}/text` | Correct OCR text (resets OCR confirmation) |
 | POST | `/responses/{rid}/review` | `ACCEPT` / `MODIFY` / `REJECT` with `final_marks` and `comment`; `max_marks`, `ai_marks` and `texts_version` as shown to the reviewer: 409 if they are others now |
 | POST | `/submissions/{id}/publish` | Publish a fully reviewed result (again after an unpublish: `result.republished`). A published result is locked: changes get 409 |

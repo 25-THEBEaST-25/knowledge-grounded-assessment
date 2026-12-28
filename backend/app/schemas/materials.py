@@ -29,6 +29,7 @@ class MaterialIngestionResponse(BaseModel):
     document_type: str = "question_paper"
     rubric_criteria: Optional[Dict[str, List[RubricCriterionOut]]] = None
     sections_preview: Optional[List[str]] = None
+    problems: List[str] = Field(default_factory=list)  # what could not be read, one sentence each
     status: str = "extracted"
     filename: Optional[str] = None
     size_bytes: Optional[int] = None

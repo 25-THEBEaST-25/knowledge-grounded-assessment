@@ -124,12 +124,22 @@ export interface ReadingView {
   reading: number;
   criteria: { code: string; status: string; text: string; rationale: string; confidence: number; source_refs: string[]; quote_in_answer: boolean | null; seen: boolean; ocr_quote: string }[];
 }
+/** Where an answer was read, and how the sheet it is on was read. Sheets read by earlier versions have no `reading`. */
+export interface SheetRegions {
+  /** A page, or in a Word document a picture or typed text. */
+  regions?: { page?: number; picture?: number; typed?: boolean }[];
+  reading?: {
+    parts: { kind: "page" | "picture" | "typed"; number: number; method: "ocr" | "typed"; confidence: number | null; problems: string[] }[];
+    /** Review reasons about the whole sheet, and about this answer only. An evaluation replaces review_reasons, not these. */
+    flags: string[]; answer_flags?: string[];
+  };
+}
 export interface ResponseView {
   id: string; subquestion: string; question_text: string; model_answer: string | null; student_text: string;
   /** No visible model answer: AI marks compare with nothing and cannot be accepted, and the result cannot be published. */
   model_answer_empty: boolean;
   detected: boolean; extraction_edited: boolean; needs_review: boolean; review_reasons: string[];
-  region_ref: { regions?: { page: number; bbox: number[] }[] };
+  region_ref: SheetRegions;
   ocr_confidence: number; mapping_confidence: number; evaluator_confidence: number; overall_confidence: number;
   confidence_band: string; accepted_failed_evaluation: boolean; ai_marks: number | null; max_marks: number; final_marks: number | null; reviewed: boolean;
   /** The latest review no longer counts: the question's maximum changed after it. Its own maximum is null if unknown. */
@@ -230,11 +240,11 @@ export const wf = {
   get: (id: string) => call<AssessmentDetail>(`/assessments/${id}`),
   upload: (id: string, kind: string, file: File) => {
     const f = new FormData(); f.append("kind", kind); f.append("file", file);
-    return call<{ duplicate: boolean; items: number }>(`/assessments/${id}/documents`, { method: "POST", body: f });
+    return call<{ duplicate: boolean; items: number; problems?: string[] }>(`/assessments/${id}/documents`, { method: "POST", body: f });
   },
   editItem: (id: string, sq: string, b: { text?: string; max_marks?: number; marks_reason?: string; model_answer?: string; criteria?: Criterion[] }) =>
     call(`/assessments/${id}/subquestions/${sq}`, { ...json(b), method: "PATCH" }),
-  approve: (id: string) => call<{ approved_items: number; issues: { full_id: string; issues: string[]; note?: string }[]; rag: { status: string; chunks: number; detail?: string } }>(`/assessments/${id}/approve`, { method: "POST" }),
+  approve: (id: string) => call<{ approved_items: number; issues: { full_id: string; issues: string[]; note?: string }[]; rag: { status: string; chunks: number; detail?: string }; not_read?: { filename: string; problems: string[] }[] }>(`/assessments/${id}/approve`, { method: "POST" }),
   submit: (id: string, roll: string, name: string, file: File, answersCurrentQuestions = false) => {
     const f = new FormData(); f.append("roll_no", roll); f.append("student_name", name); f.append("file", file);
     if (answersCurrentQuestions) f.append("answers_current_questions", "true");
@@ -257,6 +267,12 @@ export const wf = {
   pageUrl: async (sid: string, page: number): Promise<string> => {
     const res = await authedFetch(`/submissions/${sid}/page/${page}`);
     if (!res.ok) throw new WorkflowError(res.status, "Could not load the answer-sheet page.");
+    return URL.createObjectURL(await res.blob());
+  },
+  /** The answer sheet as it was uploaded. */
+  originalUrl: async (sid: string): Promise<string> => {
+    const res = await authedFetch(`/submissions/${sid}/file`);
+    if (!res.ok) throw new WorkflowError(res.status, "Could not download the original answer sheet.");
     return URL.createObjectURL(await res.blob());
   },
   myResults: () => call<StudentResult[]>("/students/me/results"),

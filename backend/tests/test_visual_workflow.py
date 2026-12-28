@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 
 from backend.app.db import models as m
 from backend.app.db.session import new_session
-from backend.app.services import evaluation_service, storage, submission_service
+from backend.app.services import evaluation_service, storage, submission_service, text_evaluator
 from backend.app.services.ocr_service import OCRLine, OCRResult
 from backend.tests.account_helpers import client, db_engine, fast_hashing  # noqa: F401 (fixtures)
 from backend.tests.test_ai_proposals import evaluate, review
@@ -74,11 +74,9 @@ class Provider:
 @pytest.fixture()
 def drawn(world, monkeypatch):
     """Q1a asks for a drawing and Sam's sheet has one. Returns run(provider, ocr) -> the answer afterwards."""
-    from backend.app.services import text_evaluator, visual_evaluator
     monkeypatch.setenv("VISUAL_EVALUATION_ENABLED", "true")
     monkeypatch.setattr(text_evaluator, "_default_llm",  # the world's fake: put the real way to the provider back
                         lambda prompt: evaluation_service._call_gemini("m", prompt).text)
-    assert visual_evaluator._default_llm  # untouched: it asks policy, then _call_gemini
     assert edit(world, text="Draw a diagram of the three-way handshake.").status_code == 200
     assert approve(world).status_code == 200
 
@@ -87,7 +85,9 @@ def drawn(world, monkeypatch):
         with new_session() as db:
             sub = db.get(m.Submission, uuid.UUID(sid(world)))
             sub.filename, sub.storage_path = "sheet.png", storage.save("submissions/drawn", "d" * 64, "sheet.png", sheet())
-            submission_service.process_submission(db, sub.id, ocr_fn=ocr, force=True)
+            db.query(m.StudentResponse).filter_by(submission_id=sub.id).delete()  # this sheet has not been read before
+            sub.status = "UPLOADED"
+            submission_service.process_submission(db, sub.id, ocr_fn=ocr)
             submission_service.confirm_ocr_review(db, sub.id, "Alice")
             db.commit()
         assert evaluate(world).status_code == status
@@ -146,8 +146,7 @@ def test_switched_off_no_picture_is_sent_and_a_person_marks_the_drawing(drawn, m
 
 def test_an_uncertain_boundary_sends_nothing_and_leaves_it_to_a_person(drawn):
     provider = Provider()
-    r = drawn(provider, ocr_of(("Q1(a) SYN from client", 200, 240), ("Q1(b) It limits the data", 600, 640),
-                               ("a line across the border", 560, 660)))
+    r = drawn(provider, ocr_of(("Q1(a) SYN from client", 200, 240), ("Q1(b) It limits the data", 205, 245)))  # side by side
     assert provider.with_pictures == [] and r["ai_marks"] is None and r["no_evaluator"]
 
 

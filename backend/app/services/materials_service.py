@@ -4,7 +4,6 @@ import hashlib
 import logging
 import os
 import re
-import threading
 import uuid
 from typing import Dict, List, Optional
 
@@ -15,7 +14,7 @@ from backend.app.db import models as m
 from backend.app.services import audit, content_lock, rag_service, replacements, review_service, storage, upload_pause
 from backend.app.services.document_sandbox import DocumentTooComplexError
 from backend.app.services.ingestion_service import (
-    UnsupportedDocumentError, _extract_marks, _extension, extract_text_from_document,
+    ExtractedText, UnsupportedDocumentError, _extract_marks, _extension, extract_text_from_document, read_scans,
 )
 from backend.app.services.segmentation_service import segment_answers
 from backend.app.services.visible_text import has_visible_text
@@ -49,29 +48,23 @@ def split_qid(full: str) -> tuple[str, str]:
     return (mt.group(1), mt.group(2)) if mt else (full, "")
 
 
-# Scanned material is read one file at a time, whatever its assessment: PaddleOCR gives no promise about parallel use.
-# Nobody waits here with a database lock: uploads and approvals read their files before they take the assessment row.
-_scan_lock = threading.Lock()
-
-
 def extract_material_text(filename: str, content: bytes) -> str:
-    """Text-layer extraction first; OCR fallback for scanned PDFs."""
+    """Text-layer extraction first; OCR fallback for scanned PDFs. ExtractedText.problems says what was not read."""
     try:
         return extract_text_from_document(filename, content)
     except UnsupportedDocumentError as exc:
         if _extension(filename) != ".pdf" or isinstance(exc.__cause__, DocumentTooComplexError):
             raise
-    from backend.app.services.ocr_service import extract_text
     from backend.app.services.pdf_utils import render_pdf_pages
     try:
         pages = render_pdf_pages(content)
     except ValueError as exc:
         raise UnsupportedDocumentError(str(exc)) from exc
-    with _scan_lock:
-        text = "\n".join(extract_text(p).text for p in pages)
+    texts, problems = read_scans(dict(enumerate(pages, start=1)), "Page")
+    text = "\n".join(texts.values())
     if not text.strip():
         raise UnsupportedDocumentError("No text found, even with OCR.")
-    return text
+    return ExtractedText.of(text, problems)
 
 
 def parse_rubric_text(text: str) -> Dict[str, List[Dict]]:
@@ -179,6 +172,7 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
         text = extract_material_text(filename, content)
     except UnsupportedDocumentError as exc:
         raise MaterialError(str(exc)) from exc
+    problems = list(getattr(text, "problems", ()))
 
     if kind in ("question_paper", "pyq"):
         review_service.hold_submissions(db, assessment.id)  # always before the assessment row, as when publishing
@@ -229,10 +223,11 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
     assessment.status = "DRAFT"  # any new material needs (re-)approval
     changes = {sq.full_id: _changes(before, _content(sq)) for sq, before in reversed(touched)}  # a repeated one: its first
     audit.log(db, actor, "document.uploaded", "document", doc.id,
-              {"kind": kind, "filename": filename, "items": items, "changes": {k: v for k, v in changes.items() if v}})
+              {"kind": kind, "filename": filename, "items": items, "changes": {k: v for k, v in changes.items() if v},
+               **({"problems": problems} if problems else {})})
     db.flush()
     storage.save(f"assessments/{assessment.id}", sha, filename, content)  # last: a refusal above leaves no file
-    return {"document_id": str(doc.id), "duplicate": False, "items": items}
+    return {"document_id": str(doc.id), "duplicate": False, "items": items, "problems": problems}
 
 
 def _paper_marks(db: Session, assessment_id, text: str) -> Dict[str, float]:
@@ -399,9 +394,13 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
     # Read every reference document BEFORE changing anything: a failure must approve nothing (the caller
     # never commits) and must not leave entries in the non-transactional in-memory knowledge repository.
     ref_texts: Dict[uuid.UUID, str] = {}
+    not_read: List[tuple] = []
     for d in db.query(m.Document).filter(m.Document.assessment_id == assessment.id, m.Document.kind.in_(REFERENCE_KINDS)):
         try:
             ref_texts[d.id] = extract_material_text(d.filename, storage.read(d.storage_path))
+            problems = list(getattr(ref_texts[d.id], "problems", ()))
+            if problems:  # it is indexed without these parts, so the approver is told again
+                not_read.append((d.filename, problems))
         except Exception as exc:
             logger.exception("Could not read reference document %s for approval", d.id)
             raise MaterialError(
@@ -492,5 +491,6 @@ def approve_assessment(db: Session, assessment: m.Assessment, actor: str) -> Dic
     for d in db.query(m.Document).filter_by(assessment_id=assessment.id):
         d.index_status = index["status"]
     audit.log(db, actor, "assessment.approved", "assessment", assessment.id,
-              {"approved": approved, "rag": index["status"], **content_lock.shown_now(db, assessment)})
-    return {"approved_items": approved, "issues": blocked, "rag": index}
+              {"approved": approved, "rag": index["status"], **({"not_read": dict(not_read)} if not_read else {}), **content_lock.shown_now(db, assessment)})
+    unread = [{"filename": name, "problems": problems} for name, problems in not_read]
+    return {"approved_items": approved, "issues": blocked, "rag": index, **({"not_read": unread} if unread else {})}

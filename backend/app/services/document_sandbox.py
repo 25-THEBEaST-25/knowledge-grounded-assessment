@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import List
 
 logger = logging.getLogger(__name__)
 
@@ -44,3 +45,13 @@ def run(operation: str, content: bytes, *args, timeout: int) -> bytes:
     if done.returncode == 1:  # an ordinary Python exception: the file is damaged
         raise ValueError("Could not read this document.")
     raise DocumentTooComplexError("This document is too complex to process.")  # memory limit or parser crash
+
+
+def frames(output: bytes) -> List[bytes]:
+    """The worker's output for `pdf-pages` and `docx-parts`, taken apart."""
+    found, at = [], 0
+    while at < len(output):
+        end = at + 8 + int.from_bytes(output[at:at + 8], "big")
+        found.append(output[at + 8:end])
+        at = end
+    return found
