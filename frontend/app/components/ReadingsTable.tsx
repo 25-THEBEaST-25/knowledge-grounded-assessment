@@ -3,7 +3,7 @@ import type { CriterionView, ReadingView } from "../lib/workflowApi";
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
-export const statusVariant = (s: string) =>
+const statusVariant = (s: string) =>
   s === "SATISFIED"
     ? "live"
     : s === "PARTIAL"
@@ -11,6 +11,41 @@ export const statusVariant = (s: string) =>
       : s === "UNCERTAIN"
         ? "neutral"
         : "danger";
+
+const label = "mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500";
+
+/** What one reading says about one criterion: status, the student's words, the model's reasoning and its sources, which must
+ * not be confused. `testId`: the criterion's code, where the page shows it once. */
+export function JudgedEvidence({ evidence: e, testId }: { evidence: Omit<ReadingView["criteria"][number], "code">; testId?: string }) {
+  const id = (what: string) => testId && `${what}-${testId}`;
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={statusVariant(e.status)}>{e.status}</Badge>
+        <span className="font-medium text-slate-800">{pct(e.confidence)} confidence</span>
+      </div>
+      <p className={label}>Student&apos;s words, as quoted by the AI</p>
+      {e.text ? (
+        <blockquote className="mt-1 whitespace-pre-wrap border-l-2 border-slate-300 pl-2 text-sm leading-6 text-slate-950" data-testid={id("quote")}>{e.text}</blockquote>
+      ) : (
+        <p className="mt-1 text-sm text-slate-600">None quoted.</p>
+      )}
+      {e.quote_in_answer === false && (
+        <p className="mt-1" data-testid={id("quote-check")}><Badge variant="danger">Not found in the answer: check it against the sheet</Badge></p>
+      )}
+      {e.quote_in_answer === true && <p className="mt-1 text-xs text-emerald-700" data-testid={id("quote-check")}>Found in the answer text</p>}
+      {e.rationale && (
+        <>
+          <p className={label}>AI reasoning (generated, not evidence)</p>
+          <p className="mt-1 text-sm italic leading-6 text-slate-700" data-testid={id("rationale")}>{e.rationale}</p>
+        </>
+      )}
+      {e.source_refs.length > 0 && (
+        <p className="mt-2 break-words text-xs leading-5 text-slate-800"><strong>Approved sources it relied on:</strong> {e.source_refs.join(", ")}</p>
+      )}
+    </>
+  );
+}
 
 /** The two separate AI readings of one answer side by side, one row per rubric criterion. It shows no marks: where the
  * readings differ nobody has proposed any, and a person decides. */
@@ -39,25 +74,7 @@ export function ReadingsTable({ criteria, readings, differ }: { criteria: Criter
                 {readings.map((x) => (
                   <td key={x.reading} className="min-w-40 py-3 pr-3 leading-6 text-slate-900">
                     {x.criteria.filter((e) => e.code === c.code).map((e, i) => (
-                      <div key={i} className="mb-2">
-                        <Badge variant={statusVariant(e.status)}>{e.status}</Badge>{" "}
-                        <span className="text-xs text-slate-800">{pct(e.confidence)} confidence</span>
-                        {e.text ? (
-                          <blockquote className="mt-1 whitespace-pre-wrap border-l-2 border-slate-300 pl-2 text-slate-950">{e.text}</blockquote>
-                        ) : (
-                          <p className="mt-1 text-slate-600">No words quoted.</p>
-                        )}
-                        {e.quote_in_answer === false && (
-                          <p className="mt-1"><Badge variant="danger">Not found in the answer: check it against the sheet</Badge></p>
-                        )}
-                        {e.rationale && (
-                          <p className="mt-1 text-slate-700">
-                            <span className="text-xs font-semibold">AI reasoning (generated, not evidence):</span>{" "}
-                            <span className="italic">{e.rationale}</span>
-                          </p>
-                        )}
-                        {e.source_refs.length > 0 && <p className="mt-1 text-xs text-slate-800">Approved sources: {e.source_refs.join(", ")}</p>}
-                      </div>
+                      <div key={i} className="mb-3"><JudgedEvidence evidence={e} /></div>
                     ))}
                   </td>
                 ))}
