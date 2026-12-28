@@ -778,7 +778,10 @@ export default function ReviewPage({
       return;
     }
 
-    setMsg(`${confirm ? "OCR confirmed. " : ""}Evaluation is running…`);
+    const running = `${confirm ? "OCR confirmed. " : ""}Evaluation is running…`;
+    setMsg(running);
+    // Marks show before the run has ended, so a person may have reviewed or even published by then: that message stays.
+    const sayAtTheEnd = (text: string) => setMsg((shown) => (shown === running ? text : shown));
     // Evaluation runs in the background. The server set EVALUATING before it accepted the request, so any other
     // status means the run has ended.
     let latest: SubmissionView | null = null;
@@ -796,7 +799,7 @@ export default function ReviewPage({
     }
 
     if (!latest) {
-      setMsg(""); // still running: the page keeps following it
+      sayAtTheEnd(""); // still running: the page keeps following it
     } else {
       const differing = latest.responses.filter((r) => r.readings_differ.length > 0);
       const failed = latest.responses.filter((r) => !hasProposal(r) && r.readings_differ.length === 0);
@@ -804,7 +807,7 @@ export default function ReviewPage({
         ? `The two AI readings differ for ${differing.map((r) => r.subquestion).join(", ")}: compare them and decide those marks yourself.`
         : "";
       if (failed.length) {
-        setMsg(toDecide);
+        sayAtTheEnd(toDecide);
         setAlertMsg(
           `Evaluation finished, but ${failed.length} answer(s) could not be evaluated automatically ` +
           `(${failed.map((r) => r.subquestion).join(", ")}). Check each answer's evaluation plan below for the ` +
@@ -812,7 +815,7 @@ export default function ReviewPage({
           "or Reject and a comment. Results cannot be published until every answer is resolved."
         );
       } else {
-        setMsg(`Re-evaluation complete. Review the updated proposed marks.${toDecide && ` ${toDecide}`}`);
+        sayAtTheEnd(`Re-evaluation complete. Review the updated proposed marks.${toDecide && ` ${toDecide}`}`);
       }
     }
     setConfirming(false);

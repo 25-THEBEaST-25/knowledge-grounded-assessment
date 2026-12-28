@@ -202,3 +202,32 @@ test("a failed publish is shown as an error and can be repeated", async ({ page,
   await expect(page.getByText(/· PUBLISHED/)).toBeVisible();
   await expect(alerts(page)).toHaveCount(0);
 });
+
+test("what a person did while the page still followed the run stays on the page when the run ends", async ({ page, request }) => {
+  await signInFaculty(page, "Dr. Quick");
+  const { id } = await approvedAssessment(request);
+  const sid = await extractedSubmission(request, id, unique("R"));
+  // Marks show as soon as an answer is evaluated: here the page learns only later that the whole run has ended.
+  let ended = false;
+  await page.route(`**/submissions/${sid}`, async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    await route.fulfill({ response, json: ended || !view.responses[1].ai_marks ? view : { ...view, status: "EVALUATING" } });
+  });
+  await page.goto(reviewUrl(id, sid));
+  await page.getByRole("button", { name: "Confirm OCR & evaluate" }).click();
+  await page.getByRole("button", { name: "Accept AI marks" }).click();
+  await expect(page.getByText("Faculty-reviewed final marks: 4/4")).toBeVisible();
+  await page.getByRole("button", { name: /^Q1b/ }).click();
+  await page.getByRole("button", { name: "Accept AI marks" }).click();
+  await expect(page.getByText("Faculty-reviewed final marks: 2/2")).toBeVisible();
+  await page.getByRole("button", { name: "Publish final marks" }).click();
+  const published = page.getByText("Published: the student can now see final marks.");
+  await expect(published).toBeVisible();
+
+  ended = true;
+  await page.waitForResponse((r) => r.url().endsWith(`/submissions/${sid}`)); // the page's next look
+  await page.waitForTimeout(500);
+  await expect(published).toBeVisible();
+  await expect(page.getByText(/Re-evaluation complete/)).toHaveCount(0);
+});
