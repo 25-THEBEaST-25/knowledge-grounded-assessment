@@ -4,6 +4,7 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 from backend.app.schemas.evaluation import EvaluationResponse
+from backend.app.schemas.request_body import RequestBody
 
 
 class OCRLineOut(BaseModel):
@@ -19,7 +20,7 @@ class OCRResponse(BaseModel):
     engine: str
 
 
-class SegmentRequest(BaseModel):
+class SegmentRequest(RequestBody):
     text: str
     expected_question_ids: Optional[List[str]] = None
     assessment_id: Optional[str] = Field(

@@ -7,7 +7,7 @@ from typing import List, Optional
 from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from backend.app.api import access, accounts
 from backend.app.api.access import GRADE, MANAGE, PUBLISH, VIEW, Caller
 from backend.app.db import models as m
 from backend.app.db.session import get_db, new_session
+from backend.app.schemas.request_body import RequestBody
 from backend.app.services import materials_service as mat
 from backend.app.services import audit, content_lock, document_sandbox, instructions, read_models, replacements, review_service, storage, submission_service as subs, upload_pause
 from backend.app.services import student_notices as notices
@@ -74,20 +75,20 @@ def _wrap(fn, *a, **kw):
         raise HTTPException(422, str(exc))
 
 
-class AssessmentIn(BaseModel):
+class AssessmentIn(RequestBody):
     subject_code: str = Field(min_length=1, max_length=50)
     subject_name: str = Field(min_length=1, max_length=200)
     title: str = Field(min_length=1, max_length=300)
 
 
-class CriterionIn(BaseModel):
+class CriterionIn(RequestBody):
     code: Optional[str] = Field(default=None, max_length=20)
     description: str = Field(min_length=3)
     max_marks: float = Field(gt=0, allow_inf_nan=False)
     partial_credit: bool = False
 
 
-class SubQuestionPatch(BaseModel):
+class SubQuestionPatch(RequestBody):
     text: Optional[str] = None
     max_marks: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     # Needed when max_marks changes on a question whose answers are already marked.
@@ -96,11 +97,11 @@ class SubQuestionPatch(BaseModel):
     criteria: Optional[List[CriterionIn]] = None
 
 
-class TextPatch(BaseModel):
+class TextPatch(RequestBody):
     text: str
 
 
-class ReviewIn(BaseModel):
+class ReviewIn(RequestBody):
     action: str
     final_marks: Optional[float] = None
     comment: str = ""
@@ -363,8 +364,9 @@ def publish(submission_id: str, db: Session = Depends(get_db), who: Caller = Dep
     return {"published": True}
 
 
-class UnpublishIn(BaseModel):
-    reason: str = Field(min_length=1, max_length=review_service.UNPUBLISH_REASON_MAX)
+class UnpublishIn(RequestBody):
+    reason: str = Field(min_length=1, max_length=review_service.UNPUBLISH_REASON_MAX)  # internal: the audit log
+    message: str  # the student reads it
 
 
 @router.post("/submissions/{submission_id}/unpublish")
@@ -391,7 +393,7 @@ def get_audit(assessment_id: str, limit: int = Query(200, le=1000), db: Session 
 
 
 # ---------- members ----------
-class MemberIn(BaseModel):
+class MemberIn(RequestBody):
     email: str = Field(min_length=3, max_length=320)
     role: str = Field(pattern="^(owner|grader)$")
     can_publish: bool = False
@@ -413,16 +415,16 @@ def _for_members(db: Session, who: Caller, assessment_id: str, action: str) -> m
 
 
 # ---------- students: roster and what they see (services/student_portal.py) ----------
-class RosterEntry(BaseModel):
+class RosterEntry(RequestBody):
     roll_no: str = Field(min_length=1, max_length=50)
     name: str = Field(default="", max_length=200)
 
 
-class RosterIn(BaseModel):
+class RosterIn(RequestBody):
     students: List[RosterEntry] = Field(min_length=1, max_length=portal.ROSTER_BATCH_LIMIT)
 
 
-class StudentAccessIn(BaseModel):
+class StudentAccessIn(RequestBody):
     instructions: Optional[str] = Field(default=None, max_length=portal.INSTRUCTIONS_LIMIT)
     questions_visible: Optional[bool] = None
     student_uploads_open: Optional[bool] = None
@@ -437,7 +439,7 @@ class StudentAccessIn(BaseModel):
         return value
 
 
-class RemovalIn(BaseModel):
+class RemovalIn(RequestBody):
     reason: str = ""  # the student reads it
 
 
@@ -492,7 +494,7 @@ def set_student_access(assessment_id: str, body: StudentAccessIn, db: Session = 
     return out
 
 
-class InstructionCorrectionIn(BaseModel):
+class InstructionCorrectionIn(RequestBody):
     instructions: str = Field(max_length=portal.INSTRUCTIONS_LIMIT)
     reason: str = ""  # students read it
     # Required, so that the owner decides: may students who have answered send a new sheet, and until when? null: no.
@@ -515,13 +517,13 @@ def correct_instructions(assessment_id: str, body: InstructionCorrectionIn, db: 
     return {"versions": instructions.history(db, a), "replacements": out}
 
 
-class ReplacementIn(BaseModel):
+class ReplacementIn(RequestBody):
     reason: str = ""  # the student reads it
     closes_at: datetime
     requested: bool = False  # faculty ask for a new sheet, rather than allow one
 
 
-class ReplacementWithdrawalIn(BaseModel):
+class ReplacementWithdrawalIn(RequestBody):
     reason: str = ""
 
 

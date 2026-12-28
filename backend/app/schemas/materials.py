@@ -2,6 +2,8 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
+from backend.app.schemas.request_body import RequestBody
+
 
 class IngestedQuestionOut(BaseModel):
     question_id: str
@@ -32,7 +34,7 @@ class MaterialIngestionResponse(BaseModel):
     size_bytes: Optional[int] = None
 
 
-class MaterialApprovalRequest(BaseModel):
+class MaterialApprovalRequest(RequestBody):
     assessment_id: str
     document_type: str = Field(description='"question_paper", "model_answer", "rubric", "notes", "lecture_notes", "reference", or "pyq"')
     filename: str
