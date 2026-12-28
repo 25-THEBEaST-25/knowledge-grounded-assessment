@@ -12,7 +12,7 @@ import { StudentNotices } from "../../../components/StudentNotices";
 import { wf, type MyAssessment, type StudentNotice } from "../../../lib/workflowApi";
 import { pauseText, uploadsLabel } from "../../../lib/studentUploads";
 
-const ACCEPT = ".pdf,.png,.jpg,.jpeg";
+const ACCEPT = ".pdf,.docx,.png,.jpg,.jpeg";
 
 /** One assigned assessment: instructions, the questions when the owner shows them, and the student's own upload. */
 export default function StudentAssessment({ params }: { params: Promise<{ id: string }> }) {
@@ -95,7 +95,7 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
                   <form onSubmit={submit} className="space-y-3">
                     {a.replacement && <p className="text-sm text-slate-700" data-testid="replacement">
                       This sheet will count <b>instead of</b> your earlier one, which is kept. If you send none, the earlier one counts.</p>}
-                    <label className="block text-sm text-slate-700">PDF, PNG or JPEG. You can upload once.
+                    <label className="block text-sm text-slate-700">PDF, Word (.docx), PNG or JPEG. You can upload once.
                       <input aria-label="Answer sheet file" className="mt-2 block w-full text-sm" type="file" accept={ACCEPT} required
                         onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={busy} />
                     </label>

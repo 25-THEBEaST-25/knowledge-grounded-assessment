@@ -48,7 +48,7 @@ function chunk(type: string, data: Buffer): Buffer {
 
 /** A valid blank PNG telling the fake OCR engine what to "read", and how many times to fail first. */
 export function answerSheet(lines: string[], { confidence = 0.95, failures = 0 } = {}) {
-  const [width, height] = [80, 60];
+  const [width, height] = [800, 600]; // large enough not to be flagged as too small
   const header = Buffer.from([0, 0, 0, width, 0, 0, 0, height, 8, 0, 0, 0, 0]); // 8-bit greyscale
   const script = JSON.stringify({ id: unique("sheet"), lines, confidence, failures });
   return {

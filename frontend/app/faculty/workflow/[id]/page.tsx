@@ -412,7 +412,8 @@ export default function AssessmentHub({
                         setMsg(
                           result.duplicate
                             ? "Duplicate file ignored."
-                            : `Parsed ${result.items} item(s) from ${file.name}.`
+                            : [`Parsed ${result.items} item(s) from ${file.name}.`, ...(result.problems?.length
+                              ? ["Check the document:", ...result.problems] : [])].join(" ")
                         );
                       });
                     }
@@ -475,7 +476,7 @@ export default function AssessmentHub({
                         )
                         .join("; ")}`
                       : ""
-                    }`
+                    }${(result.not_read ?? []).map((d) => ` ${d.filename}: ${d.problems.join(" ")}`).join("")}`
                   );
                 })
               }
@@ -562,7 +563,7 @@ export default function AssessmentHub({
                 Choose answer sheet
                 <input
                   type="file"
-                  accept=".pdf,.png,.jpg,.jpeg"
+                  accept=".pdf,.docx,.png,.jpg,.jpeg"
                   className="sr-only"
                   disabled={!sheetReady}
                   onChange={(e) => {
