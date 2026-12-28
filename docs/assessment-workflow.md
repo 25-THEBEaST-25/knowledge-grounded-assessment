@@ -101,7 +101,7 @@ faculty account that is a member of the assessment; the student endpoint needs t
    approved. If one cannot be read, nothing is approved. The embedding service, which can take a minute, is asked before
    anything is locked, so uploads and reviews do not wait for it. Approved material is then indexed into Qdrant and
    the assessment becomes `MATERIALS_APPROVED`.
-4. **Answer-sheet upload.** Allowed only after approval. PDF, PNG and JPEG are accepted; the file's content
+4. **Answer-sheet upload.** Allowed only after approval. PDF, Word (`.docx`), PNG and JPEG are accepted ([what is read](multimodal-ingestion.md)); the file's content
    must match its extension (magic bytes), and the size must be under `MAX_UPLOAD_MB`. A student row is
    created from the roll number if needed. Re-uploading the same file for the same student is idempotent.
 5. **OCR extraction.** Runs in the background. See [OCR extraction and confidence handling](#ocr-extraction-and-confidence-handling).
@@ -132,7 +132,7 @@ Implemented in `submission_service.process_submission`, using `ocr_service` (Pad
 
 1. The stored file is read first. If it is missing or its path is invalid, the submission becomes `FAILED`
    with a recovery message. The whole sheet is read before any stored answer is touched.
-2. PDF pages are rendered to images (pypdfium2); an image file is one page.
+2. PDF pages are rendered to images (pypdfium2); an image file is one page. A Word document gives its typed text and pictures.
 3. Each page is OCR'd. Preprocessing (upscale, autocontrast, optional denoise) applies only to the copy given
    to the OCR engine. Lines are sorted into reading order, and results are cached by image hash.
 4. The page text is segmented at the markers of **every** subquestion of the assessment, giving a mapping confidence
