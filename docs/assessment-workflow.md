@@ -738,6 +738,8 @@ student/document text is delimited as untrusted data.
 
 ## Known limitations and technical debt
 
+- **Papers with a choice ("answer any two") are not supported.** Every approved question counts towards the total. The page
+  says so where faculty create an assessment. The students' instructions can still say it, but no mark is calculated from them.
 - Only the TEXT evaluator exists. MATH/CODE/VISUAL/MCQ responses are routed and labelled `NOT_IMPLEMENTED`
   (no marks simulated); they require faculty marking.
 - Confidence thresholds (0.90 / 0.75 / OCR 0.80) are provisional, uncalibrated, and model confidence is only a hint.
