@@ -333,7 +333,11 @@ Implemented in `review_service.record_review`:
 | `MODIFY` | `final_marks` supplied by faculty | Must differ from the AI proposal, if there is one that can be accepted; comment required |
 | `REJECT` | `final_marks` if supplied, otherwise 0 | Comment required |
 
-Final marks must be between 0 and the answer's maximum. Reviews are **append-only**: the AI result is never
+Final marks must be between 0 and the question's maximum marks. That maximum is the same for every student, whether the AI
+evaluated the answer or not. A rubric that adds up to less limits what the AI can propose, not what a person can give;
+the assessment page warns about the difference. Only a question without a maximum is out of its rubric's total. Results
+published before this rule, out of a smaller rubric total, stay as the student saw them and are listed by `check-marks`.
+Reviews are **append-only**: the AI result is never
 overwritten, and the latest review defines the final marks. Each review writes an audit row and recomputes the
 submission totals. When every answer has been reviewed, the result becomes `FINAL` and the submission `FINAL`.
 

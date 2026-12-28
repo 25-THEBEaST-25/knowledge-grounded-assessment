@@ -219,6 +219,7 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
             sq = _get_subq(db, assessment.id, full_id, lock)
             touched.append((sq, _content(sq)))
             _replace_rubric(db, sq, crits, doc.id)
+            sq.approved = False  # students read the criteria with their result: like any other change, it waits for approval
             items += 1
     elif kind in ("reference", "notes", "lecture_notes"):
         items += 1
