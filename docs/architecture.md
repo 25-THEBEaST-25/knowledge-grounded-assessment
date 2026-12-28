@@ -198,7 +198,8 @@ backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirma
                      0008 (the maximum marks a review was given out of), 0009 (notices to students, shown questions),
                      0010 (interrupted uploads), 0011 (task of each sheet),
                      0012 (replacement permissions), 0013 (interruptions from before 0010),
-                     0014 (course plans), 0015 (programmes, terms, PO/PSO method)
+                     0014 (course plans), 0015 (programmes, terms, PO/PSO method),
+                     0016 (indexes)
 backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
                      preflight.py: startup checks (scripts/start.sh), changes nothing;
                      backup.py: backup and restore of the database and the files
@@ -334,7 +335,7 @@ flowchart TB
 (`postgresql+psycopg://...`) is the target. If `DATABASE_URL` is unset, it falls back to
 `sqlite:///./snaptix_dev.db` (relative to the working directory) with a warning; this is for
 development only. Foreign keys are enforced on SQLite via `PRAGMA foreign_keys=ON` so behaviour
-matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0015`).
+matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0016`).
 
 All tables share a UUID primary key and a `created_at` timestamp. There are 33 tables:
 
@@ -652,8 +653,10 @@ Implemented in `backend/app/services/rag_service.py`.
 
 Chunks are about 900 characters with a 120-character overlap. They are embedded with Gemini
 (`EMBEDDING_MODEL`, default `gemini-embedding-001`) and upserted into the Qdrant collection
-`QDRANT_COLLECTION` (default `snaptix_approved_material`, cosine distance). Re-indexing first deletes
-every point for that assessment, so indexing is idempotent. Point payloads carry `assessment_id`,
+`QDRANT_COLLECTION` (default `snaptix_approved_material`, cosine distance). Re-indexing stores the
+new points in batches and only then deletes the assessment's other points: a failure on the way leaves the earlier ones, and
+indexing twice changes nothing. If `EMBEDDING_MODEL` was changed to one with vectors of another length, indexing is refused with
+the reason. Before an evaluation uses passages, those of a document that is not approved in the database are left out. Point payloads carry `assessment_id`,
 `subject_id`, `document_id`, `doc_type`, `scope`, `approved`, `version`, `source` and `text`.
 
 **Retrieval (per TEXT task):** the query is the subquestion text followed by the student answer, together cut at 2,000
@@ -947,7 +950,8 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
   and labelled `NOT_IMPLEMENTED`; faculty must mark them.
 - **Two readings, one model.** The consensus judge compares two readings by the same Gemini model; a mistake made in both
   passes it. Nothing about its effect has been measured.
-- **Workflow evaluation is text-only.** The answer image is not sent to Gemini in the workflow.
+- **The answer image is sent to Gemini only for drawings**, and only with `VISUAL_EVALUATION_ENABLED`. Text is evaluated from
+  what OCR read and a person confirmed.
 - **No single sign-on or multi-factor sign-in.** Accounts are invite-only. Codes are handed over by hand unless a mail
   server is configured (`services/mailer.py`).
 - **Handwriting accuracy is unvalidated** on genuine handwriting; the demo sheet is synthetic printed text.
@@ -958,7 +962,7 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
 - **Rubrics are not versioned**; a rubric used for grading cannot be replaced (409).
 - **Direct attainment of one faculty member's courses only**: no surveys, and no programme across several faculty members
   ([§15.1](#151-attainment-across-faculty-members-not-decided)).
-- **No automated tests against live Gemini, Qdrant or PaddleOCR**; tests use fakes. They run on
+- **No automated tests against live Gemini, a Qdrant server or PaddleOCR**; tests use fakes, and Qdrant in memory. They run on
   SQLite, and in CI many also on PostgreSQL; the CI `migrations` job runs the migrations against real PostgreSQL.
 
 ---

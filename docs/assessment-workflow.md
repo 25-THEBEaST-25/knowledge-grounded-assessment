@@ -269,6 +269,7 @@ reasoning are not compared.
 | They differ on any criterion, or one contradicts itself | **No AI marks**: `ai_marks` is `null`, never 0, an average or one of the two. No criterion score is stored, the AI total is `null`, the answer is flagged `READINGS_DIFFER`, and Accept is refused (422). The review page shows both readings side by side and marks the criteria that differ; a person decides with Modify or Reject. Audit: `response.readings_differ` |
 | Either reading fails | The evaluation fails as described under [Gemini failure](#gemini-failure-and-why-faculty-must-intervene): no marks, and it can be evaluated again. After a failed first reading the second is not attempted |
 | The answer, question or model answer changes during either reading | Both readings are discarded (audit `evaluation.discarded_stale`) |
+| An unexpected error in the software | Nothing of that answer is stored; it is flagged `EVALUATION_CRASHED`, the kind of error is in the audit log (`evaluation.failed`), and the other answers go on |
 
 A disagreement is a finished evaluation: evaluating the sheet again skips it, so that nobody gets marks by trying until the
 readings agree. It is read again when its text, question or model answer changes, or with `force=true` on the API. The
@@ -832,7 +833,9 @@ student/document text is delimited as untrusted data.
   re-confirmed or re-evaluated; the review page says so, and marks are adjusted with **Modify**.
 - While a submission is `EVALUATING`, text corrections, OCR confirmation, further evaluation requests and processing
   (forced or not) are refused (409). Faculty reviews are **not** refused during a run.
-- Workflow evaluation is text-only; the answer image is not sent to Gemini.
+- The answer image is sent to Gemini only for drawings, and only with `VISUAL_EVALUATION_ENABLED`.
+- `force=true` evaluates again whatever is stored. If the provider then fails, the earlier AI proposal is in **Evaluation runs**
+  and no longer in the marks: nothing shows an old proposal as the result of a new run. Marks a person decided stay.
 - A student sees results only for the student record linked at registration; the roll number on an uploaded sheet
   must match the invitation's (compared without regard to case or width).
 
