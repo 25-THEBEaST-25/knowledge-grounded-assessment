@@ -20,6 +20,7 @@ from PIL import Image
 from backend.app.db import models as m
 from backend.app.services import answer_sheet, evaluation_service, page_quality, policy, storage, text_evaluator
 from backend.app.services.ocr_service import InvalidImageError, decode_image
+from backend.app.services.prompt_data import as_data, imitates_tags
 from backend.app.services.text_evaluator import EvaluatorOutput, EvaluatorOutputError
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,7 @@ def _default_llm(prompt: str, images: Sequence[AnswerImage]) -> str:
 
 
 def build_prompt(inp: VisualInput) -> str:
-    ctx = "\n".join(f"[{c['ref']}] ({c.get('source', '')}) {c['text']}" for c in inp.context) or "(no retrieved context)"
+    ctx = "\n".join(f"[{c['ref']}] ({c.get('source', '')}) {as_data(c['text'])}" for c in inp.context) or "(no retrieved context)"
     crit = json.dumps([{k: c[k] for k in ("code", "description", "expected_concepts")} for c in inp.criteria], indent=2)
     labels = ", ".join(image.label for image in inp.images)
     return f"""You are an academic assessment evidence extractor. You look at pictures of ONE student's answer. You DO NOT assign marks.
@@ -98,7 +99,7 @@ In "source_refs" list only the [S#] labels of approved context you actually reli
 {ctx}
 </approved_context>
 <ocr_text_data>
-{inp.ocr_text}
+{as_data(inp.ocr_text)}
 </ocr_text_data>
 
 Return ONLY JSON: {{"criteria":[{{"code":"C1","status":"SATISFIED","evidence":"...","ocr_quote":"...","rationale":"...","confidence":0.0-1.0,"source_refs":["S1"]}}]}}
@@ -126,7 +127,7 @@ def evaluate(inp: VisualInput, llm: Optional[VisualLLM] = None) -> tuple[Evaluat
     return out, {
         "dropped_codes": dropped, "evidence_kind": "seen",
         "without_visual_evidence": sorted(c.code for c in out.criteria if not c.evidence.strip()),
-        "ocr_quotes": quotes,
+        "ocr_quotes": quotes, "imitated_tags": imitates_tags(inp.ocr_text),
         "unverified_quotes": sorted(c for c, quote in quotes.items() if not text_evaluator.quote_in_answer(quote, inp.ocr_text)),
         "images": [{"label": image.label, "page": image.page, "sha256": image.sha256} for image in inp.images],
         "prompt_version": PROMPT_VERSION, "prompt_sha256": text_evaluator.sha256(prompt),

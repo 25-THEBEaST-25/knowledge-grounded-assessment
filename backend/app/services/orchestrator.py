@@ -239,7 +239,8 @@ def _validate_readings(state: EvaluationState, run: Run) -> Dict:
     if unverified:  # the evaluator cited words the student did not write
         task.input_ref = {**(task.input_ref or {}), "unverified_quotes": unverified}
     return {"evidence_by_reading": evidence, "evidence": [] if state.read_twice else evidence[0],
-            "flags": ["QUOTE_NOT_IN_ANSWER"] if unverified else []}
+            "flags": (["QUOTE_NOT_IN_ANSWER"] if unverified else [])
+            + (["ANSWER_IMITATES_PROMPT"] if any(r.diagnostics["imitated_tags"] for r in state.readings) else [])}
 
 
 _validate_reading = _validate_readings  # the same for one reading, in the way that needs no comparison
