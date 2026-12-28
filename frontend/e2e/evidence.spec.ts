@@ -19,7 +19,7 @@ test("the review page keeps the student's quoted words, the AI's reasoning and t
 
   const history = page.getByTestId("evaluation-history");
   await history.locator("> summary").click(); // not the summaries of the runs inside
-  await expect(history).toContainText("text-evidence-v2");
+  await expect(history).toContainText("text-evidence-v3");
   await expect(history).toContainText("(current)");
 
   await page.getByRole("button", { name: /^Q1b/ }).click();
