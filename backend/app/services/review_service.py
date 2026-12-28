@@ -118,11 +118,19 @@ def latest_review(db: Session, response_id) -> Optional[m.HumanReview]:
             .order_by(m.HumanReview.created_at.desc(), m.HumanReview.id.desc()).first())
 
 
-def review_counts(review: m.HumanReview, question_max: Optional[float], max_marks: float) -> bool:
+def question_maximum(sq: m.SubQuestion) -> Optional[float]:
+    """What an answer to this question is out of: the maximum it states, else the total of its rubric. Never read from an
+    evaluation, which can fail, propose nothing or not have run yet. None if the question has neither."""
+    if sq.max_marks is not None:
+        return sq.max_marks
+    return round(sum(c.max_marks for c in sq.rubric.criteria), 4) if sq.rubric and sq.rubric.criteria else None
+
+
+def review_counts(review: m.HumanReview, max_marks: float) -> bool:
     """Whether a review still decides the marks. It does not once the question's maximum differs from the one it was
     given out of: 4 of 4 is impossible out of 3, and 2 of 4 is another judgement than 2 of 3. A review from before the
     maximum was recorded counts while its marks fit."""
-    if review.max_marks is not None and question_max is not None and abs(review.max_marks - question_max) > 1e-9:
+    if review.max_marks is not None and abs(review.max_marks - max_marks) > 1e-9:
         return False
     return -1e-9 <= review.final_marks <= max_marks + 1e-9
 
@@ -132,16 +140,16 @@ def response_marks(db: Session, resp: m.StudentResponse) -> Dict:
     longer does is given as `review_outdated`; it is never converted or removed."""
     scores = db.query(m.CriterionScore).filter_by(response_id=resp.id).all()
     sq = db.get(m.SubQuestion, resp.subquestion_id)
-    # The question's own maximum, whether the AI marked the answer or not. A rubric that adds up to less limits what the AI
-    # can propose, not what the answer is out of.
-    max_marks = sq.max_marks if sq.max_marks is not None else sum(s.max_marks for s in scores)
+    # The question's own maximum, whether the AI marked the answer or not. A rubric that adds up to less than a stated one
+    # limits what the AI can propose, not what the answer is out of.
+    max_marks = question_maximum(sq) or 0.0
     # AI marks exist only after a successful evaluation of the current text. A failed, blocked or missing evaluation
     # has none (None), never 0: a person must decide those marks.
     plan = current_plan(db, resp.id)
     awarded = round(sum(s.awarded for s in scores), 4) if scores and _proposes_marks(plan) else None
     ai = None if awarded is None else min(awarded, max_marks)
     review = latest_review(db, resp.id)
-    counts = review is not None and review_counts(review, sq.max_marks, max_marks)
+    counts = review is not None and review_counts(review, max_marks)
     conf = round(sum(s.confidence for s in scores) / len(scores), 4) if scores else 0.0
     return {"ai_marks": ai, "max_marks": max_marks, "final_marks": review.final_marks if counts else None,
             "ai_marks_before_limit": awarded if awarded is not None and awarded > max_marks + 1e-9 else None,
@@ -158,17 +166,24 @@ def has_model_answer(sq: m.SubQuestion) -> bool:
 
 def published_maxima(db: Session, res: m.AssessmentResult) -> Dict:
     """What each answer of a published result is out of, by response id, as it was published. Results from before the
-    question's own maximum always counted may have used a smaller rubric total instead; their stored total tells. They stay
-    as the student saw them until someone unpublishes them (`check-marks` lists them)."""
+    question's own maximum always counted may have used a smaller one instead; their stored total tells. They stay as the
+    student saw them until someone unpublishes them (`check-marks` lists them)."""
     responses = db.query(m.StudentResponse).filter_by(submission_id=res.submission_id).all()
-    now = {r.id: response_marks(db, r)["max_marks"] for r in responses}
-    if abs(sum(now.values()) - res.max_total) < 1e-3:
-        return now
-    before = {}
-    for r in responses:
-        by_rubric = [s.max_marks for s in db.query(m.CriterionScore).filter_by(response_id=r.id)]
-        before[r.id] = min(sum(by_rubric), now[r.id]) if by_rubric else now[r.id]
-    return before if abs(sum(before.values()) - res.max_total) < 1e-3 else now
+    by_score = {r.id: [s.max_marks for s in db.query(m.CriterionScore).filter_by(response_id=r.id)] for r in responses}
+    return _maxima_as_published({r.id: db.get(m.SubQuestion, r.subquestion_id) for r in responses},
+                                {rid: sum(maxima) for rid, maxima in by_score.items() if maxima}, res.max_total)
+
+
+def _maxima_as_published(questions: Dict, by_score: Dict, max_total: float) -> Dict:
+    """`questions`: the question of each answer; `by_score`: the total of its criterion scores' maxima, if the AI scored it.
+    The rules of the versions so far, latest first. No rule gives an answer more than a later one does, so the first
+    whose sum is the published total is the one that was used."""
+    now = {rid: question_maximum(sq) or 0.0 for rid, sq in questions.items()}
+    # Without a stated maximum it came from the scores: 0 for an answer the AI had not scored.
+    stated = {rid: sq.max_marks if sq.max_marks is not None else by_score.get(rid, 0.0) for rid, sq in questions.items()}
+    # Before that, a smaller rubric total won over the stated maximum.
+    smaller = {rid: min(by_score.get(rid, maximum), maximum) for rid, maximum in stated.items()}
+    return next((maxima for maxima in (now, stated, smaller) if abs(sum(maxima.values()) - max_total) < 1e-3), stated)
 
 
 def current_plan(db: Session, response_id) -> Optional[m.EvaluationPlan]:
@@ -307,6 +322,10 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
                               "REJECT and a comment")
         final = ai
     else:
+        sq = db.get(m.SubQuestion, resp.subquestion_id)
+        if question_maximum(sq) is None:
+            raise ReviewError(f"{sq.full_id} has no maximum marks and no rubric, so there is nothing to give marks out of. "
+                              "Set its maximum marks or write its rubric, approve the assessment, then decide the marks")
         if final_marks is None and action == "MODIFY":
             raise ReviewError("final_marks is required to modify")
         final = 0.0 if final_marks is None else float(final_marks)
@@ -322,9 +341,10 @@ def record_review(db: Session, response_id, *, reviewer: str, action: str, final
     # A change of the maximum takes this row too, so the maximum read now cannot change before this commits.
     sq = db.get(m.SubQuestion, resp.subquestion_id)
     db.refresh(sq, attribute_names=["max_marks"])
-    _refuse_other_maximum(cap, response_marks(db, resp)["max_marks"])
+    now = response_marks(db, resp)
+    _refuse_other_maximum(cap, now["max_marks"])
     review = m.HumanReview(response_id=resp.id, reviewer=str(reviewer), reviewer_user_id=audit.user_id_of(reviewer),
-                           action=action, ai_marks=ai, final_marks=final, max_marks=sq.max_marks, comment=comment.strip())
+                           action=action, ai_marks=ai, final_marks=final, max_marks=now["max_marks"], comment=comment.strip())
     db.add(review)
     audit.log(db, reviewer, f"review.{action.lower()}", "student_response", resp.id,
               {"ai_marks": ai, "final_marks": final, "comment": comment.strip()})
@@ -368,6 +388,7 @@ def publish_result(db: Session, submission_id, *, reviewer: str) -> m.Assessment
     if res.status != "FINAL":
         raise ReviewError("every question must be reviewed by faculty before publishing")
     _refuse_incomplete_paper(db, submission_id)
+    _refuse_without_maximum(db, submission_id)
     _refuse_outdated_marks(db, submission_id)
     _refuse_without_model_answer(db, submission_id)
     content_lock.hold(db, db.scalar(select(m.Submission.assessment_id).where(m.Submission.id == submission_id)))
@@ -381,11 +402,23 @@ def publish_result(db: Session, submission_id, *, reviewer: str) -> m.Assessment
     return res
 
 
+def _answered_questions(db: Session, submission_id) -> List[m.SubQuestion]:
+    return db.query(m.SubQuestion).join(m.StudentResponse, m.StudentResponse.subquestion_id == m.SubQuestion.id).filter(
+        m.StudentResponse.submission_id == submission_id).all()
+
+
+def _refuse_without_maximum(db: Session, submission_id) -> None:
+    """Earlier versions let such an answer be rejected with 0 out of 0: the paper would look as if it had never had this
+    question."""
+    without = sorted(sq.full_id for sq in _answered_questions(db, submission_id) if question_maximum(sq) is None)
+    if without:
+        raise ReviewConflictError(f"Not published: {', '.join(without)} has no maximum marks and no rubric. Set the maximum marks "
+                                  "or write the rubric, approve the assessment, check the marks, then publish.")
+
+
 def _refuse_without_model_answer(db: Session, submission_id) -> None:
     """A question nobody wrote a model answer for adds no marks to a result a student sees."""
-    questions = db.query(m.SubQuestion).join(m.StudentResponse, m.StudentResponse.subquestion_id == m.SubQuestion.id).filter(
-        m.StudentResponse.submission_id == submission_id)
-    without = sorted(sq.full_id for sq in questions if not has_model_answer(sq))
+    without = sorted(sq.full_id for sq in _answered_questions(db, submission_id) if not has_model_answer(sq))
     if without:
         raise ReviewConflictError(f"Not published: the model answer of {', '.join(without)} is empty. Write it, approve the "
                                   "assessment, check the marks, then publish.")
@@ -504,7 +537,7 @@ def change_max_marks(db: Session, sq: m.SubQuestion, new_max: float, *, reason: 
     to_review = 0
     for resp in responses:
         before = response_marks(db, resp)
-        to_review += int(before["reviewed"])
+        to_review += int(before["reviewed"] and abs(before["max_marks"] - new_max) > 1e-9)
         db.execute(update(m.HumanReview).where(m.HumanReview.response_id == resp.id, m.HumanReview.max_marks.is_(None))
                    .values(max_marks=before["max_marks"] if old_max is None else old_max)
                    .execution_options(synchronize_session="fetch"))

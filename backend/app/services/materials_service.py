@@ -271,6 +271,13 @@ def _replace_rubric(db, sq: m.SubQuestion, crits: List[Dict], source_doc_id=None
         raise RubricInUseError(
             f"The rubric for {sq.full_id} is already used by graded answers and cannot be replaced; "
             "existing grades and reviews are kept. Adjust marks through faculty review instead.")
+    if sq.max_marks is None and sq.rubric is not None and sq.rubric.criteria and review_service.is_marked(db, sq.id):
+        total = review_service.question_maximum(sq)
+        if abs(sum(float(c["max_marks"]) for c in crits) - total) > 1e-9:
+            raise MaxMarksInUseError(
+                f"{sq.full_id} states no maximum marks, so its rubric gives them: {total:g}. This rubric changes the maximum marks "
+                f"of {sq.full_id}, whose answers are already marked. Nothing was saved. Set the maximum marks on the question "
+                "itself first, with a reason.")
     if sq.rubric is not None:
         db.delete(sq.rubric)
         db.flush()
