@@ -149,6 +149,7 @@ app.add_middleware(  # added last, so it wraps the middleware above
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-CSRF-Token"],
+    expose_headers=["Content-Disposition"],  # the name of an exported report
 )
 
 app.include_router(evaluation_router)

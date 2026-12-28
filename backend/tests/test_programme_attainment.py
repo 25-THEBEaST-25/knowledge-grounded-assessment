@@ -53,7 +53,7 @@ def test_nothing_is_calculated_until_the_method_is_chosen(marked):
     out = of_plan(marked)
     assert (out["method"], out["rule_set"], out["results"]) == (None, True, 5)
     [po] = out["outcomes"]
-    assert short(po) == ("method_not_chosen", None, 0 + 3, [])
+    assert short(po) == ("method_not_chosen", None, 0, [])
     assert (po["total"], po["divisor"]) == (None, None) and {c["contribution"] for c in po["contributions"]} == {None}
 
 
@@ -152,13 +152,16 @@ def test_the_figure_of_a_programme_is_the_mean_over_the_courses_that_have_one(pr
     assert [(c["subject"]["code"], c["academic_year"], c["value"]) for c in out["outcomes"][0]["courses"]] == [("CN", "Y1", 2.3333), ("OS", "Y2", 1)]
     assert [(c["subject"]["code"], c["method"], c["results"]) for c in out["courses"]] == [("CN", "weighted_mean", 5), ("OS", "weighted_mean", 2)]
     assert out["terms"] == [term("Y2", "S1"), term("Y1", "S1")] and out["mixed_methods"] is False
-    assert out["outcomes"][0]["descriptions_differ"] is True  # "About PO1" and "About po1" are the same but for case
+    assert out["outcomes"][0]["descriptions_differ"] is False  # "About PO1" and "About po1"
+    other = programme["alice"].get(f"/course-plans/{programme['plan2']}").json()["programme_outcomes"][0]["id"]
+    programme["alice"].request("PATCH", f"/course-plans/{programme['plan2']}/programme-outcomes/{other}", json={"description": "Something else"})
+    assert of_programme(programme, programme["programme"])["outcomes"][0]["descriptions_differ"] is True
 
 
 def test_filters_choose_the_courses(programme):
     p = programme["programme"]
     assert lines(of_programme(programme, p, academic_year="y1")) == [("PO1", "calculated", 2.3333, 1, 0)]
-    assert lines(of_programme(programme, p, academic_year="Y2", semester="s1"))[0] == ("PO1", "calculated", 1, 1, 0)
+    assert lines(of_programme(programme, p, academic_year="Y2", semester="s1"))[0] == ("po1", "calculated", 1, 1, 0)
     assert len(of_programme(programme, p, semester="S1")["courses"]) == 2
     none = of_programme(programme, p, semester="S9")
     assert (none["courses"], none["outcomes"], len(none["terms"])) == ([], [], 2)

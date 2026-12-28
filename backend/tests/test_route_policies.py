@@ -83,6 +83,10 @@ POLICIES = {
         # Programmes: their owner only, in the same way.
         ("GET", "/programmes"), ("POST", "/programmes"), ("PATCH", "/programmes/{programme_id}"), ("DELETE", "/programmes/{programme_id}"),
         ("GET", "/programmes/{programme_id}/attainment"), ("GET", "/course-plans/{plan_id}/programme-attainment"),
+        ("GET", "/course-plans/{plan_id}/distribution"), ("GET", "/course-plans/{plan_id}/students"),
+        ("GET", "/course-plans/{plan_id}/export/{report}"), ("GET", "/faculty/course-comparison"),
+        # Members of the assessment, graders included (404 for everyone else).
+        ("GET", "/assessments/{assessment_id}/distribution"),
         ("PATCH", "/course-plans/{plan_id}/rule"), ("DELETE", "/course-plans/{plan_id}/rule"),
         ("POST", "/course-plans/{plan_id}/outcomes"), ("PATCH", "/course-plans/{plan_id}/outcomes/{outcome_id}"),
         ("DELETE", "/course-plans/{plan_id}/outcomes/{outcome_id}"),
@@ -118,7 +122,7 @@ def registered_routes() -> set:
 
 
 def _url(path: str) -> str:
-    return (path.replace("{page}", "1").replace("{trace_id}", "some-trace")
+    return (path.replace("{page}", "1").replace("{report}", "co-attainment").replace("{trace_id}", "some-trace")
             .replace("{assessment_id}", "00000000-0000-0000-0000-000000000001")
             .replace("{subquestion_id}", "00000000-0000-0000-0000-000000000002")
             .replace("{submission_id}", "00000000-0000-0000-0000-000000000003")

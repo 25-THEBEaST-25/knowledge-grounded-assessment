@@ -1,7 +1,7 @@
 """The academic year and semester of an assessment or a course plan: short text as faculty enter it. SNAPTIX has no calendar
 and suggests nothing. Two terms are the same if both parts are, whatever their case, width or spaces (models.term_key)."""
 import unicodedata
-from typing import Dict, Optional
+from typing import Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -43,8 +43,17 @@ def named(row) -> str:
 
 def matches(row, academic_year: Optional[str], semester: Optional[str]) -> bool:
     """For filters: a part that is not given matches everything."""
-    return all(not wanted or m.term_key(wanted, None) == m.term_key(value, None)
+    return all(not (wanted or "").strip() or m.term_key(wanted, None) == m.term_key(value, None)
                for wanted, value in ((academic_year, row.academic_year), (semester, row.semester)))
+
+
+def distinct(plans: Iterable[m.CoursePlan]) -> List[Dict]:
+    """What plans can be filtered by, the last term first. Each once, as it was first entered."""
+    rows = sorted((p for p in plans if p.term_key), key=lambda p: p.created_at)
+    first = {}
+    for plan in rows:
+        first.setdefault(plan.term_key, of(plan))
+    return [first[key] for key in sorted(first, reverse=True)]
 
 
 def set_of_assessment(db: Session, assessment: m.Assessment, actor: audit.Actor, academic_year, semester) -> m.Assessment:

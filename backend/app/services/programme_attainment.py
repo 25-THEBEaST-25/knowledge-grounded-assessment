@@ -44,7 +44,7 @@ def _of_outcome(method: Optional[str], rule: Optional[Dict], mapped: List[Tuple[
         total, divisor = sum(products.values()), _divisor(method, [strength for _, strength in used])
         value = Fraction(total, divisor)
     return {
-        "status": status, "value": _shown(value), "total": total, "divisor": divisor, "used": len(used),
+        "status": status, "value": _shown(value), "total": total, "divisor": divisor, "used": len(products),
         "left_out": [co["code"] for co, _ in mapped if co["level"] is None],
         "contributions": [{"id": co["id"], "code": co["code"], "status": co["status"], "level": co["level"], "strength": strength,
                            "contribution": products.get(co["id"])} for co, strength in mapped],
@@ -89,15 +89,9 @@ def of_programme(db: Session, programme: m.Programme, academic_year: Optional[st
     ordered = sorted(outcomes.items(), key=lambda x: (x[0][0], content_lock.natural(x[0][1])))
     return {
         "programme": programmes.view(programme, len(everything)), "methods": sorted(methods), "mixed_methods": len(methods) > 1,
-        "terms": distinct_terms(plan for plan, _ in everything), "courses": courses,
+        "terms": terms.distinct(plan for plan, _ in everything), "courses": courses,
         "outcomes": [_over_courses(kind, rows, mixed=len(methods) > 1) for (kind, _), rows in ordered],
     }
-
-
-def distinct_terms(plans) -> List[Dict]:
-    """What can be filtered by: each term once, as first entered."""
-    return list({plan.term_key: terms.of(plan) for plan in sorted(plans, key=lambda p: (p.term_key, p.created_at), reverse=True)
-                 if plan.term_key}.values())
 
 
 def _over_courses(kind: str, rows: List[Tuple[Dict, Dict, Optional[Fraction]]], mixed: bool) -> Dict:

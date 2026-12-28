@@ -1,11 +1,12 @@
-"""Course plans (OBE), CO attainment, the faculty overview and a student's own progress.
+"""Course plans (OBE), CO, PO and PSO attainment, how a class did, reports, the faculty overview and a student's own progress.
 
 Faculty session accounts only, except /students/me/progress. A course plan is its owner's alone: everyone else, a grader or
 another owner of the same assessments included, gets 404 as for a plan that does not exist. Admins have no access.
-See services/course_plans.py and services/attainment.py."""
+See services/course_plans.py, attainment.py, programme_attainment.py, class_results.py and report_csv.py."""
+from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -14,7 +15,7 @@ from backend.app.api import access
 from backend.app.api.access import Caller
 from backend.app.db.session import get_db
 from backend.app.schemas.request_body import RequestBody
-from backend.app.services import attainment, course_plans as plans, programme_attainment, terms
+from backend.app.services import attainment, class_results, course_plans as plans, programme_attainment, report_csv, terms
 
 router = APIRouter(tags=["Analytics"])
 
@@ -206,6 +207,47 @@ def get_attainment(plan_id: str, db: Session = Depends(get_db), who: Caller = De
 def get_programme_attainment(plan_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     """The plan's POs and PSOs, with every CO that went into them."""
     return programme_attainment.of_plan(db, _wrap(plans.owned, db, plan_id, who.user.id))
+
+
+@router.get("/course-plans/{plan_id}/distribution")
+def get_plan_distribution(plan_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    return class_results.distribution(db, plans.covered(_wrap(plans.owned, db, plan_id, who.user.id)))
+
+
+@router.get("/assessments/{assessment_id}/distribution")
+def get_distribution(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """For everybody who may read the marks of the assessment, graders included."""
+    a = access.assessment(db, who, assessment_id, access.VIEW)
+    return {"id": str(a.id), "title": a.title, **class_results.distribution(db, [a.id])}
+
+
+@router.get("/course-plans/{plan_id}/students")
+def list_students(plan_id: str, sort: Literal["roll_no", "name", "percent"] = "roll_no", order: Literal["asc", "desc"] = "asc",
+                  page: int = Query(1, ge=1, le=100_000), page_size: int = Query(50, ge=1, le=200),
+                  db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """The students with a published result in the plan, by name: its owner only."""
+    of_class = class_results.students(db, _wrap(plans.owned, db, plan_id, who.user.id))
+    rows = class_results.sorted_students(of_class.pop("students"), sort, order == "desc")
+    return {**of_class, **class_results.page_of(rows, page, page_size)}
+
+
+@router.get("/course-plans/{plan_id}/export/{report}")
+def export_report(plan_id: str, report: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """A CSV file. That it was made is recorded."""
+    plan = _wrap(plans.owned, db, plan_id, who.user.id)
+    if report not in report_csv.REPORTS:
+        raise HTTPException(404, "Report not found")
+    name, content = report_csv.export(db, plan, report, who.actor, datetime.now(timezone.utc))
+    db.commit()
+    return Response(content, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": report_csv.content_disposition(name)})
+
+
+@router.get("/faculty/course-comparison")
+def compare_courses(academic_year: Optional[str] = Query(None, max_length=100), semester: Optional[str] = Query(None, max_length=100),
+                    page: int = Query(1, ge=1, le=100_000), page_size: int = Query(10, ge=1, le=50),
+                    db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """The caller's own course plans side by side."""
+    return class_results.comparison(db, who.user.id, academic_year, semester, page, page_size)
 
 
 @router.get("/faculty/overview")

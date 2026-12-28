@@ -22,20 +22,24 @@ from backend.app.db import models as m
 from backend.app.services import content_lock, course_plans, review_service, student_portal, upload_pause
 from backend.app.services.review_service import PublishedAnswer, PublishedResult
 
-_SAME = 1e-9  # percentage points: 0.1 + 0.2 + 0.3 of 1 is 60 %, though not in floating point
+SAME = 1e-9  # percentage points: 0.1 + 0.2 + 0.3 of 1 is 60 %, though not in floating point
 
 
-def _percent(part: float, whole: float) -> Optional[float]:
+def percent(part: float, whole: float) -> Optional[float]:
     return 100 * part / whole if whole > 0 else None
 
 
-def _shown(percent: Optional[float]) -> Optional[float]:
+def shown(value: Optional[float]) -> Optional[float]:
     """Rounded for display only, after every comparison."""
-    return None if percent is None else round(percent, 4)
+    return None if value is None else round(value, 4)
+
+
+def reaches(percentage: float, rule: Dict) -> bool:
+    return percentage >= rule["target_percent"] - SAME
 
 
 def _level(share: float, rule: Dict) -> int:
-    return sum(share >= rule[f"level{n}_percent"] - _SAME for n in (1, 2, 3))  # the cut-offs rise
+    return sum(share >= rule[f"level{n}_percent"] - SAME for n in (1, 2, 3))  # the cut-offs rise
 
 
 def _figures(rule: Optional[Dict], questions: set, results: Iterable[PublishedResult]) -> Dict:
@@ -52,16 +56,16 @@ def _figures(rule: Optional[Dict], questions: set, results: Iterable[PublishedRe
             a for a in result.answers if a.question.id in questions)
     decided = [a for a in answers.values() if all(x.final_marks is not None for x in a)]
     out["undecided"] = len(answers) - len(decided)
-    percentages = [p for p in (_percent_of(a) for a in decided) if p is not None]
+    percentages = [p for p in (percent_of_answers(a) for a in decided) if p is not None]
     if not percentages:
         return {**out, "status": "no_data"}
-    reached = sum(p >= rule["target_percent"] - _SAME for p in percentages)
+    reached = sum(reaches(p, rule) for p in percentages)
     share = 100 * reached / len(percentages)
-    return {**out, "students": len(percentages), "reached": reached, "share_percent": _shown(share), "level": _level(share, rule)}
+    return {**out, "students": len(percentages), "reached": reached, "share_percent": shown(share), "level": _level(share, rule)}
 
 
-def _percent_of(answers: List[PublishedAnswer]) -> Optional[float]:
-    return _percent(fsum(a.final_marks for a in answers), fsum(a.max_marks for a in answers))
+def percent_of_answers(answers: List[PublishedAnswer]) -> Optional[float]:
+    return percent(fsum(a.final_marks for a in answers), fsum(a.max_marks for a in answers))
 
 
 def of_plan(db: Session, plan: m.CoursePlan) -> Dict:
@@ -108,14 +112,14 @@ def overview(db: Session, user_id) -> Dict:
             .outerjoin(m.AssessmentResult, m.AssessmentResult.submission_id == m.Submission.id)
             .where(m.Submission.assessment_id.in_(assessments), review_service.is_current())):
         if published:
-            percentages.append(None if final_total is None else _percent(final_total, max_total))
+            percentages.append(None if final_total is None else percent(final_total, max_total))
         elif status not in _RUNNING:
             waiting += 1
             to_publish += status == "FINAL"
     known = [p for p in percentages if p is not None]
     return {"assessments": db.scalar(select(func.count()).select_from(assessments.subquery())), "sheets_waiting": waiting,
             "waiting_to_publish": to_publish, "results_published": len(percentages),
-            "mean_percent": _shown(fsum(known) / len(known)) if known else None}
+            "mean_percent": shown(fsum(known) / len(known)) if known else None}
 
 
 def progress(db: Session, user: m.User) -> Dict:
@@ -134,8 +138,8 @@ def _progress_view(r: PublishedResult, title: str, subject: str) -> Dict:
     return {
         "assessment_id": str(r.submission.assessment_id), "assessment": title, "subject": subject,
         "submitted_at": upload_pause.aware(r.submission.created_at).isoformat(), "final_total": r.final_total, "max_total": r.max_total,
-        "percent": None if r.final_total is None else _shown(_percent(r.final_total, r.max_total)),
+        "percent": None if r.final_total is None else shown(percent(r.final_total, r.max_total)),
         "questions": [{"question": a.question.full_id, "question_text": a.question.text, "final_marks": a.final_marks, "max_marks": a.max_marks,
-                       "percent": None if a.final_marks is None else _shown(_percent(a.final_marks, a.max_marks))}
+                       "percent": None if a.final_marks is None else shown(percent(a.final_marks, a.max_marks))}
                       for a in sorted(r.answers, key=lambda a: content_lock.natural(a.question.full_id))],
     }
