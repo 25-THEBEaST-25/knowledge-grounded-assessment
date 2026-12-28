@@ -98,7 +98,8 @@ faculty account that is a member of the assessment; the student endpoint needs t
    (`MODEL_ANSWER_EMPTY`), nothing is approved (422) and the question is named; until it is written, the AI proposes no
    marks for the question, its earlier AI marks cannot be accepted, and results with it cannot be published (409). Existing
    marks and published results are not changed. All reference documents are read **before** anything is
-   approved. If one cannot be read, nothing is approved. Approved material is then indexed into Qdrant and
+   approved. If one cannot be read, nothing is approved. The embedding service, which can take a minute, is asked before
+   anything is locked, so uploads and reviews do not wait for it. Approved material is then indexed into Qdrant and
    the assessment becomes `MATERIALS_APPROVED`.
 4. **Answer-sheet upload.** Allowed only after approval. PDF, PNG and JPEG are accepted; the file's content
    must match its extension (magic bytes), and the size must be under `MAX_UPLOAD_MB`. A student row is
