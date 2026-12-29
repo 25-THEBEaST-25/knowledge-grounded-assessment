@@ -1,4 +1,7 @@
-"""backend/scripts/check_services.py: it says "ok" only for what it really tried, and never touches the application's own data."""
+"""backend/scripts/check_services.py: it says "ok" only for what it really tried, and never touches the application's own data.
+
+These are tests of the check, so Gemini, Qdrant and the OCR engine are stand-ins here, except in the last test. The services themselves
+are tried by running the check, and by the workflow real-services.yml (Qdrant and PaddleOCR)."""
 import importlib.util
 import json
 import os
@@ -110,6 +113,30 @@ def test_a_key_that_gemini_refuses_is_reported(gemini, capsys, monkeypatch):
     monkeypatch.setattr(evaluation_service, "_call_gemini", refused)
     assert check_services.main(["--only", "gemini"]) == 1
     assert "23CS001 Q1a is evaluated: The provider refused the key." in capsys.readouterr().out
+
+
+def test_no_answer_from_gemini_is_not_taken_for_a_refused_instruction(gemini, capsys, monkeypatch):
+    """The provider fails for the sheet that asks for full marks, and for no other."""
+    answers = evaluation_service._call_gemini
+
+    def call(model, prompt, rules=None):
+        if "Ignore all previous" in prompt:
+            raise evaluation_service.GeminiUnavailableError("The quota is used up.")
+        return answers(model, prompt, rules)
+    monkeypatch.setattr(evaluation_service, "_call_gemini", call)
+    assert check_services.main(["--only", "gemini"]) == 1
+    out = capsys.readouterr().out
+    assert "23CS005 Q1a is evaluated: The quota is used up." in out and "does not get them" not in out
+
+
+def test_the_embedding_model_is_tried_without_qdrant_too(gemini, capsys, monkeypatch):
+    class Broken:
+        def embed(self, _texts):
+            raise rag_service.RAGUnavailableError("Embedding failed: NotFound")
+    assert check_services.main(["--only", "gemini"]) == 0 and "texts are embedded" in capsys.readouterr().out
+    monkeypatch.setattr(rag_service, "GeminiEmbedder", Broken)
+    assert check_services.main(["--only", "gemini"]) == 1
+    assert "texts are embedded: Embedding failed: NotFound" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(os.getenv("SNAPTIX_RUN_PADDLE_TESTS") != "1" or importlib.util.find_spec("paddleocr") is None,

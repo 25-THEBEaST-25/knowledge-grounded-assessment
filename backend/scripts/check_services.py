@@ -114,12 +114,25 @@ def run(wanted, checks: Checks, folder: Path) -> None:
             return
         if "qdrant" in wanted:
             checks.expect(False, "Qdrant: a client can be made")
+        if "gemini" in wanted:
+            _embeds(checks, rag_service)
         rag_service.set_rag(None)
         os.environ.pop("QDRANT_URL", None)  # get_rag() would make one again
         mat.approve_assessment(db, a, "check")
         db.commit()
         if wanted & {"gemini", "ocr"}:
             _sheets(db, checks, wanted, m, subs, ocr_service, demo_seed, folder, a, grounded=False)
+
+
+def _embeds(checks, rag_service) -> None:
+    """The embedding model alone, when there is no vector store to try it with."""
+    name = f"Gemini ({rag_service.EMBED_MODEL}): texts are embedded"
+    try:
+        vectors = rag_service.GeminiEmbedder().embed(["client sends SYN", "receiver window"])
+    except rag_service.RAGUnavailableError as exc:
+        checks.expect(False, name, str(exc))
+    else:
+        checks.expect(len(vectors) == 2 and all(vectors), name)
 
 
 def _index(db, checks, mat, rag_service, rag, a, other) -> None:
@@ -178,11 +191,13 @@ def _judged(db, checks, m, roll_no, answers, seconds, grounded) -> None:
     for question, r in sorted(answers.items()):
         view = read_models.response_view(db, r)
         reasons, marks = view["review_reasons"], view["ai_marks"]
-        errors = [t.error for p in db.query(m.EvaluationPlan).filter_by(response_id=r.id)
+        failed = [t for p in db.query(m.EvaluationPlan).filter_by(response_id=r.id)
                   for t in db.query(m.EvaluationTask).filter_by(plan_id=p.id) if t.error]
+        errors, unavailable = [t.error for t in failed], any((t.input_ref or {}).get("provider_unavailable") for t in failed)
         name = f"Gemini ({evaluation_service.get_model_name()}): {roll_no} {question}"
         instructed = roll_no == "23CS005" and question == "Q1a"
-        if errors and not instructed:  # refusing a reading that took an instruction for evidence is what should happen
+        # Refusing a reading that took an instruction for evidence is what should happen. No answer from Gemini is not.
+        if errors and (unavailable or not instructed):
             checks.expect(False, f"{name} is evaluated", errors[0])
             continue
         said = "the two readings differ, so no marks are proposed" if view["readings_differ"] else (
