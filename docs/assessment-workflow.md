@@ -352,7 +352,7 @@ submission → student_response (text, OCR/mapping confidence, page + bbox)
 | Kind | Where | What it is | Check |
 | --- | --- | --- | --- |
 | Retrieved evidence | `retrieved_chunks`, `source_refs` | Passages of faculty-approved material from Qdrant | Only refs actually retrieved are kept |
-| The student's words | `evidence.evidence_text` | An exact quote from the answer (parts may be joined by "...") | Checked against the answer; a quote that is not in it adds `QUOTE_NOT_IN_ANSWER`, which forces review. Marks are unchanged: rules calculate them |
+| The student's words | `evidence.evidence_text` | An exact quote from the answer (parts may be joined by "...") | Checked against the answer; a quote that is not in it adds `QUOTE_NOT_IN_ANSWER`, which forces review. Marks are unchanged: rules calculate them. Credit for a quote that comes from the model answer or rubric instead refuses the reading: no AI marks |
 | Model reasoning | `raw_output.criteria[].rationale` | One or two sentences the model wrote: generated, not evidence | Shown labelled "AI reasoning (generated, not evidence)" |
 
 Evaluations from before `text-evidence-v2` asked for "a quote or paraphrase"; their quotes are shown as not checked,

@@ -711,7 +711,8 @@ Gemini must return `{"criteria": [{"code", "status", "evidence", "rationale", "c
 `status` is one of `SATISFIED`, `PARTIAL`, `MISSING`, `INCORRECT` or `UNCERTAIN`. The output is validated
 with Pydantic. Unknown criterion codes are dropped, `source_refs` not present in the retrieved context
 are removed, and evidence is truncated to 600 characters, the rationale (the model's own words) to 400. `evidence` must quote
-the student's answer: if the words are not in it, the answer is flagged `QUOTE_NOT_IN_ANSWER`. An answer that leaves out any rubric criterion
+the student's answer: if the words are not in it, the answer is flagged `QUOTE_NOT_IN_ANSWER`; if they come from the model answer or
+the rubric instead, the reading is refused. The shape of the reply is also given to Gemini as a schema (`text_evaluator.reply_schema`). An answer that leaves out any rubric criterion
 is rejected as malformed, rather than scoring the missing criteria as 0.
 
 ---

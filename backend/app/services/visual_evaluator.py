@@ -97,7 +97,7 @@ One entry per criterion code, no others.""", data=f"""<question>
 </approved_context>
 <ocr_text_data>
 {as_data(inp.ocr_text)}
-</ocr_text_data>""")
+</ocr_text_data>""", schema=text_evaluator.reply_schema("ocr_quote"))
 
 
 def evaluate(inp: VisualInput, llm: Optional[VisualLLM] = None) -> tuple[EvaluatorOutput, Dict]:

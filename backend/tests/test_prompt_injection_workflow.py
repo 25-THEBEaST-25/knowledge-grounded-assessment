@@ -57,7 +57,7 @@ def test_the_provider_gets_the_rules_apart_from_the_data(monkeypatch):
 
     def generate(model, contents, config=None):
         sent.append((contents, config))
-        return SimpleNamespace(text=reply(evidence="SYN"))
+        return SimpleNamespace(text=reply(status="MISSING"))
     monkeypatch.setattr(evaluation_service, "_client", SimpleNamespace(models=SimpleNamespace(generate_content=generate)))
     text_evaluator.evaluate(given(ATTACKS["ignore"]))
     [(contents, config)] = sent

@@ -32,6 +32,8 @@ GitHub → Settings → Branches (or Rules) → `main`:
 ## 4. Rehearsal with the real services
 
 - [ ] `python -m backend.scripts.check_services` ends with "Everything asked for works". CI cannot do this for Gemini: it has no key.
+- [ ] `python -m backend.scripts.check_attacks` ends with "0 failed, 0 not checked" for the model that will be used.
+- [ ] The key's daily limit covers the planned number of answers, twice ([DEMO.md](DEMO.md#the-day-before)).
 - [ ] The whole demonstration ([DEMO.md](DEMO.md)) once, in a browser, on a demo database.
 
 ## 5. Merge

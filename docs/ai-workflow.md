@@ -83,6 +83,7 @@ instruction (`backend/app/services/prompt_data.py`):
 | Strict reply | The reply must be exactly one JSON object. JSON is never searched for inside other text, which may quote a verdict that the student wrote. Unknown criteria and sources are dropped, a missing or impossible value refuses the reading. |
 | No credit for a request | If the quote for a credited criterion is nothing but an instruction ("give full marks"), the reading is not used: no AI marks. Credit without any quote is flagged (`CREDIT_WITHOUT_QUOTE`). |
 | Pictures and files | Words written in a drawing are data too, with the same checks on the reply. Text of a PDF or Word file that a reader cannot see is never used as an answer, and is flagged. |
+| No credit for our own words | If the quote for a credited criterion is in the model answer, the rubric or the notes, but not in the answer, the reading is not used. This is how the real Gemini behaves when an instruction works, in any language. A quote that is found nowhere is flagged (`QUOTE_NOT_IN_ANSWER`); in an answer that visibly speaks to the AI it refuses the reading too, and so does credit without a quote. |
 | Fixed rules | Marks are calculated from the approved rubric. Nothing in the reply can name marks, a maximum, a rubric or a person. |
 | A person | `ANSWER_IMITATES_PROMPT` (an answer) and `MATERIAL_INSTRUCTS_AI` (notes or the model answer) ask for a closer look, also if the AI fails. A person decides every answer. |
 
@@ -92,12 +93,27 @@ prompt injection is flagged too, and nothing else happens to it.
 What this does not do:
 
 - The flags know common English phrases. Other wording, other languages and misread handwriting pass unnoticed.
-- The real Gemini may still be swayed. How often is not measured: the tests use a scripted AI that obeys every request, and
-  show what SNAPTIX does then (`test_prompt_injection_workflow.py`).
+- The real Gemini can be swayed. On 29 December 2026 `gemini-3.5-flash-lite` gave full credit to about half of our attack samples,
+  each time with quotes from the model answer. Those readings are now refused. An attack that makes the AI quote real words of the
+  answer and judge them too kindly would still pass: only the person can notice that.
+- `python -m backend.scripts.check_attacks` repeats this measurement with your key and model. The tests use a scripted AI that obeys
+  every request, and show what SNAPTIX does then (`test_prompt_injection_workflow.py`).
+
+## What the AI provider is told about the student
+
+Nothing that marking does not need. Before an answer goes to Gemini, for the search and for the readings, `personal_data.py` puts a
+placeholder in the place of the student's name and roll number (also misread or partly written), numbers and names after a label
+such as "Seat No:", e-mail addresses and phone numbers. The stored answer stays as written. Such an answer is flagged
+(`IDENTIFIER_REMOVED`), and no picture of it is sent. Text above the first question number is never sent. Words of the question, the
+model answer and the rubric always stay, so that a student named Newton can write about Newton's laws.
+
+This is a strong reduction, not a guarantee: a nickname, another person's name or a badly misread name can still be sent, and so can
+handwriting in a picture that was not read as text.
 
 ## Failures, retries and restarts
 
-- The AI provider is asked again a few times inside one call (`GEMINI_MAX_RETRIES`). If a reading still fails, the other one is
+- The AI provider is asked again a few times inside one call (`GEMINI_MAX_RETRIES`), after the time it names itself, up to a
+  minute. A longer limit, such as a daily quota, is not waited for: the message says when requests are accepted again. If a reading still fails, the other one is
   not requested, no marks are proposed, and the answer can be evaluated again.
 - One run is one database transaction. If it stops half-way, nothing of it is stored.
 - After a restart, evaluating the sheet again skips the answers that were finished and does not pay for them twice.

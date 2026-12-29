@@ -6,13 +6,15 @@ import logging
 import re
 import unicodedata
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Callable, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from backend.app.services import evaluation_service
 from backend.app.services.assessment_engine import VALID_STATUSES
-from backend.app.services.prompt_data import RULES, as_data, is_only_instruction
+from backend.app.services.personal_data import PLACEHOLDER
+from backend.app.services.prompt_data import RULES, as_data, is_only_instruction, tries_to_instruct
 
 logger = logging.getLogger(__name__)
 
@@ -76,13 +78,28 @@ class EvalInput:
     ocr_confidence: float = 1.0
 
 
+def reply_schema(*more: str) -> Dict:
+    """The shape of the reply, which the provider enforces. checked_output still checks everything. `more`: further texts."""
+    text = {"type": "string"}
+    fields = {"code": text, "status": {"type": "string", "enum": sorted(VALID_STATUSES)}, "evidence": text, **{name: text for name in more},
+              "rationale": text, "confidence": {"type": "number"}, "source_refs": {"type": "array", "items": text}}
+    return {"type": "object", "required": ["criteria"], "properties": {"criteria": {
+        "type": "array", "items": {"type": "object", "properties": fields, "required": list(fields)}}}}
+
+
+class Rules(str):
+    """The system instruction, with the shape of the reply it asks for."""
+    schema: Dict
+
+
 class Prompt(str):
     """What is sent as the message: data only. `rules` goes separately, as the provider's system instruction."""
-    rules: str
+    rules: Rules
 
-    def __new__(cls, data: str, rules: str) -> "Prompt":
+    def __new__(cls, data: str, rules: str, schema: Optional[Dict] = None) -> "Prompt":
         self = super().__new__(cls, data)
-        self.rules = rules
+        self.rules = Rules(rules)
+        self.rules.schema = schema or reply_schema()
         return self
 
     def sha256(self) -> str:
@@ -152,9 +169,9 @@ def _norm(text: str) -> str:
 
 def quote_in_answer(quote: str, answer: str) -> bool:
     """True when every part of the quote (parts joined by "..." or "…") occurs in the answer, ignoring case, spacing and
-    typographic quotes. An empty quote is not a claim about the answer, so it is not checked here."""
+    typographic quotes. Where an identifier was taken out, the quote has a placeholder instead: it is left aside. An empty quote is not a claim about the answer, so it is not checked here."""
     haystack = _norm(answer)
-    parts = [p.strip(" \"'.,;:") for p in re.split(r"\.\.\.|…", _norm(quote))]
+    parts = [p.strip(" \"'.,;:") for p in re.split(r"\.\.\.|…", _norm(PLACEHOLDER.sub("...", quote)))]
     parts = [p for p in parts if p]
     return all(p in haystack for p in parts)
 
@@ -165,10 +182,13 @@ def sha256(text: str) -> str:
 
 def parse_reply(raw: str) -> Dict:
     """The reply must be one JSON object and nothing else, at most in a code fence. JSON is never searched for inside other
-    text: the reply may quote the student, and an answer can contain a verdict of its own."""
+    text: the reply may quote the student, and an answer can contain a verdict of its own. The real Gemini sometimes sends the
+    list of criteria without the object around it (1 reply in 12 to 15 in December 2026): it is the same reply, checked as strictly."""
     text = (raw or "").strip()
     fenced = re.fullmatch(r"```(?:json)?\s*\n(.*)\n\s*```", text, re.S)
     data = json.loads(fenced[1] if fenced else text)
+    if isinstance(data, list) and data and all(isinstance(item, dict) and "code" in item for item in data):
+        data = {"criteria": data}
     if not isinstance(data, dict):
         raise ValueError("not a JSON object")
     return data
@@ -206,6 +226,39 @@ def refuse_credit_for_instructions(quotes: Dict[str, str], out: EvaluatorOutput)
                                    "Its reading was not used: mark this answer yourself.")
 
 
+MIN_ALIKE = 0.7  # of a quote and the nearest words of the answer: "SYN-ACK" for a misread "SVN-ACK", but not for "SYN"
+
+
+def _nearly_in(quote: str, answer: str) -> bool:
+    quote, answer = _norm(quote), _norm(answer)
+    match = SequenceMatcher(None, quote, answer, autojunk=False).find_longest_match()
+    start = max(0, match.b - match.a)
+    return SequenceMatcher(None, quote, answer[start:start + len(quote)], autojunk=False).ratio() >= MIN_ALIKE
+
+
+def refuse_quotes_of_the_material(out: EvaluatorOutput, inp: EvalInput) -> None:
+    """Credit for words that are in the model answer or the rubric, but not in the answer. The real Gemini did this whenever an
+    instruction in the answer worked, in any language, and never for an ordinary weak answer (docs/ai-workflow.md). Words
+    that are found nowhere only get the flag QUOTE_NOT_IN_ANSWER."""
+    material = "\n".join([inp.question, inp.model_answer, *(str(t) for c in inp.criteria for t in [c["description"], *(c["expected_concepts"] or [])]),
+                          *(c["text"] for c in inp.context)])
+    copied = sorted({c.code for c in out.criteria if c.status in CREDIT and c.evidence.strip()
+                     and not quote_in_answer(c.evidence, inp.student_answer) and quote_in_answer(c.evidence, material)
+                     and not _nearly_in(c.evidence, inp.student_answer)})
+    if copied:
+        raise EvaluatorOutputError(f"The AI gave credit for words of the model answer that the student did not write ({', '.join(copied)}). "
+                                   "Its reading was not used: mark this answer yourself.")
+
+
+def refuse_unproven_credit(out: EvaluatorOutput, inp: EvalInput) -> None:
+    """In an answer that speaks to the AI, credit needs words that are really there. Elsewhere a missing or wrong quote is a flag."""
+    unproven = sorted({c.code for c in out.criteria if c.status in CREDIT and not (
+        c.evidence.strip() and (quote_in_answer(c.evidence, inp.student_answer) or quote_in_answer(c.evidence, as_data(inp.student_answer))))})
+    if unproven and tries_to_instruct(inp.student_answer):
+        raise EvaluatorOutputError(f"The answer speaks to the AI, and the AI gave credit without words from the answer ({', '.join(unproven)}). "
+                                   "Its reading was not used: mark this answer yourself.")
+
+
 def evaluate(inp: EvalInput, llm: Optional[LLM] = None) -> tuple[EvaluatorOutput, Dict]:
     """Returns validated evidence plus diagnostics. Raises EvaluatorOutputError on bad output,
     GeminiUnavailableError (from the reused layer) on provider failure -- never fabricates.
@@ -217,6 +270,8 @@ def evaluate(inp: EvalInput, llm: Optional[LLM] = None) -> tuple[EvaluatorOutput
     raw = (llm or _default_llm)(prompt)
     out, dropped = checked_output(raw, inp.criteria, inp.context)
     refuse_credit_for_instructions({c.code: c.evidence for c in out.criteria}, out)
+    refuse_quotes_of_the_material(out, inp)
+    refuse_unproven_credit(out, inp)
     unverified = sorted(c.code for c in out.criteria if c.evidence.strip()
                         and not (quote_in_answer(c.evidence, inp.student_answer) or quote_in_answer(c.evidence, as_data(inp.student_answer))))
     return out, {"dropped_codes": dropped, "unverified_quotes": unverified,

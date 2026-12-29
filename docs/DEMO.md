@@ -23,6 +23,9 @@ Only one SNAPTIX can run at a time: stop the normal one first. Then, at http://l
 
 - [ ] `check_services` says "Everything asked for works", or you know what is missing. Without `QDRANT_URL` it says that Qdrant was
   not checked: marking then works without the approved notes, and the review page says so.
+- [ ] **The key's daily limit is enough.** A free Gemini key allowed only 20 requests a day for `gemini-3.5-flash` in December 2026. The
+  class needs 18 for one round, because each answer is read twice, and `check_services` needs 8. Use a key with billing, or a
+  model with a higher limit (`GEMINI_MODEL`, tried with `gemini-3.5-flash-lite`), or `SECOND_READING_ENABLED=false`.
 - [ ] Three browser profiles (or private windows), because one browser holds one signed-in session: **admin**, **faculty**, **student**.
 - [ ] The admin has invited the faculty member, and the faculty account exists (step 1 below shows it once more with a grader).
 - [ ] Go through all steps once. Read the four sheets `23CS002` to `23CS005` in advance (steps 3 and 4) and leave only `23CS001`

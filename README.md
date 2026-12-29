@@ -354,7 +354,8 @@ on every push and pull request to `main`.
   it is also emailed if a mail server is configured, which has not been tried with a real one. There is no college SSO
   and no multi-factor sign-in.
 - **Not security-hardened for deployment.** Known risks and recommendations are in [docs/security.md](docs/security.md).
-- **No live-service tests.** Automated tests use fakes for Gemini, Qdrant and PaddleOCR.
+- **Gemini is hardly tried for real.** CI uses a scripted AI. One run by hand with a small model is described in
+  [docs/testing.md](docs/testing.md#what-passing-tests-do-not-show). Qdrant and PaddleOCR (printed text) are tried for real in GitHub Actions.
 - **In-process background jobs and local file storage.** There is no durable job queue or object storage.
 - **Direct attainment only.** From assessments, for one faculty member's own courses; no surveys.
 - **Rubrics are not versioned.** A rubric already used for grading cannot be replaced.

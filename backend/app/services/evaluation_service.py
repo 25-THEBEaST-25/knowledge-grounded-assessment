@@ -9,6 +9,7 @@ from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 
+from backend.app.services.personal_data import without_identifiers
 from backend.app.services.prompt_data import RULES, as_data, tries_to_instruct
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,22 @@ def _retry_backoff_seconds(attempt: int) -> float:
     return _RETRY_BACKOFF_BASE_SECONDS * (2**attempt)
 
 
+# A provider that says when to ask again is not asked earlier. Its limits are counted by the minute, so more is not worth waiting for.
+_MAX_PROVIDER_WAIT_SECONDS = 60.0
+
+
+def _provider_wait_seconds(exc: Exception) -> float:
+    """The "retryDelay" of a rate-limit reply ("23s"), or 0."""
+    details = getattr(exc, "details", None)
+    error = details.get("error", details) if isinstance(details, dict) else {}
+    waits = [0.0]
+    for item in (error.get("details") if isinstance(error, dict) else None) or []:
+        found = re.fullmatch(r"(\d{1,6}(?:\.\d{1,9})?)s", str(item.get("retryDelay", ""))) if isinstance(item, dict) else None
+        if found:
+            waits.append(float(found[1]))
+    return max(waits)
+
+
 def _is_retryable(exc: Exception) -> bool:
     """Whether ``exc`` looks like a transient provider/network failure.
 
@@ -95,6 +112,11 @@ def _raise_as_unavailable(exc: Exception) -> None:
     into the safe, typed error the API routers map to a 503 -- never a raw
     provider stack trace or the API key to the client."""
     if isinstance(exc, genai_errors.APIError):
+        if exc.code == 429 and _provider_wait_seconds(exc) > _MAX_PROVIDER_WAIT_SECONDS:  # a limit by the day, not by the minute
+            minutes = round(_provider_wait_seconds(exc) / 60)
+            raise GeminiUnavailableError(
+                f"AI evaluation is rate-limited: the provider accepts requests again in about {minutes} minutes."
+            ) from exc
         if exc.code == 429:
             raise GeminiUnavailableError(
                 "AI evaluation is temporarily rate-limited. Please try again shortly."
@@ -119,7 +141,9 @@ def _call_gemini(model_name: str, contents, rules: Optional[str] = None):
     fallback in ``evaluate_answer``. ``rules`` is the system instruction: what we tell the model, kept apart from
     ``contents``, which holds text that other people wrote. With rules, the reply must be JSON.
     """
-    config = {"config": genai_types.GenerateContentConfig(system_instruction=rules, response_mime_type="application/json")} if rules else {}
+    schema = getattr(rules, "schema", None)  # text_evaluator.Rules: the provider then enforces the shape of the reply
+    config = {"config": genai_types.GenerateContentConfig(system_instruction=rules and str(rules), response_mime_type="application/json",
+                                                          response_json_schema=schema)} if rules else {}
     attempts = _MAX_RETRIES + 1
     last_exc: Optional[Exception] = None
 
@@ -132,7 +156,8 @@ def _call_gemini(model_name: str, contents, rules: Optional[str] = None):
             last_exc = exc
             code = getattr(exc, "code", None)
             retryable = _is_retryable(exc)
-            is_last_attempt = attempt == attempts - 1
+            asked_to_wait = _provider_wait_seconds(exc)
+            is_last_attempt = attempt == attempts - 1 or asked_to_wait > _MAX_PROVIDER_WAIT_SECONDS
 
             if not retryable or is_last_attempt:
                 logger.warning(
@@ -141,7 +166,7 @@ def _call_gemini(model_name: str, contents, rules: Optional[str] = None):
                 )
                 break
 
-            backoff = _retry_backoff_seconds(attempt)
+            backoff = max(_retry_backoff_seconds(attempt), asked_to_wait)
             logger.warning(
                 "Gemini call failed on attempt %d/%d (code=%s) -- retrying in %.1fs",
                 attempt + 1, attempts, code, backoff,
@@ -176,7 +201,8 @@ def _extract_json(raw_text: str) -> dict:
         except json.JSONDecodeError:
             pass
 
-    raise RuntimeError(f"Gemini returned non-JSON output: {raw_text[:1000]}")
+    # Its size only: the reply can quote the student, and this message reaches the log.
+    raise RuntimeError(f"Gemini returned non-JSON output ({len(raw_text)} characters).")
 
 
 def extract_authoritative_max_score(rubric: Dict[str, Any]) -> float:
@@ -271,6 +297,10 @@ def evaluate_answer(
     to resolve OCR corruption, never to invent content it can't actually read.
     """
     authoritative_max = extract_authoritative_max_score(rubric)
+    # Nobody has said here who the student is: labelled names and numbers, e-mail addresses and phone numbers are taken out.
+    cleaned = without_identifiers(student_answer, keep=f"{question}\n{model_answer}\n{json.dumps(rubric, ensure_ascii=False)}")
+    if cleaned.removed:
+        student_answer, image_bytes = cleaned.text, None  # it cannot be taken out of a picture
 
     ocr_caveat = ""
     if ocr_confidence < 1.0:

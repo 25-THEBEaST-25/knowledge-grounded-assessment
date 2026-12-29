@@ -28,6 +28,7 @@ Read these functions with one question each. If you find a way around one of the
 | `services/student_portal.py` | Can a student see anything before publishing, or anything of somebody else? |
 | `api/access.py`, and the right each route asks for | Does each route ask for the right permission? [api.md](api.md) lists them all |
 | `services/evaluation_graph.py`, `services/prompt_data.py` | Can the AI decide a mark, or can an answer instruct it? |
+| `services/personal_data.py`, and where `orchestrator.py` calls it | Can a student's name or number still reach Gemini? |
 | `services/attainment.py`, `services/programme_attainment.py` | Do the formulas match [obe-attainment.md](obe-attainment.md)? |
 | `alembic/versions`, those not on `main` | Does an upgrade change an existing mark, answer or review? |
 

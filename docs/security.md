@@ -140,9 +140,12 @@ Audit rows and reviews are never deleted or updated by the application.
 - **An uploaded Word sheet can be downloaded by faculty as it is.** It is always sent as a download, never shown by the
   site, but SNAPTIX does not scan it: open it in Word's protected view.
 - **Answer text and reference material are sent to Google Gemini**, and pictures of answers too if
-  `VISUAL_EVALUATION_ENABLED` is switched on (off by default). A name above the first question number is left out and shown to
-  faculty only; a name inside an answer, or on a later page, is part of the text and is sent. Check this against institutional policy before
-  using real student data.
+  `VISUAL_EVALUATION_ENABLED` is switched on (off by default). The student's name and roll number, labelled numbers, e-mail
+  addresses and phone numbers are taken out first, and text above the first question number is never sent
+  ([ai-workflow.md](ai-workflow.md#what-the-ai-provider-is-told-about-the-student)). This reduces what is sent and guarantees nothing: a nickname or a
+  badly misread name can remain. The older routes `/evaluation/evaluate` and `/handwritten/evaluate` do not know who the student is
+  and only find labelled names and numbers. Google may use what is sent on a **free** key to improve its products: use a paid
+  key for students' work, and check all of this against institutional policy.
 - **A faculty member can claim a roll number before any other course has it.** They put it on their own roster, invite it and
   register the account themselves; a sheet uploaded later in another course then belongs to that account, whose holder can
   read its published result. Every step is in the audit log, and the roster shows that the roll number has an account.
