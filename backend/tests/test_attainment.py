@@ -17,7 +17,7 @@ from backend.tests.test_assessment_access import Account, accept_all, world  # n
 from backend.tests.test_course_plans_api import add_outcome, add_questions, map_question, new_assessment, new_plan, plan_audit, set_role, w  # noqa: F401 (fixture)
 
 START = datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc)
-NOTHING = {"students": None, "reached": None, "share_percent": None, "level": None, "undecided": None}
+NOTHING = {"students": None, "reached": None, "share_percent": None, "level": None, "undecided": None, "no_maximum": None}
 
 
 def sheet(assessment: str, roll: str, marks: dict, *, published=True, status="FINAL", at=0, maxima=None, rubric=None) -> str:

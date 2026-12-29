@@ -23,7 +23,7 @@ export default function StudentLiveResults() {
       <SessionBar role="student" />
       {err && <p role="alert" className="mb-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{err}</p>}
       {/* On an error nothing is listed: "no results" would wrongly suggest the student has none. */}
-      {rows === null ? <Loader2 className="animate-spin text-slate-400" /> : err ? null : rows.length === 0 ? (
+      {rows === null ? <Loader2 className="animate-spin text-slate-500" /> : err ? null : rows.length === 0 ? (
         <EmptyState icon={BookOpen} title="No published results yet" description="AI-proposed marks are never shown until faculty finalise them." />
       ) : rows.map((r, i) => (
         <Card key={i /* titles are not unique */} className="mb-4">

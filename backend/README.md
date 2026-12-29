@@ -103,8 +103,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0015 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans, 0015 programmes, terms and the PO/PSO method
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0016 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans, 0015 programmes, terms and the PO/PSO method, 0016 indexes
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -152,6 +152,8 @@ Downgrading drops them, with everything faculty entered in their plans.
 it covered), and a plan's programme and PO/PSO method (NULL). No existing value changes; on SQLite `course_plans` is rebuilt in
 the migration's transaction. Its downgrade refuses, changing nothing, while somebody has plans for two terms of one subject.
 
+`0016` adds indexes on the audit log and on the rubric criteria that evidence and scores refer to. No value changes.
+
 After upgrading, run `python -m backend.app.cli check-results` (read-only) too. It lists students with more than one published
 result in an assessment, which earlier versions allowed (the owner unpublishes the ones that do not count, with a reason), and
 final marks that came from accepting an evaluation that had judged nothing (a person reviews them again).
@@ -169,7 +171,7 @@ them (see the root README).
 | URL | Purpose |
 | --- | --- |
 | http://localhost:8000/health | Liveness check: `{"status": "healthy"}` |
-| http://localhost:8000/docs | Swagger UI (interactive API documentation) |
+| http://localhost:8000/docs | Swagger UI (interactive API documentation), only with `API_DOCS=true` |
 | http://localhost:8000/redoc | ReDoc |
 | http://localhost:8000/openapi.json | OpenAPI schema |
 
@@ -441,7 +443,7 @@ python -m pytest backend/tests/test_assessment_workflow.py -q
   assumed: a real 3-question evaluation was only about 7% faster at concurrency 3 than sequentially, because the
   Gemini API appeared to serialise concurrent requests from one key. See `pipeline_service._max_evaluation_concurrency`.
 - The standalone `/handwritten/evaluate` pipeline flags uncertain OCR evidence (`OCR_UNCERTAINTY_*`) and, when
-  `VISUAL_FALLBACK_ENABLED=true`, sends the cropped answer region to Gemini. The assessment workflow does not
-  send images to Gemini.
+  `VISUAL_FALLBACK_ENABLED=true` and `VISUAL_EVALUATION_ENABLED=true` (off by default), sends the cropped answer region to
+  Gemini. The second setting alone decides for the whole application whether pictures of answers leave the computer.
 - `/materials/*` uses the in-memory knowledge repository (`knowledge_repository.InMemoryKnowledgeRepository`),
   which is lost on restart. The assessment workflow uses PostgreSQL and Qdrant instead.

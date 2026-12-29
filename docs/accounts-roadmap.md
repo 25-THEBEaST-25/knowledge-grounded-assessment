@@ -97,7 +97,8 @@ repository as approved material. With the key that stays as it was; with an acco
 ## Remaining technical debt
 
 - Login and code limits are in memory and per process; a restart clears them. Membership and admin routes need an
-  account and are audited, but have no rate limit of their own.
+  account and are audited, but have no rate limit of their own. Uploads and evaluations are limited per account
+  (`usage_limits.py`).
 - Evaluation traces and the older knowledge repository are in memory and unbounded; a restart clears them.
 - An owner adding a grader learns whether an email belongs to an active faculty account.
 - No overall request rate limit; deploy behind a reverse proxy that has one.

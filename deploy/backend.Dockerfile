@@ -12,8 +12,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY backend/requirements.txt backend/requirements.txt
-RUN pip install -r backend/requirements.txt
+COPY backend/requirements.txt backend/requirements.lock backend/
+RUN pip install -r backend/requirements.txt -c backend/requirements.lock
 COPY backend backend
 COPY pytest.ini ./
 

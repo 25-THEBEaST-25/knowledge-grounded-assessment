@@ -210,7 +210,9 @@ embedded with Gemini (`EMBEDDING_MODEL`), and stored in Qdrant with payload meta
 
 At evaluation, the query is the subquestion text plus the student answer. The Qdrant filter requires the same
 assessment, `approved = true`, and a scope of this subquestion or `*`. **Material from another assessment can
-never be retrieved.** Up to four chunks are returned and labelled `S1`–`S4`.
+never be retrieved.** Up to four chunks are returned and labelled `S1`–`S4`. Each is then compared with the database: a passage of
+a document that is not approved, or of an earlier version of the question, its model answer or its criteria, is left out. The
+index can be behind, because an approval also goes through when the vector store fails.
 
 | `retrieval_status` | Meaning |
 | --- | --- |
@@ -269,6 +271,7 @@ reasoning are not compared.
 | They differ on any criterion, or one contradicts itself | **No AI marks**: `ai_marks` is `null`, never 0, an average or one of the two. No criterion score is stored, the AI total is `null`, the answer is flagged `READINGS_DIFFER`, and Accept is refused (422). The review page shows both readings side by side and marks the criteria that differ; a person decides with Modify or Reject. Audit: `response.readings_differ` |
 | Either reading fails | The evaluation fails as described under [Gemini failure](#gemini-failure-and-why-faculty-must-intervene): no marks, and it can be evaluated again. After a failed first reading the second is not attempted |
 | The answer, question or model answer changes during either reading | Both readings are discarded (audit `evaluation.discarded_stale`) |
+| An unexpected error in the software | Nothing of that answer is stored; it is flagged `EVALUATION_CRASHED`, the kind of error is in the audit log (`evaluation.failed`), and the other answers go on |
 
 A disagreement is a finished evaluation: evaluating the sheet again skips it, so that nobody gets marks by trying until the
 readings agree. It is read again when its text, question or model answer changes, or with `force=true` on the API. The
@@ -295,7 +298,7 @@ all three.
 | The change waits for approval | Evaluating a sheet that answers the question is refused (409) and changes nothing, forced or not. Until now it dropped the earlier AI marks. New notes alone do not stop an evaluation |
 | The change is approved | The earlier AI marks stay visible, marked outdated (`ai_outdated`), and cannot be accepted (422). **Evaluate again** on the review page judges only those answers; the earlier run stays in the history |
 | It changes while an evaluation runs | That answer's new marks are discarded (audit `evaluation.discarded_stale`), the earlier ones stay |
-| A person had already decided the marks | The marks are kept, but publishing the result is refused (409) until a person decides them again; they may stay the same. The review page says what changed since (`changed_since_review`: question, model answer or the answer's text). A result that is already published stays as it is |
+| A person had already decided the marks | The marks are kept, but publishing the result is refused (409) until a person decides them again; they may stay the same. The review page says what changed since (`changed_since_review`: question, model answer or the answer's text). A changed rubric (`criteria`) is shown there too but does not stop publishing: whether it should is a decision the owner of this policy has not made. A result that is already published stays as it is |
 
 Putting the earlier text back makes the AI marks current again. The question's fingerprint is recorded since this rule
 exists; earlier evaluations are compared by their model answer only. What changed since a review is read from the audit
@@ -392,6 +395,7 @@ published before these rules, out of a smaller maximum, stay as the student saw 
 A review is saved only for the texts the page showed (`texts_version`): if the question, the model answer or the answer's
 text has changed since, it is refused (409), whatever the action. Accept saves only the AI marks the page showed (`ai_marks`): if an evaluation or a correction has changed or removed them,
 also while the review is being saved, it is refused (409) and nothing is saved.
+The page keeps unsent marks, comments and corrections for each answer and marks its tab "not sent".
 Reviews are **append-only**: the AI result is never
 overwritten, and the latest review defines the final marks. Each review writes an audit row and recomputes the
 submission totals. When every answer has been reviewed, the result becomes `FINAL` and the submission `FINAL`.
@@ -800,6 +804,9 @@ student/document text is delimited as untrusted data.
 - Handwriting accuracy is unvalidated: no genuine handwriting sample has been tested.
 - Accounts are invite-only; there is no SSO. Codes are handed over by hand, or also emailed if a mail server is configured
   ([deployment.md](deployment.md#email-delivery-of-codes)); that is not tested against a real one.
+- The pages show some statuses as the codes the API uses (`NEEDS_REVIEW`, `MATERIALS_APPROVED`, `INDEXED`), not in words.
+- What is typed on the review page is kept while another answer of the same sheet is open, and only there: leaving or reloading
+  the page loses it, after a warning.
 - Page images are shown unannotated; bbox regions are stored but not overlaid.
 - Technical debt: `GET /assessments/{id}/audit` scopes rows by resolving the assessment's current entities, because
   `audit_logs` has no `assessment_id` column. Force-reprocessing an unreviewed submission replaces its uncorrected
@@ -832,7 +839,9 @@ student/document text is delimited as untrusted data.
   re-confirmed or re-evaluated; the review page says so, and marks are adjusted with **Modify**.
 - While a submission is `EVALUATING`, text corrections, OCR confirmation, further evaluation requests and processing
   (forced or not) are refused (409). Faculty reviews are **not** refused during a run.
-- Workflow evaluation is text-only; the answer image is not sent to Gemini.
+- The answer image is sent to Gemini only for drawings, and only with `VISUAL_EVALUATION_ENABLED`.
+- `force=true` evaluates again whatever is stored. If the provider then fails, the earlier AI proposal is in **Evaluation runs**
+  and no longer in the marks: nothing shows an old proposal as the result of a new run. Marks a person decided stay.
 - A student sees results only for the student record linked at registration; the roll number on an uploaded sheet
   must match the invitation's (compared without regard to case or width).
 

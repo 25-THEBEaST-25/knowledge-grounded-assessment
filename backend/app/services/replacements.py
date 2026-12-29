@@ -68,6 +68,27 @@ def replaced_by(db: Session, sub: m.Submission):
     return new.id if new is not None and new.id != sub.id and new.created_at >= sub.created_at else None
 
 
+def of_assessment(db: Session, a: m.Assessment, subs: List[m.Submission]) -> Dict:
+    """replaced_by(), replaces() and the open permission of all these sheets of one assessment, by sheet id: the same answers
+    with two queries, however many sheets there are."""
+    earlier = dict(db.execute(select(m.ReplacementPermission.new_submission_id, m.ReplacementPermission.submission_id).where(
+        m.ReplacementPermission.assessment_id == a.id, m.ReplacementPermission.new_submission_id.is_not(None))).all())
+    newest: Dict = {}
+    for s in subs:
+        if s.id in earlier and (s.student_id not in newest or s.created_at > newest[s.student_id].created_at):
+            newest[s.student_id] = s
+    unused: Dict = {}
+    for p in _unused(db, a.id):
+        unused.setdefault(p.student_id, p)
+    out = {}
+    for s in subs:
+        new = newest.get(s.student_id)
+        by = new.id if new is not None and new.id != s.id and new.created_at >= s.created_at else None
+        out[s.id] = {"replaced_by": by and str(by), "replaces": str(earlier[s.id]) if s.id in earlier else None,
+                     "replacement_open": view(a, None if by else unused.get(s.student_id))}
+    return out
+
+
 def replaces(db: Session, sub: m.Submission):
     return db.scalar(select(m.ReplacementPermission.submission_id).where(m.ReplacementPermission.new_submission_id == sub.id))
 

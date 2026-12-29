@@ -5,6 +5,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from backend.app import usage_limits
 from backend.app.services.materials_service import max_upload_bytes
 
 TOO_LARGE = "Request is too large."
@@ -69,17 +70,25 @@ STUDENT_PREFIX = "/students/me/"
 
 def _staff_session(scope) -> None:
     """The session a write needs, with its CSRF token, checked as the routes check it: a student session under
-    /students/me/, otherwise a faculty or admin one. Raises HTTPException."""
+    /students/me/, otherwise a faculty or admin one. Expensive work is also counted here, before a large body is read. Raises
+    HTTPException."""
     from backend.app.api import access  # imported here: access imports the routers' helpers
     from backend.app.db.session import new_session
 
     request = Request(scope)
     with new_session() as db:
         if scope["path"].startswith(STUDENT_PREFIX):
-            access.student(request, db)
+            caller = access.student(request, db)
         else:
-            access.staff(request, db)
+            caller = access.staff(request, db)
+        account, role = caller.user.id, caller.role
         db.commit()  # last_seen_at
+    if usage_limits.is_heavy(scope["method"], scope["path"]):
+        wait = usage_limits.wait_seconds(account, role)
+        if wait:
+            raise HTTPException(429, f"Too many uploads or evaluations from your account within an hour. Nothing was "
+                                     f"changed. Try again in {max(1, round(wait / 60))} min.",
+                                headers={"Retry-After": str(wait)})
 
 
 class AuthBeforeBodyMiddleware:

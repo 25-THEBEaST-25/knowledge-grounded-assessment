@@ -562,3 +562,35 @@ def test_two_changes_of_a_maximum_at_once_run_one_after_the_other(pg):
         assert [r["from"] for r in rows] == chain[:-1] and chain[0] == 4  # each started from what the previous one left
         assert db.get(m.SubQuestion, sqid).max_marks == chain[-1]
         assert db.query(m.HumanReview).filter_by(response_id=rid).one().max_marks == 4
+
+
+def test_holding_the_sheets_does_not_stop_an_answer_from_being_stored(pg):
+    """A new answer row refers to its sheet, for which PostgreSQL takes a key lock. Changing the maximum of a question holds
+    every sheet of the assessment, and must not make the reading of one wait for that; changing the sheet itself waits."""
+    sid, answer = _confirmed(pg)
+    with new_session() as holding, new_session() as other:
+        review_service.hold_submissions(holding, holding.get(m.Submission, sid).assessment_id)
+        other.execute(text("SET LOCAL lock_timeout = '500ms'"))
+        asked = other.get(m.SubQuestion, other.get(m.StudentResponse, answer).subquestion_id)
+        new = m.SubQuestion(question_id=asked.question_id, key="z", full_id="Q1z")
+        other.add(new)
+        other.flush()
+        other.add(m.StudentResponse(submission_id=sid, subquestion_id=new.id))
+        other.flush()
+        with pytest.raises(OperationalError):
+            other.execute(update(m.Submission).where(m.Submission.id == sid).values(status="FAILED"))
+        other.rollback()
+
+
+def test_characters_postgresql_refuses_do_not_lose_the_evaluation(pg, monkeypatch):
+    import json
+
+    def odd(prompt):
+        out = json.loads(fake_llm_factory()(prompt))
+        for c in out["criteria"]:
+            c["rationale"] = "a\x00b\ud800c"
+        return json.dumps(out)
+    monkeypatch.setattr(text_evaluator, "_default_llm", odd)
+    sheet = run(pg, submit(pg, setup_assessment(pg)))
+    assert [r["ai_marks"] for r in sheet["responses"]] == [4, 2]
+    assert sheet["responses"][0]["criteria"][0]["evidence"]["rationale"] == "abc"

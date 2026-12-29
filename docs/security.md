@@ -39,11 +39,18 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | Tests ran with the developer's real keys, because a service loaded `.env` again | One loader that respects `SNAPTIX_SKIP_DOTENV` | `project_env.py` |
 | Non-ASCII `Authorization` header caused HTTP 500 | HTTP 401 | `api/access.py` |
 | Request bodies were read completely before the caller was checked | Every writing request without a staff session and its CSRF token is refused before its body is read; HTTP 413 above twice `MAX_UPLOAD_MB` (at least 2 MB) | `http_limits.py` |
+| Text made to slow down a pattern (hundreds of spaces after a "Q", long runs of digits): matching holds up the whole server | A run of spaces counts as one while question numbers are looked for; every step that reads a sheet or a rubric is tested with hostile texts of 200,000 characters | `services/question_numbers.py`, `tests/test_question_numbers.py` |
 | Small PDF declaring a huge page (a 188-byte file used about 2 GB) | Render scale reduced to stay within the OCR image limits | `services/document_worker.py` |
 | Rare image formats, where most Pillow advisories are | Only JPEG, PNG and WebP are decoded | `services/ocr_service.py` |
 | DOCX that unpacks to a huge size | Refused above 100 MB unpacked; its pictures are checked for size before they are decoded, and linked ones are never fetched | `services/docx_utils.py`, `services/document_worker.py` |
 | PDF or DOCX built to keep a parser busy (a 64 KB DOCX froze the API for 15 s, a 2 KB PDF rendered for over 2 minutes) | Parsed in a child process without server secrets: 30 s to read text, 120 s to render (30 s for the page view), 2 GB memory on Linux and macOS, two at a time | `services/document_sandbox.py` |
 | One slow upload blocked every other request | Uploads run in worker threads. One never waits for an upload to, or an approval of, another assessment, except that scanned material is read one file at a time | `api/assessments.py`, `api/materials.py` |
+| A script, a retry loop or a stolen session could upload files or start paid AI calls without end | One account may start 600 uploads, readings and evaluations an hour (students: 30 uploads), then 429; counted before the body is read. `HEAVY_REQUESTS_PER_HOUR`, `STUDENT_UPLOADS_PER_HOUR` | `usage_limits.py`, `tests/test_usage_limits.py` |
+| Stored answer sheets could be read by other accounts of the computer | New files are created for the server's account only (0600, folders 0700) | `services/storage.py` |
+| Photos of answer sheets held where, when and with which device they were taken | Removed before a JPEG, PNG or WebP is stored, also inside Word and PDF files, and again when an older sheet is served; the picture itself is copied unchanged | `services/photo_metadata.py`, `tests/test_photo_metadata.py` |
+| A failed database write put names or answers in the log | Values are left out of database errors (PostgreSQL may still name the value that broke a unique rule) | `db/session.py` |
+| Looking through a PDF drew all its pages for each one shown | Only the page asked for is drawn | `api/assessments.py` |
+| `/docs` and `/openapi.json` describe the API to anyone | Off unless `API_DOCS=true`; also blocked by `deploy/Caddyfile` | `main.py` |
 | `Infinity` as marks made an assessment unreadable | Refused with 422; validation errors no longer echo submitted values | `api/assessments.py`, `main.py` |
 | Overlong names caused HTTP 500 | 422, or the stored file name is shortened | `submission_service.py`, `materials_service.py`, `storage.py` |
 | A NUL or half of an emoji (a lone surrogate) in any text caused HTTP 500, on the public sign-in too | Refused with 422 in every JSON body; other values that PostgreSQL refuses are answered with 422 | `schemas/request_body.py`, `main.py` |
@@ -81,7 +88,7 @@ carries.
 | Self-registration, chosen roles or roll numbers | Registration needs a single-use invitation; role and roll number come from it, never from the request | `services/invitations.py` |
 | One code used twice, one roll number claimed twice | Codes consumed and roll numbers linked by compare-and-set updates, backed by unique indexes; tested with simultaneous requests | `services/invitations.py` |
 | Leaked or guessed codes | 256-bit codes stored as SHA-256; expiry; revocation; optional binding to one email; wrong codes limited like wrong passwords, per address and per code (never one shared counter) | `services/invitations.py`, `api/accounts.py` |
-| Faculty claiming any student's roll number | A faculty member may invite only for a roll number on the roster of, or with a sheet in, an assessment they own, and in no assessment they do not own (otherwise an owner could claim another course's student and read their results); admins for any | `services/invitations.py` |
+| Faculty claiming any student's roll number | A faculty member may invite only for a roll number on the roster of, or with a sheet in, an assessment they own, and in no assessment they do not own (otherwise an owner could claim another course's student and read their results); checked again when the code is used; admins for any | `services/invitations.py` |
 | Deactivated or compromised accounts | Deactivation ends every session at once, revokes the open invitations and reset codes the account issued, and does not bring sessions back on reactivation; the last active admin cannot be deactivated | `services/invitations.py` |
 | `r001` and `R001` treated as two students | Roll numbers compared by `roll_key` (NFKC, trimmed, case-folded); the first form entered is kept for display | `db/models.py`, migration `0004` |
 | One faculty member reading or changing another's assessment (IDOR) | Every route that takes an assessment, submission, response or subquestion id resolves it to its assessment and checks the caller's membership there; non-members get 404, as for an id that does not exist. Ids in the URL, form or body grant nothing | `api/access.py`, `tests/test_assessment_access.py` |
@@ -118,8 +125,9 @@ Audit rows and reviews are never deleted or updated by the application.
   them. A stolen password works until it is changed or the account is deactivated.
 - **A script injected into the frontend could act as the signed-in user.** It cannot read the HttpOnly cookie, but it
   could send requests with it. The Content Security Policy does not restrict scripts.
-- **Rate limiting covers wrong passwords and codes only.** Uploads, membership changes and paid Gemini calls are not
-  throttled. The counters are per process and in memory. Everyone behind one address shares the address limit, so one
+- **Rate limits are per process and in memory**: a restart clears them. They cover wrong passwords and codes, and uploads,
+  readings and evaluations per account. Membership changes and reading are not limited, and there is no limit for all accounts
+  together. Everyone behind one address shares the address limit, so one
   person there can delay *new* sign-ins for as long as they keep trying wrong passwords.
   Uvicorn trusts `X-Forwarded-For` from 127.0.0.1, so programs on the server itself can avoid the limit; behind a proxy on
   another host, set `--forwarded-allow-ips`, or all users count as one address.
@@ -134,21 +142,33 @@ Audit rows and reviews are never deleted or updated by the application.
 - **Answer text and reference material are sent to Google Gemini**, and pictures of answers too if
   `VISUAL_EVALUATION_ENABLED` is switched on (off by default). Check this against institutional policy before
   using real student data.
-- `/docs` and `/openapi.json` are public and describe the API.
-- `docker-compose.yml` uses `qdrant/qdrant:latest`, a public development password, and Qdrant without an API key.
+- **A faculty member can claim a roll number before any other course has it.** They put it on their own roster, invite it and
+  register the account themselves; a sheet uploaded later in another course then belongs to that account, whose holder can
+  read its published result. Every step is in the audit log, and the roster shows that the roll number has an account.
+  `STUDENT_INVITES_BY_FACULTY=false` closes this: only admins then invite students. Whether to switch it is the owner's
+  decision.
+- **Faculty can find out the name behind a roll number**, and whether it has an account, by adding it to their own roster.
+  The addition is in the audit log.
+- Camera metadata is not removed from a photo that a PDF program compressed a second time, and the document properties of PDF
+  and Word files (such as the author) stay. Sheets stored before December 2026 keep it on disk and in backups.
+- `docker-compose.yml` (development only) uses a public password, and Qdrant without an API key.
 - `requirements.txt` pins direct Python dependencies. The transitive ones are fixed only if you install with
   `-c backend/requirements.lock`, as the instructions and CI do.
-- The audits cover known advisories on the day they were run. CI does not repeat them.
+- Known advisories are looked for every Monday and when a dependency changes (`.github/workflows/dependencies.yml`). It reports
+  only what has been published, and GitHub runs the weekly check only from the default branch.
+- If the database fails while an upload is being recorded, the stored file can stay behind without a record. Nobody can
+  open it through SNAPTIX, and nothing deletes it.
 
 ## Local file permissions
 
-Files are created readable by every account on the computer. On a shared or multi-user computer, restrict them (macOS and
-Linux, from the repository root):
+Stored answer sheets, and databases and logs that `scripts/start.sh` or `scripts/demo.sh` create, are for the server's account
+only. `.env` and older files are not. On a shared or multi-user computer, restrict them (macOS and Linux, from the repository
+root):
 
 ```bash
 chmod 600 .env                    # Gemini key, database password
 chmod 600 snaptix_dev.db          # names, answers and marks
-chmod -R go-rwx storage           # uploaded answer sheets
+chmod -R go-rwx storage           # answer sheets stored before December 2026; newer ones are private already
 ls -l .env snaptix_dev.db         # expected: -rw-------
 ```
 
@@ -164,7 +184,7 @@ but an ignored file can still be added with `git add -f`. Photos contain the pla
 3. Set a new PostgreSQL password, a Qdrant API key and a fixed Qdrant version; keep both off public networks.
 4. Run the API as an unprivileged user with a memory limit, and only one Uvicorn worker.
 5. Restrict access to `STORAGE_DIR`, backups and `.env` (`chmod 600 .env`).
-6. Block `/docs` and `/openapi.json` at the proxy.
+6. Leave `API_DOCS` off, and block `/docs` and `/openapi.json` at the proxy too.
 
 The full checklist, with backups and restores: [deployment.md](deployment.md).
 
@@ -173,4 +193,4 @@ The full checklist, with backups and restores: [deployment.md](deployment.md).
 - Institutional single sign-on and multi-factor sign-in.
 - A nonce-based script policy.
 - A worker service without file and network access for parsing files and OCR.
-- A hashed Python lockfile and scheduled dependency audits in CI.
+- A Python lockfile with hashes.

@@ -199,6 +199,7 @@ def detect_contradictions(evaluator_outputs: Dict[str, EvaluatorOutput]) -> List
 
 # In-memory evaluation trace store for audit trail. Each trace remembers who created it and for which assessment, so
 # that GET /evaluation/trace shows it only to them (api/evaluation.py); a trace id alone grants nothing.
+MAX_TRACES = 1000
 NO_OWNER = "none"  # stored by code that names no account: shown to nobody
 _trace_store: Dict[str, EvaluationTrace] = {}
 _trace_owner: Dict[str, Tuple[str, Optional[str]]] = {}
@@ -211,6 +212,10 @@ def user_owner(user_id) -> str:
 def store_trace(trace: EvaluationTrace, owner: str = NO_OWNER, assessment_id: Optional[str] = None) -> None:
     _trace_owner[trace.trace_id] = (owner, assessment_id)
     _trace_store[trace.trace_id] = trace
+    while len(_trace_store) > MAX_TRACES:  # they hold parts of answers: the oldest go first
+        oldest = next(iter(_trace_store))
+        _trace_store.pop(oldest, None)
+        _trace_owner.pop(oldest, None)
 
 
 def get_trace(trace_id: str) -> Optional[EvaluationTrace]:

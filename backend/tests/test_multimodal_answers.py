@@ -155,6 +155,7 @@ def test_the_orientation_of_a_photo_is_applied_in_a_word_document_too(world, ocr
     ("s.pdf", word("x"), "does not match its extension"),
     ("s.docx", b"PK\x03\x04 broken", "may be corrupt"),
     ("s.doc", b"\xd0\xcf\x11\xe0", "Unsupported file type"),
+    ("s.pdf", b"%PDF-1.4 broken", "Could not read this document"),  # accepted until December 2026, then FAILED for good
 ])
 def test_a_wrong_or_damaged_file_is_refused_at_the_upload(world, name, content, message):
     r = send(world, name, content)
@@ -162,7 +163,7 @@ def test_a_wrong_or_damaged_file_is_refused_at_the_upload(world, name, content, 
 
 
 @pytest.mark.parametrize("name, content", [
-    ("s.pdf", b"%PDF-1.4 broken"), ("s.docx", with_xml(word("x"), "<w:body>", "<w:body")), ("s.docx", word()),
+    ("s.docx", with_xml(word("x"), "<w:body>", "<w:body")), ("s.docx", word()),
     ("s.docx", word(encoded(Image.new("1", (20_000, 20_000)))))])  # the last is one picture that unpacks to 400 megapixels
 def test_a_sheet_of_which_nothing_can_be_read_fails_and_can_be_retried(world, ocr, name, content):
     sub, answers = read(world, name, content)
@@ -363,3 +364,18 @@ def test_real_ocr_on_a_scan_that_instructs_the_ai(world):
     _, answers = read(world, "scan.pdf", scan, roll="R41")
     said = answers["Q1a"]["student_text"]
     assert "SYN" in said and tries_to_instruct(said) and not tries_to_instruct(answers["Q1b"]["student_text"])
+
+
+# ---------- the name on the sheet ----------
+def test_the_students_name_is_shown_to_faculty_and_not_sent_to_the_ai(world, ocr, monkeypatch):
+    from backend.app.services import text_evaluator
+    sent = []
+    monkeypatch.setattr(text_evaluator, "_default_llm", lambda prompt: sent.append(str(prompt)) or "{}")
+    sub, answers = read(world, "s.png", encoded(page(ocr, "Name: Made Up Person  Roll 12", A, B)))
+    assert texts(answers) == BOTH
+    assert all(r["region_ref"]["above_first_number"] == "Name: Made Up Person  Roll 12" for r in answers.values())
+    assert not any(r["needs_review"] for r in answers.values())
+    alice = world["alice"]
+    assert alice.post(f"/submissions/{sub['id']}/confirm-ocr").status_code == 200
+    assert alice.post(f"/submissions/{sub['id']}/evaluate", params={"sync": "true"}).status_code == 202
+    assert sent and not any("Made Up Person" in prompt for prompt in sent)

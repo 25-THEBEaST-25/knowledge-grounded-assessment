@@ -257,9 +257,10 @@ def test_a_text_that_is_a_formula_is_not_run_by_a_spreadsheet(w):
     r, rows = export(w, "student-performance")
     table = rows[rows.index([]) + 2:]
     assert len(table) == len(formulas) and all(cell.startswith("'") for line in table for cell in line[:2])
-    assert {line[1] for line in table} == {f"'{f}\";=2" for f in formulas}  # nothing else is changed
+    assert {line[1] for line in table} == {f"'{f}\";'=2" for f in formulas}  # nothing else is changed
     assert "Student 1" == report_csv._text("Student 1") and report_csv._cell(-1.5) == -1.5  # numbers stay numbers
-    assert b'=2";' not in r.content and b';=2",' in r.content  # quoted: a semicolon does not start a cell
+    # Quoting does not help where ";" separates: there only the first cell of a line starts with its quote.
+    assert b'=2";' not in r.content and b';=2' not in r.content and b";'=2\"," in r.content
 
 
 @pytest.mark.parametrize("name, header", [

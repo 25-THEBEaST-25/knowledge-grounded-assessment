@@ -12,6 +12,8 @@ covered: no surveys.
 A mapped CO without a level is left out of both sums and named beside the figure, never counted as 0. For a programme, the
 figure of an outcome is the mean over the owner's courses (plans) that have one. Figures by different methods are not on the
 same scale, so then there is no mean. docs/obe-attainment.md has a worked example."""
+import re
+from collections import Counter
 from fractions import Fraction
 from typing import Dict, List, Optional, Tuple
 
@@ -68,6 +70,13 @@ def of_plan(db: Session, plan: m.CoursePlan, co_attainment: Optional[Dict] = Non
     return _course(db, plan, co_attainment)[0]
 
 
+def _match(outcome) -> Tuple[str, str]:
+    """"PO1", "PO 1" and "po-1" of different plans are one outcome. Only what separates the letters from the number is left
+    out: PO1.1 is not PO11."""
+    kind, code = (outcome["kind"], outcome["code"]) if isinstance(outcome, dict) else (outcome.kind, outcome.code)
+    return kind, re.sub(r"(?<=[^\W\d_])[\s\-_.]+(?=\d)", "", m.roll_key(code))
+
+
 def of_programme(db: Session, programme: m.Programme, academic_year: Optional[str] = None, semester: Optional[str] = None) -> Dict:
     """Over the owner's own plans of the programme, one for each course and term."""
     everything = db.execute(
@@ -75,6 +84,8 @@ def of_programme(db: Session, programme: m.Programme, academic_year: Optional[st
         .where(m.CoursePlan.programme_id == programme.id, m.CoursePlan.owner_user_id == programme.owner_user_id)
         .order_by(m.Subject.code, m.CoursePlan.term_key)).all()
     courses, outcomes, methods = [], {}, set()
+    twice = {key for plan, _ in everything for key, n in Counter(
+        _match(po) for po in course_plans.programme_outcomes_of(db, plan)).items() if n > 1}  # one plan has both spellings
     for plan, subject in everything:
         if not terms.matches(plan, academic_year, semester):
             continue
@@ -85,7 +96,9 @@ def of_programme(db: Session, programme: m.Programme, academic_year: Optional[st
             value = exact[row["id"]]
             if value is not None:
                 methods.add(plan.po_method)
-            outcomes.setdefault((row["kind"], m.roll_key(row["code"])), []).append((row, course, value))
+            loose = _match(row)
+            key = (row["kind"], m.roll_key(row["code"])) if loose in twice else loose
+            outcomes.setdefault(key, []).append((row, course, value))
     ordered = sorted(outcomes.items(), key=lambda x: (x[0][0], content_lock.natural(x[0][1])))
     return {
         "programme": programmes.view(programme, len(everything)), "methods": sorted(methods), "mixed_methods": len(methods) > 1,

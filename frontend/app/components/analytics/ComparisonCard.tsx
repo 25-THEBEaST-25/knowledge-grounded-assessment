@@ -19,7 +19,7 @@ function Course({ of }: { of: ComparedCourse }) {
         <p className="text-slate-600">{termText(of)}{of.programme && `, ${of.programme}`}</p>
         <ul aria-label={`CO levels of ${of.subject.code}, ${termText(of)}`} className="mt-2 flex flex-wrap gap-2">
           {of.outcomes.map((o) => (
-            <li key={o.id}><Badge variant={o.status !== "calculated" ? "neutral" : o.level === 0 ? "danger" : "live"}>{o.code}: {o.status === "calculated" ? `level ${o.level}` : WHY[o.status]}</Badge></li>
+            <li key={o.id}><Badge variant={o.status !== "calculated" ? "neutral" : o.level === 0 ? "danger" : "live"}>{o.code}: {o.status === "calculated" ? `level ${o.level} (${o.reached} of ${counted(o.students ?? 0, "student")})` : WHY[o.status]}</Badge></li>
           ))}
           {of.outcomes.length === 0 && <li className="text-slate-500">No course outcomes yet</li>}
         </ul>

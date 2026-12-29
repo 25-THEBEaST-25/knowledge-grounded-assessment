@@ -150,12 +150,19 @@ def test_a_run_that_has_nothing_to_do_writes_nothing(world, change, outcome):
 
 
 # ---------- what it never does ----------
-def test_a_step_that_returns_something_else_stores_nothing_and_tells_the_log_no_answer(world, monkeypatch, caplog):
+def test_a_step_that_returns_something_else_stores_no_result_and_tells_the_log_no_answer(world, monkeypatch, caplog):
     before, history = marks_and_reviews(), len(answer(world)["history"])
     monkeypatch.setattr(orchestrator, "_compare_readings", lambda s, r: {"evidence": f"SECRET {s.answer_text}"})
     with caplog.at_level(logging.DEBUG):
         out = run_as(world, monkeypatch, fake_llm_factory())
-    assert out["failed"] == 2 and marks_and_reviews() == before and len(answer(world)["history"]) == history
+    assert out["failed"] == 2 and len(answer(world)["history"]) == history
+    after = marks_and_reviews()
+    for table, plain, said, rows in (  # faculty are told on both answers of this sheet; no mark, evidence, review or text differs
+            ("student_responses", "('needs_review', False), ('review_reasons', [])", "('needs_review', True), ('review_reasons', ['EVALUATION_CRASHED'])", 2),
+            ("assessment_results", "('flags', [])", "('flags', ['EVALUATION_CRASHED'])", 1)):
+        assert sum(said in row for row in after[table]) == rows
+        after[table] = [row.replace(said, plain) for row in after[table]]
+    assert after == before
     assert "ValidationError" in caplog.text or "validation error" in caplog.text
     assert "SECRET" not in caplog.text and answer(world)["student_text"][:20] not in caplog.text
 

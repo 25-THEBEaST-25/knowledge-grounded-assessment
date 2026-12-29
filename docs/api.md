@@ -16,12 +16,8 @@ of date.
 | Request | Who | Fields |
 | --- | --- | --- |
 | `GET /` | anyone | – |
-| `GET /docs` | anyone | – |
-| `GET /docs/oauth2-redirect` | anyone | – |
 | `GET /health` | anyone | – |
 | `GET /health/ready` | anyone | – |
-| `GET /openapi.json` | anyone | – |
-| `GET /redoc` | anyone | – |
 
 ## Accounts
 
@@ -86,6 +82,7 @@ of date.
 | `DELETE /programmes/{programme_id}` | faculty, own work only | – |
 | `PATCH /programmes/{programme_id}` | faculty, own work only | `institution`, `department`, `name` |
 | `GET /programmes/{programme_id}/attainment` | faculty, own work only | `academic_year`, `semester` |
+| `GET /programmes/{programme_id}/export` | faculty, own work only | `academic_year`, `semester` |
 
 ## Assessments
 

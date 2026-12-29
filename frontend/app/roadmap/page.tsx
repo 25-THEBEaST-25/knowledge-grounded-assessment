@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, Circle } from "lucide-react";
+import { PageTitle } from "../components/PageTitle";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 
 const IMPLEMENTED = [
@@ -83,8 +84,8 @@ const ROADMAP = [
     detail: "Not built. These answers go to faculty, with no marks simulated.",
   },
   {
-    title: "Single sign-on and email delivery",
-    detail: "Accounts are invite-only, and invitation and reset codes are handed over by the person who creates them. College single sign-on and sending codes by email are not built yet.",
+    title: "Single sign-on",
+    detail: "Accounts are invite-only, and codes are handed over by the person who creates them, or emailed where a mail server is configured. College single sign-on is not built yet.",
   },
   {
     title: "Validation on genuine handwriting",
@@ -95,6 +96,7 @@ const ROADMAP = [
 export default function RoadmapPage() {
   return (
     <div className="min-h-screen bg-slate-50 px-6 py-10">
+      <PageTitle of="Roadmap and status" />
       <div className="mx-auto max-w-4xl">
         <Link href="/" className="mb-6 flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-700">
           <ArrowLeft size={15} /> Back to SNAPTIX

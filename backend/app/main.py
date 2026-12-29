@@ -91,9 +91,15 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+# The interactive API documentation describes every route to anyone who can reach the server, so it is asked for.
+API_DOCS = os.getenv("API_DOCS", "").strip().lower() in {"1", "true", "yes", "on"}
+
 app = FastAPI(
     title="Knowledge Grounded Assessment API",
     version="1.0.0",
+    docs_url="/docs" if API_DOCS else None,
+    redoc_url="/redoc" if API_DOCS else None,
+    openapi_url="/openapi.json" if API_DOCS else None,
     lifespan=lifespan,
 )
 

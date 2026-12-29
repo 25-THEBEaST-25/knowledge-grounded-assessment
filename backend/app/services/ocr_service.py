@@ -107,6 +107,37 @@ def _exif_orientation(img: Image.Image) -> int:
     return value if isinstance(value, int) and value in _ORIENTATION_TRANSPOSE else 1
 
 
+def _check_size(img: Image.Image) -> None:
+    width, height = img.size
+    if width <= 0 or height <= 0:
+        raise InvalidImageError("Image has invalid zero dimensions.")
+    if width > MAX_IMAGE_DIMENSION or height > MAX_IMAGE_DIMENSION:
+        raise InvalidImageError(f"Image dimension ({width}x{height}) exceeds maximum limit ({MAX_IMAGE_DIMENSION}px).")
+    if width * height > MAX_IMAGE_PIXELS:
+        raise InvalidImageError(f"Image total pixels ({width * height}) exceed maximum limit ({MAX_IMAGE_PIXELS}).")
+
+
+def check_image(image_bytes: bytes) -> None:
+    """Raises InvalidImageError for an image that decode_image would refuse for its kind or size. Reads its header only."""
+    try:
+        with Image.open(io.BytesIO(image_bytes), formats=IMAGE_FORMATS) as img:
+            _check_size(img)
+    except InvalidImageError:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise InvalidImageError("Uploaded file is not a valid image.") from exc
+
+
+def _on_white(img: Image.Image) -> Image.Image:
+    """RGB. What is transparent becomes white paper: dropping the transparency would leave black writing on black."""
+    if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
+        img = img.convert("RGBA")
+        paper = Image.new("RGBA", img.size, "white")
+        paper.alpha_composite(img)
+        return paper.convert("RGB")
+    return img.convert("RGB")
+
+
 def decode_image(image_bytes: bytes) -> np.ndarray:
     """Decode uploaded bytes into an upright RGB ``numpy`` array (H, W, 3) safely.
 
@@ -117,18 +148,8 @@ def decode_image(image_bytes: bytes) -> np.ndarray:
         raise InvalidImageError("Uploaded image data is empty.")
     try:
         with Image.open(io.BytesIO(image_bytes), formats=IMAGE_FORMATS) as img:
-            width, height = img.size
-            if width <= 0 or height <= 0:
-                raise InvalidImageError("Image has invalid zero dimensions.")
-            if width > MAX_IMAGE_DIMENSION or height > MAX_IMAGE_DIMENSION:
-                raise InvalidImageError(
-                    f"Image dimension ({width}x{height}) exceeds maximum limit ({MAX_IMAGE_DIMENSION}px)."
-                )
-            if width * height > MAX_IMAGE_PIXELS:
-                raise InvalidImageError(
-                    f"Image total pixels ({width * height}) exceed maximum limit ({MAX_IMAGE_PIXELS})."
-                )
-            rgb = img.convert("RGB")
+            _check_size(img)
+            rgb = _on_white(img)
             transpose = _ORIENTATION_TRANSPOSE.get(_exif_orientation(img))
             return np.asarray(rgb.transpose(transpose) if transpose is not None else rgb)
     except InvalidImageError:

@@ -43,9 +43,10 @@ export function MembersPanel({ assessmentId, as }: { assessmentId: string; as: "
   return (
     <div className="space-y-3" data-testid={`members-${assessmentId}`}>
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{error}</p>}
-      <table className="w-full text-left text-sm">
+      <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Members, can be scrolled sideways">
+      <table className="w-full min-w-md text-left text-sm">
         <thead className="text-xs text-slate-500">
-          <tr><th className="py-1">Member</th><th>Role</th><th>May publish</th><th /></tr>
+          <tr><th className="py-1">Member</th><th>Role</th><th>May publish</th><th><span className="sr-only">Actions</span></th></tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
           {(rows ?? []).map((m) => (
@@ -78,6 +79,7 @@ export function MembersPanel({ assessmentId, as }: { assessmentId: string; as: "
           {rows?.length === 0 && <tr><td colSpan={4} className="py-2 text-xs text-slate-500">No members yet: no faculty account can open this assessment.</td></tr>}
         </tbody>
       </table>
+      </div>
       {as !== "member" && (
         <form
           className="flex flex-wrap items-end gap-2"

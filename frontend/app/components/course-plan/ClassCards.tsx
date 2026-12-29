@@ -39,10 +39,10 @@ export function DistributionCard({ planId, version, assessments }: Props & { ass
 const SORTS: [string, StudentSort, "asc" | "desc"][] = [
   ["Roll number", "roll_no", "asc"], ["Name", "name", "asc"], ["Highest percentage first", "percent", "desc"], ["Lowest percentage first", "percent", "asc"]];
 
-function Reached({ of, ruleSet }: { of: StudentRow["outcomes"][number]; ruleSet: boolean }) {
+function Reached({ of, target }: { of: StudentRow["outcomes"][number]; target: number | null }) {
   if (of.undecided) return <span className="text-slate-600">Marks not decided</span>;
   if (of.percent === null) return <span className="text-slate-500">No data</span>;
-  return <>{percentText(of.percent)} <span className="block text-xs text-slate-600">{!ruleSet ? "Rule not set" : of.reached ? "Reached" : "Not reached"}</span></>;
+  return <>{percentText(of.percent, target)} <span className="block text-xs text-slate-600">{target === null ? "Rule not set" : of.reached ? "Reached" : "Not reached"}</span></>;
 }
 
 export function StudentsCard({ planId, version }: Props) {
@@ -65,7 +65,8 @@ export function StudentsCard({ planId, version }: Props) {
                 {SORTS.map(([name], i) => <option key={name} value={i}>{name}</option>)}
               </select>
             </label>
-            <div className="overflow-x-auto pb-1" tabIndex={0} role="region" aria-label="Table of students, can be scrolled sideways">
+            {data.unpublished > 0 && <p className="text-sm text-slate-600">{counted(data.unpublished, "answer sheet")} without a published result {data.unpublished === 1 ? "is" : "are"} not counted.</p>}
+            <div className="relative overflow-x-auto pb-1" tabIndex={0} role="region" aria-label="Table of students, can be scrolled sideways">
               <table className="w-full text-left text-sm">
                 <caption className="sr-only">Students of this plan</caption>
                 <thead className="border-b border-slate-200 text-xs text-slate-500"><tr>
@@ -78,7 +79,7 @@ export function StudentsCard({ planId, version }: Props) {
                       <td className="min-w-32 break-words py-2 pr-4 text-slate-700">{s.name || "Not given"}</td>
                       <td className="whitespace-nowrap py-2 pr-4 tabular-nums">{s.percent === null ? "No data" : percentText(s.percent)}
                         <span className="block text-xs text-slate-500">{s.marks !== null && `${s.marks} of ${s.max_marks}, `}{counted(s.results, "result")}</span></td>
-                      {s.outcomes.map((o) => <td key={o.id} className="whitespace-nowrap py-2 pr-4 tabular-nums"><Reached of={o} ruleSet={data.rule_set} /></td>)}
+                      {s.outcomes.map((o) => <td key={o.id} className="whitespace-nowrap py-2 pr-4 tabular-nums"><Reached of={o} target={data.target_percent} /></td>)}
                     </tr>
                   ))}
                 </tbody>

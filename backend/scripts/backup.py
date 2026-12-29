@@ -178,12 +178,12 @@ def create(dest: Path, keep: int | None = None, now: datetime | None = None) -> 
             check = sqlite3.connect(copy).execute("PRAGMA integrity_check").fetchone()[0]
             if check != "ok":
                 raise BackupError(f"The backup copy failed its integrity check: {check}")
-            engine = sa.create_engine(f"sqlite:///{copy}")
+            engine = sa.create_engine(f"sqlite:///{copy}", hide_parameters=True)
             manifest.update(database="sqlite", database_file=copy.name)
         elif url.startswith("postgresql"):
             dump = target / "database.dump"
             args, env = _pg_env(url)
-            engine = sa.create_engine(url)
+            engine = sa.create_engine(url, hide_parameters=True)
             # One snapshot for both: pg_dump and the fingerprints see exactly the same data, even while users work.
             with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn, conn.begin():
                 snapshot = conn.execute(sa.text("SELECT pg_export_snapshot()")).scalar()
@@ -284,14 +284,14 @@ def verify(backup: Path, scratch_url: str | None = None) -> list[str]:
             if bad := con.execute("PRAGMA foreign_key_check").fetchall():
                 problems.append(f"{len(bad)} foreign key violation(s)")
             con.close()
-            engine = sa.create_engine(f"sqlite:///{copy}")
+            engine = sa.create_engine(f"sqlite:///{copy}", hide_parameters=True)
             _compare(manifest, engine, problems)
             engine.dispose()
         else:
             url = scratch_url or os.getenv("RESTORE_CHECK_DATABASE_URL")
             if not url:
                 return ["PostgreSQL: give --scratch-url (an empty database) to restore into"]
-            engine = sa.create_engine(url)
+            engine = sa.create_engine(url, hide_parameters=True)
             if sa.inspect(engine).get_table_names():
                 engine.dispose()
                 return ["the scratch database is not empty: refusing to restore into it"]

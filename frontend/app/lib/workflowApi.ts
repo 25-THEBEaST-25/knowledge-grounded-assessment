@@ -21,7 +21,7 @@ export async function authedFetch(path: string, init: RequestInit = {}): Promise
     return await accountFetch(path, init);
   } catch (e) {
     if (e instanceof AccountError) {
-      throw new WorkflowError(0, "Cannot reach the backend. Is it running and is NEXT_PUBLIC_API_URL correct?");
+      throw new WorkflowError(0, "Cannot reach the backend. Check the connection, then try again.");
     }
     throw e;
   }
@@ -135,6 +135,8 @@ export interface SheetRegions {
     /** Review reasons about the whole sheet, and about this answer only. An evaluation replaces review_reasons, not these. */
     flags: string[]; answer_flags?: string[];
   };
+  /** Text above the first question number, usually a name: in no answer, never sent to the AI. */
+  above_first_number?: string;
 }
 export interface ResponseView {
   id: string; subquestion: string; question_text: string; model_answer: string | null; student_text: string;

@@ -132,6 +132,7 @@ def test_needs_review_false_for_clean_confident_evidence():
 
 def test_visual_fallback_triggers_image_bytes_when_uncertain(monkeypatch):
     monkeypatch.setenv("VISUAL_FALLBACK_ENABLED", "true")
+    monkeypatch.setenv("VISUAL_EVALUATION_ENABLED", "true")  # both are needed: test_security_audit.py
     import numpy as np
 
     fake_image = np.zeros((100, 100, 3), dtype=np.uint8)
@@ -151,6 +152,7 @@ def test_visual_fallback_triggers_image_bytes_when_uncertain(monkeypatch):
 
 def test_visual_fallback_not_used_when_confidence_is_fine(monkeypatch):
     monkeypatch.setenv("VISUAL_FALLBACK_ENABLED", "true")
+    monkeypatch.setenv("VISUAL_EVALUATION_ENABLED", "true")  # both are needed: test_security_audit.py
     import numpy as np
 
     fake_image = np.zeros((100, 100, 3), dtype=np.uint8)

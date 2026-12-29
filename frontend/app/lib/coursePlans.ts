@@ -39,7 +39,7 @@ export interface Questions { assessments: PlanAssessment[] }
 
 /** The figures exist only when the status is `calculated`. Level 0 is then a real level, not a missing one. `undecided`: students
  * left out because nobody decided the marks of one of their answers; null when nothing could be calculated for anybody. */
-export type Figures = { questions: number; undecided: number | null } & (
+export type Figures = { questions: number; undecided: number | null; /** Left out: their questions are out of 0. */ no_maximum: number | null } & (
   | { status: "rule_not_set" | "no_questions" | "no_data"; students: null; reached: null; share_percent: null; level: null }
   | { status: "calculated"; students: number; reached: number; share_percent: number; level: 0 | 1 | 2 | 3 }
 );
@@ -67,6 +67,7 @@ export interface ProgrammeAttainment { method: Method | null; rule_set: boolean;
 /** Of published results of current sheets. No figure is null or 0 by guess: null means there is none. */
 export interface Distribution {
   results: number; without_percent: number; unpublished: number;
+  /** On the roster of an assessment without an answer sheet in it. */ without_sheet: number;
   mean: number | null; median: number | null; min: number | null; max: number | null;
   bands: { from: number; to: number; count: number }[];
   questions: { id: string; assessment: string; question: string; text: string; answers: number; without_percent: number; mean_percent: number | null }[];
@@ -78,7 +79,7 @@ export interface StudentRow {
   /** `reached`: null when it cannot be said. `undecided`: nobody decided the marks of one of the answers. */
   outcomes: { id: string; code: string; percent: number | null; undecided: boolean; reached: boolean | null }[];
 }
-export interface StudentPage extends Paged<StudentRow> { rule_set: boolean; unpublished: number; outcomes: { id: string; code: string }[] }
+export interface StudentPage extends Paged<StudentRow> { rule_set: boolean; target_percent: number | null; unpublished: number; outcomes: { id: string; code: string }[] }
 export type StudentSort = "roll_no" | "name" | "percent";
 export type Report = "co-attainment" | "po-attainment" | "student-performance";
 
@@ -122,13 +123,17 @@ export const coursePlans = {
   setAssessmentTerm: (assessmentId: string, term: Term) => call<Term>(`/assessments/${assessmentId}/term`, patch(term)),
   /** Saves the CSV file under the name the server gave it. */
   download: async (id: string, report: Report) => {
-    const res = await authedFetch(`/course-plans/${id}/export/${report}`);
-    if (!res.ok) throw new WorkflowError(res.status, "The report could not be made. Nothing was downloaded; try again.");
-    const url = URL.createObjectURL(await res.blob());
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? `${report}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    await saveReport(`/course-plans/${id}/export/${report}`, `${report}.csv`);
   },
 };
+
+export async function saveReport(path: string, otherwise: string) {
+  const res = await authedFetch(path);
+  if (!res.ok) throw new WorkflowError(res.status, "The report could not be made. Nothing was downloaded; try again.");
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? otherwise;
+  link.click();
+  URL.revokeObjectURL(url);
+}

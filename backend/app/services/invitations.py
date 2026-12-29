@@ -6,10 +6,13 @@ Rules that never bend:
   cannot both succeed. Only the SHA-256 of a code is stored; the code itself is shown once, to whoever created it.
 - A roll number belongs to at most one account. Linking is a compare-and-set on students.user_id, backed by a unique
   index, and nothing here ever moves a linked roll number to another account.
-- A faculty member may invite a student only for a roll number that has a submission in an assessment they own.
-  Until assessment owners are assigned (PR 3), only admins can therefore invite students.
+- A faculty member may invite a student only for a roll number of an assessment they own, and of none they do not own.
+  Checked when the code is made and again when it is used, up to 30 days later. STUDENT_INVITES_BY_FACULTY=false leaves
+  inviting students to admins.
 - Deactivation ends every session of the account at once, and revokes the open invitations and reset codes it issued."""
 import hashlib
+import logging
+import os
 import re
 import secrets
 import unicodedata
@@ -22,6 +25,7 @@ from sqlalchemy.orm import Session
 from backend.app.db import models as m
 from backend.app.services import audit, passwords, sessions
 
+logger = logging.getLogger(__name__)
 INVITE_HOURS_DEFAULT = 72
 INVITE_HOURS_MAX = 30 * 24
 RESET_HOURS = 24
@@ -110,6 +114,11 @@ def _owns_assessment_with_roll(db: Session, user: m.User, assessment_id, roll_no
     return assessment_id in seen and seen <= owned
 
 
+def faculty_may_invite() -> bool:
+    """Off only leaves more work to admins, so anything but a clear "on" (or no setting) counts as off."""
+    return os.getenv("STUDENT_INVITES_BY_FACULTY", "true").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def create_invite(db: Session, creator: m.User, *, role: str, roll_no: str | None = None, email: str | None = None,
                   assessment_id=None, hours: int = INVITE_HOURS_DEFAULT) -> tuple[m.Invite, str]:
     """Returns the invitation and its code. The code is not stored; show it once, to the creator."""
@@ -129,6 +138,8 @@ def create_invite(db: Session, creator: m.User, *, role: str, roll_no: str | Non
         if assessment_id is not None and db.get(m.Assessment, assessment_id) is None:
             raise AccountError("Assessment not found.")
         if creator.role != "admin":
+            if not faculty_may_invite():
+                raise NotAllowed("Only an administrator can invite students here.")
             # Faculty: only for a roll number with a submission in an assessment they own. Same answer whether the
             # assessment, the roll number or the ownership is missing, so this reveals nothing about other courses.
             if assessment_id is None or not _owns_assessment_with_roll(db, creator, assessment_id, roll_no):
@@ -199,6 +210,12 @@ def register(db: Session, *, code: str, email: str, name: str, password: str) ->
     inv.used_by = user.id
 
     if inv.role == "student":
+        creator = db.get(m.User, inv.created_by)
+        if creator.role != "admin" and not (creator.is_active and faculty_may_invite() and _owns_assessment_with_roll(
+                db, creator, inv.assessment_id, inv.roll_no)):
+            # Since the code was made, the student came into someone else's assessment, or its maker lost their own.
+            logger.warning("Invitation %s refused: its maker may no longer invite this roll number.", inv.id)
+            raise InvalidCode(INVALID_CODE)
         student = _student_for_roll(db, inv.roll_no)
         if student is None:
             student = m.Student(roll_no=inv.roll_no, name=name, user_id=user.id)

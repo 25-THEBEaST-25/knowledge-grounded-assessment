@@ -44,7 +44,7 @@ def _level(share: float, rule: Dict) -> int:
 
 def _figures(rule: Optional[Dict], questions: set, results: Iterable[PublishedResult]) -> Dict:
     """For the questions of one CO."""
-    out = {"status": "calculated", "questions": len(questions), "students": None, "reached": None, "share_percent": None, "level": None,
+    out = {"status": "calculated", "questions": len(questions), "no_maximum": None, "students": None, "reached": None, "share_percent": None, "level": None,
            "undecided": None}
     if rule is None:
         return {**out, "status": "rule_not_set"}
@@ -57,6 +57,7 @@ def _figures(rule: Optional[Dict], questions: set, results: Iterable[PublishedRe
     decided = [a for a in answers.values() if all(x.final_marks is not None for x in a)]
     out["undecided"] = len(answers) - len(decided)
     percentages = [p for p in (percent_of_answers(a) for a in decided) if p is not None]
+    out["no_maximum"] = len(decided) - len(percentages)  # their questions are out of 0: no percentage exists
     if not percentages:
         return {**out, "status": "no_data"}
     reached = sum(reaches(p, rule) for p in percentages)

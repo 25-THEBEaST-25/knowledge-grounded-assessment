@@ -6,10 +6,11 @@ import { Loader2, UserPlus } from "lucide-react";
 import { Card, CardBody, CardHeader } from "./ui/Card";
 import { InstructionHistory } from "./InstructionHistory";
 import { OneTimeCode } from "./OneTimeCode";
-import { accounts, type Delivery } from "../lib/session";
+import { accounts, type Delivery, type Invite } from "../lib/session";
+import { counted } from "../lib/words";
 import { wf, type ContentLock, type RosterRow, type StudentAccess } from "../lib/workflowApi";
 
-const input = "mt-1 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm";
+const input = "mt-1 block w-full rounded-md border border-slate-400 px-2 py-1.5 text-sm";
 const small = "rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
 
 /** ISO time from the server -> the value of a datetime-local input, in the browser's time zone. */
@@ -30,6 +31,9 @@ const UPLOADS: Record<StudentAccess["uploads"], string> = {
   deadline_passed: "Closed: the deadline has passed.",
   not_ready: "Waiting: uploads open once the materials are approved.",
 };
+
+/** As the server compares roll numbers. */
+const sameRoll = (a: string | null, b: string) => (a ?? "").normalize("NFKC").trim().toLowerCase() === b.normalize("NFKC").trim().toLowerCase();
 
 /** A reason that students will read. The server checks it again. */
 function ReasonField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
@@ -60,14 +64,16 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState<{ code: string; label: string; delivery?: Delivery } | null>(null);
+  const [codes, setCodes] = useState<{ code: string; label: string; delivery?: Delivery }[]>([]); // each is shown only now: a new one hides none
+  const [invites, setInvites] = useState<Invite[]>([]); // open ones that this account made
 
   const saved = useRef<ReturnType<typeof toDraft> | null>(null); // what the form was last filled with
 
   /** `keepEdits`: something else changed (an approval, a pause), so what is being typed here stays. */
   const load = useCallback(async (keepEdits = false) => {
     try {
-      const [r, s] = await Promise.all([wf.roster(assessmentId), wf.studentAccess(assessmentId)]);
+      const [r, s, i] = await Promise.all([wf.roster(assessmentId), wf.studentAccess(assessmentId), owner ? accounts.invites() : []]);
+      setInvites(i.filter((x) => x.role === "student" && x.state === "open"));
       const now = toDraft(s), before = saved.current;
       saved.current = now;
       setRows(r);
@@ -81,12 +87,17 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the students.");
     }
-  }, [assessmentId]);
+  }, [assessmentId, owner]);
   useEffect(() => { void load(true); }, [load, uploads]); // an approval opens uploads again and may move the deadline
 
-  async function run(fn: () => Promise<unknown>, done: string) {
+  /** `fn` may return what to say instead of `done`. What is being typed in the settings stays, unless they were saved. */
+  async function run(fn: () => Promise<unknown>, done: string, keepEdits = true) {
     setBusy(true); setError(""); setNote("");
-    try { await fn(); setNote(done); await load(); }
+    try {
+      const said = await fn();
+      setNote(typeof said === "string" ? said : done);
+      await load(keepEdits);
+    }
     catch (e) { setError(e instanceof Error ? e.message : "The request was refused."); }
     finally { setBusy(false); }
   }
@@ -103,19 +114,18 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
     ...(draft.close !== toLocalInput(settings.uploads_close_at) && {
       uploads_close_at: draft.close ? new Date(draft.close).toISOString() : null }),
     ...(hiding && { hide_reason: hideReason }),
-  }).then(() => { setHideReason(""); onSaved(); }), "Saved.");
+  }).then(() => { setHideReason(""); onSaved(); }), "Saved.", false);
 
   const saveCorrection = async () => {
     if (!correction) return;
-    let left: string[] = [];
     await run(async () => {
       const out = await wf.correctInstructions(assessmentId, correction.text, correction.reason,
         correction.newSheets === "yes" ? new Date(correction.until).toISOString() : null);
-      left = out.replacements.published_before ?? [];
+      const left = out.replacements.published_before ?? [];
       setCorrection(null);
       onSaved();
+      if (left.length) return `The instructions were corrected and the students told. Their result was published before, so decide yourself whether they may send a new sheet: ${left.join(", ")}.`;
     }, "The instructions were corrected and the students told.");
-    if (left.length) setNote(`The instructions were corrected and the students told. Their result was published before, so decide yourself whether they may send a new sheet: ${left.join(", ")}.`);
   };
 
   const addEntries = () => {
@@ -127,14 +137,17 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
     void run(async () => {
       const out = await wf.addToRoster(assessmentId, list);
       setEntries("");
-      if (out.already_on_roster.length) setNote(`Already on the roster: ${out.already_on_roster.join(", ")}`);
-    }, `Added ${list.length === 1 ? "1 roll number" : `${list.length} roll numbers`}.`);
+      return [out.added.length > 0 && `Added ${counted(out.added.length, "roll number")}.`,
+        out.already_on_roster.length > 0 && `Already on the roster: ${out.already_on_roster.join(", ")}.`].filter(Boolean).join(" ");
+    }, "Nothing was added.");
   };
 
   const invite = (roll: string) => run(async () => {
     const inv = await accounts.createInvite({ role: "student", roll_no: roll, assessment_id: assessmentId });
-    setCode({ code: inv.code ?? "", label: `Invitation for roll number ${inv.roll_no}`, delivery: inv.delivery });
+    setCodes((all) => [...all, { code: inv.code ?? "", label: `Invitation for roll number ${inv.roll_no}`, delivery: inv.delivery }]);
   }, "Invitation created: give the code to the student.");
+  const revoke = (inv: Invite) => run(() => accounts.revokeInvite(inv.id), `The invitation for ${inv.roll_no} no longer works.`);
+  const openInvite = (roll: string) => invites.find((i) => sameRoll(i.roll_no, roll));
 
   return (
     <Card className="mb-6" data-testid="students-card">
@@ -147,7 +160,7 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
       <CardBody>
         {error && <p role="alert" className="mb-3 rounded-lg bg-rose-50 p-2 text-sm text-rose-700">{error}</p>}
         {note && <p role="status" className="mb-3 rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">{note}</p>}
-        {code && <div className="mb-3"><OneTimeCode code={code.code} page="register" label={code.label} delivery={code.delivery} /></div>}
+        {codes.length > 0 && <div className="mb-3 space-y-3">{codes.map((c) => <OneTimeCode key={c.code} code={c.code} page="register" label={c.label} delivery={c.delivery} />)}</div>}
         {rows === null || settings === null ? (
           error ? null : <p className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading…</p>
         ) : (
@@ -240,7 +253,9 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
                       <span className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                         <span>{r.has_account ? "Has an account" : "No account yet"}</span>
                         <span>· {r.submitted ? "Sheet received" : "No sheet yet"}</span>
-                        {owner && !r.has_account && <button type="button" className={small} disabled={busy} onClick={() => void invite(r.roll_no)}>Invite</button>}
+                        {owner && !r.has_account && <button type="button" className={small} disabled={busy} aria-label={`Invite ${r.roll_no}`} onClick={() => void invite(r.roll_no)}>Invite</button>}
+                        {owner && !r.has_account && openInvite(r.roll_no) && <button type="button" className={small} disabled={busy}
+                          aria-label={`Revoke the invitation for ${r.roll_no}`} onClick={() => void revoke(openInvite(r.roll_no)!)}>Revoke invitation</button>}
                         {r.replacement && <span>· New sheet {r.replacement.state === "paused" ? "paused"
                           : `allowed until ${new Date(r.replacement.closes_at).toLocaleString()}`}</span>}
                         {owner && r.submitted && <button type="button" className={small} disabled={busy}

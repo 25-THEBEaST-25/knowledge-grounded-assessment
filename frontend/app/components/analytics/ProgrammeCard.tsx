@@ -40,7 +40,7 @@ function ProgrammeForm({ label, start, submit, onSubmit, onCancel }: {
   );
 }
 
-function Mean({ of }: { of: ProgrammeOutcomeMean }) {
+function Mean({ of, resultsOf }: { of: ProgrammeOutcomeMean; resultsOf: (planId: string) => number }) {
   return (
     <li className="py-4 text-sm" data-testid={`programme-${of.code}`}>
       <div className="grid gap-x-8 gap-y-2 sm:grid-cols-[minmax(0,1fr)_15rem]">
@@ -61,7 +61,7 @@ function Mean({ of }: { of: ProgrammeOutcomeMean }) {
         <ul className="mt-2 space-y-1">
           {of.courses.map((c) => (
             <li key={c.plan_id} className="break-words"><Link href={`/faculty/course-plans/${c.plan_id}`} className="underline">{c.subject.code}, {termText(c)}</Link>:{" "}
-              {c.status === "calculated" ? <b>{c.value}</b> : `left out. ${NO_VALUE[c.status]}`}{c.status === "calculated" && c.left_out.length > 0 && ` (without ${c.left_out.join(", ")}, which ${c.left_out.length === 1 ? "has" : "have"} no level)`}
+              {c.status === "calculated" ? <><b>{c.value}</b>, from {counted(resultsOf(c.plan_id), "published result")}</> : `left out. ${NO_VALUE[c.status]}`}{c.status === "calculated" && c.left_out.length > 0 && ` (without ${c.left_out.join(", ")}, which ${c.left_out.length === 1 ? "has" : "have"} no level)`}
             </li>
           ))}
         </ul>
@@ -87,12 +87,14 @@ function Overview({ of, filtered }: { of: ProgrammeOverview; filtered: boolean }
         </p>
       )}
       {of.outcomes.length === 0 ? <p className="text-sm text-slate-600">These course plans have no POs or PSOs yet.</p>
-        : <ul aria-label="POs and PSOs of the programme" className="divide-y divide-slate-100 border-t border-slate-100">{of.outcomes.map((o) => <Mean key={o.kind + o.code} of={o} />)}</ul>}
+        : <ul aria-label="POs and PSOs of the programme" className="divide-y divide-slate-100 border-t border-slate-100">{of.outcomes.map((o) => <Mean key={o.kind + o.code} of={o} resultsOf={(id) => of.courses.find((c) => c.plan_id === id)?.results ?? 0} />)}</ul>}
     </div>
   );
 }
 
-function OneProgramme({ of, filter, act }: { of: Programme; filter: TermFilter; act: (write: () => Promise<unknown>, done: string) => Promise<boolean> }) {
+type Act = (write: () => Promise<unknown>, done: string, reload?: boolean) => Promise<boolean>;
+
+function OneProgramme({ of, filter, act }: { of: Programme; filter: TermFilter; act: Act }) {
   const [editing, setEditing] = useState(false);
   const { data, error, reload } = useLoaded(useCallback(() => analytics.overview(of.id, filter), [of.id, filter]));
   return (
@@ -107,7 +109,9 @@ function OneProgramme({ of, filter, act }: { of: Programme; filter: TermFilter; 
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="min-w-0 break-words text-sm text-slate-700"><b className="font-semibold text-slate-900">{of.name}</b>, {of.department}, {of.institution}</p>
-          <span className="flex gap-2">
+          <span className="flex flex-wrap gap-2">
+            <button type="button" className={small} aria-label={`Download the attainment of ${of.name}`}
+              onClick={() => void act(() => analytics.download(of.id, filter), "The report was downloaded.", false)}>Download CSV</button>
             <button type="button" className={small} aria-label={`Change ${of.name}`} onClick={() => setEditing(true)}>Change</button>
             <ConfirmButton label="Delete" name={`Delete ${of.name}`} title={`Delete ${of.name}?`} confirm="Delete the programme"
               onConfirm={() => void act(() => analytics.removeProgramme(of.id), "The programme was deleted.")}>
@@ -126,12 +130,12 @@ export function ProgrammeCard({ programmes, filter, changed }: { programmes: Pro
   const [chosen, setChosen] = useState("");
   const [message, setMessage] = useState<{ text: string; refused: boolean } | null>(null);
   const shown = programmes.find((p) => p.id === chosen) ?? programmes[0];
-  async function act(write: () => Promise<unknown>, done: string): Promise<boolean> {
+  async function act(write: () => Promise<unknown>, done: string, reload = true): Promise<boolean> {
     setMessage(null);
     try {
       await write();
       setMessage({ text: done, refused: false });
-      changed();
+      if (reload) changed();
       return true;
     } catch (e) {
       setMessage({ text: e instanceof Error ? e.message : "The change was refused.", refused: true });

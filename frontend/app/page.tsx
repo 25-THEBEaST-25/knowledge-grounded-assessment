@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ScanText, ShieldCheck, UserCheck } from "lucide-react";
+import { PageTitle } from "./components/PageTitle";
 import { homeFor, useAccount } from "./lib/session";
 
 /** Signed in: go to the account's home. Otherwise: sign in, or register with an invitation. */
@@ -16,6 +17,7 @@ export default function Home() {
 
   return (
     <div className="flex flex-1 flex-col bg-slate-50">
+      <PageTitle of="Academic assessment" />
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-20">
         <div className="mb-8 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-600 text-lg font-bold text-white shadow-lg shadow-indigo-600/20">
           SX

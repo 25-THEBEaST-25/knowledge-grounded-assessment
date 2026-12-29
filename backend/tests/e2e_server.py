@@ -59,11 +59,17 @@ def _should_fail(key: str, times: int) -> bool:
         return _failures[key] <= times
 
 
+def _hidden(pixels: bytes) -> bytes:
+    return bytes(sum((p & 1) << (7 - i) for i, p in enumerate(pixels[at:at + 8])) for at in range(0, len(pixels), 8))
+
+
 class ScriptedOCR:
-    """Returns the text the test stored in the PNG's `snaptix-e2e` text chunk (see frontend/e2e/support.ts)."""
+    """Returns the text the test stored in the last bit of each pixel (whitePixels in frontend/e2e/support.ts)."""
 
     def extract(self, image_bytes: bytes):
-        script = json.loads(Image.open(io.BytesIO(image_bytes)).text["snaptix-e2e"])
+        pixels = Image.open(io.BytesIO(image_bytes)).convert("L").tobytes()
+        length = _hidden(pixels[:32])
+        script = json.loads(_hidden(pixels[32:32 + 8 * int.from_bytes(length, "big")]))
         time.sleep(STEP_SECONDS)
         if _should_fail(f"ocr:{script['id']}", script["failures"]):
             raise ocr_service.OCRUnavailableError("OCR engine unavailable (simulated).")

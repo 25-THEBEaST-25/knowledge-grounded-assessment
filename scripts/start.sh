@@ -9,6 +9,7 @@
 # It checks the setup first (backend/scripts/preflight.py: settings by name only, never values) and refuses to start
 # if the database schema is not current. It never migrates, resets or seeds a database. Logs: .run/*.log
 set -euo pipefail
+umask 077   # new databases and logs hold names and marks: for this account of the computer only
 cd "$(dirname "$0")/.."
 
 DEMO=0; PROD=0

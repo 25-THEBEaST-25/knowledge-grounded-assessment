@@ -111,7 +111,7 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
                   <ul className="mt-2 divide-y divide-slate-100 text-sm" data-testid="my-submissions">
                     {a.submissions.map((s) => (
                       <li key={s.id} className="py-2">
-                        <p className="font-medium text-slate-800">{s.filename}</p>
+                        <p className="break-words font-medium text-slate-800">{s.filename}</p>
                         <p className="text-xs text-slate-500">
                           {new Date(s.submitted_at).toLocaleString()} · {s.by_you ? "uploaded by you" : "uploaded by your faculty"}
                         </p>

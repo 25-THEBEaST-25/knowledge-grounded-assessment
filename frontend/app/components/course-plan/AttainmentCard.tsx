@@ -14,10 +14,11 @@ const NO_LEVEL: Record<Exclude<OutcomeAttainment["status"], "calculated">, [stri
 
 /** Students the figures beside it are not about. Old results can hold an answer that no person ever gave marks for. */
 function LeftOut({ of }: { of: OutcomeAttainment }) {
-  if (!of.undecided) return null;
+  if (!of.undecided && !of.no_maximum) return null;
   return (
     <span className="mt-1 block text-xs text-amber-900">
-      {counted(of.undecided, "student")} left out: nobody decided the marks of one of their answers.
+      {!!of.undecided && `${counted(of.undecided, "student")} left out: nobody decided the marks of one of their answers. `}
+      {!!of.no_maximum && `${counted(of.no_maximum, "student")} left out: their questions have no maximum marks.`}
     </span>
   );
 }

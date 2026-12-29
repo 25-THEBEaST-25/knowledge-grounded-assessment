@@ -19,7 +19,7 @@ export function MatrixCard({ plan, save, show }: { plan: Plan; save: Save; /** S
         {!ready ? (
           <p className="text-sm text-slate-600">The matrix needs at least one CO and one PO or PSO. Add them above.</p>
         ) : (
-          <div className="overflow-x-auto pb-1">
+          <div className="relative overflow-x-auto pb-1">
             {plan.programme_outcomes.length > 4 && <p className="sticky left-0 mb-1 text-xs text-slate-500 sm:hidden">Scroll the table sideways for more.</p>}
             <table className="text-left text-sm">
               <caption className="sr-only">CO to PO and PSO matrix</caption>

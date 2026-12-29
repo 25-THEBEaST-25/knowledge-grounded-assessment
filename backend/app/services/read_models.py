@@ -1,8 +1,11 @@
 """JSON views over the relational trace (submission -> response -> evidence -> marks -> review)."""
 from typing import Dict, List
 
+from sqlalchemy import select
+
 from backend.app.db import models as m
 from backend.app.services import evaluation_graph, instructions, policy, replacements, review_service, text_evaluator
+from backend.app.services.upload_pause import aware
 
 
 def response_view(db, r: m.StudentResponse) -> Dict:
@@ -43,7 +46,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "changed_since_review": review_service.changed_since_review(db, r, sq, reviews[-1] if marks["reviewed"] else None),
         "plan": ({"id": str(plan.id), "type": plan.response_type, "status": plan.status,
                   "tasks": [{"evaluator": t.evaluator, "status": t.status, "reason": t.reason, "attempts": t.attempts,
-                             "error": t.error, "started_at": t.started_at, "finished_at": t.finished_at} for t in plan.tasks]}
+                             "error": t.error, "started_at": aware(t.started_at), "finished_at": aware(t.finished_at)} for t in plan.tasks]}
                  if plan else None),
         "retrieval": ({"status": result.retrieval_status, "sources": result.retrieved_chunks} if result else None),
         "provenance": ((result.raw_output or {}).get("provenance") if result else None),
@@ -51,7 +54,7 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         # Flagged so a person can decide it (MODIFY with a comment); it is never changed automatically.
         "accepted_failed_evaluation": review_service.accepted_unjudged(db, r),
         "reviews": [{"reviewer": h.reviewer, "action": h.action, "ai_marks": h.ai_marks, "final_marks": h.final_marks,
-                     "max_marks": h.max_marks, "comment": h.comment, "at": h.created_at} for h in reviews],
+                     "max_marks": h.max_marks, "comment": h.comment, "at": aware(h.created_at)} for h in reviews],
     }
 
 
@@ -95,7 +98,7 @@ def _history(db, r: m.StudentResponse) -> List[Dict]:
         res = (db.query(m.EvaluationResult).filter(m.EvaluationResult.task_id.in_(task_ids))
                .order_by(m.EvaluationResult.created_at.desc()).first()) if task_ids else None
         prov = (res.raw_output or {}).get("provenance", {}) if res else {}
-        out.append({"plan_id": str(p.id), "status": p.status, "current": not p.superseded, "at": p.created_at,
+        out.append({"plan_id": str(p.id), "status": p.status, "current": not p.superseded, "at": aware(p.created_at),
                     "model": prov.get("model") or (res.model if res else None),
                     "prompt_version": prov.get("prompt_version"), "readings_differ": review_service.recorded_differences(p),
                     "workflow": evaluation_graph.recorded_steps(t.input_ref for t in p.tasks),
@@ -127,50 +130,64 @@ def _replacement(db, sub: m.Submission) -> Dict:
             "replacement_open": replacements.view(db.get(m.Assessment, sub.assessment_id), permission)}
 
 
+_NOT_READ = ("UPLOADED", "PROCESSING", "FAILED")
+
+
 def _missing_answers(db, sub: m.Submission) -> List[str]:
     """Approved questions whose answer was never read from an already extracted sheet. A replaced sheet stays as it is."""
-    return [] if sub.status in ("UPLOADED", "PROCESSING", "FAILED") or replacements.replaced_by(db, sub) else review_service.missing_answers(db, sub.id)
+    return [] if sub.status in _NOT_READ or replacements.replaced_by(db, sub) else review_service.missing_answers(db, sub.id)
 
 
 def dashboard(db, assessment: m.Assessment) -> Dict:
+    """The number of queries is the same for one sheet and for a whole class."""
     subs = db.query(m.Submission).filter_by(assessment_id=assessment.id).all()
-    sq_rows = []
-    for q in db.query(m.Question).filter_by(assessment_id=assessment.id):
-        sq_rows += q.subquestions
+    of_assessment = m.Submission.assessment_id == assessment.id
+    students = {st.id: st for st in db.query(m.Student).filter(m.Student.id.in_(select(m.Submission.student_id).where(of_assessment)))}
+    results = {res.submission_id: res for res in db.query(m.AssessmentResult).join(
+        m.Submission, m.Submission.id == m.AssessmentResult.submission_id).filter(of_assessment)}
+    questions = {sq.id: sq for sq in db.query(m.SubQuestion).join(m.Question).filter(
+        m.Question.assessment_id == assessment.id).options(review_service.WITH_RUBRICS)}
+    answers: Dict = {}
+    for r in db.query(m.StudentResponse).join(m.Submission, m.Submission.id == m.StudentResponse.submission_id).filter(of_assessment):
+        answers.setdefault(r.submission_id, []).append(r)
+    in_assessment = select(m.StudentResponse.id).join(m.Submission, m.Submission.id == m.StudentResponse.submission_id).where(of_assessment)
+    plans = {p.response_id: p for p in db.query(m.EvaluationPlan).filter(
+        m.EvaluationPlan.superseded.is_(False), m.EvaluationPlan.response_id.in_(in_assessment))}
+    reviews = {v.response_id: v for v in db.query(m.HumanReview).filter(m.HumanReview.response_id.in_(in_assessment)).order_by(
+        m.HumanReview.created_at, m.HumanReview.id)}  # the latest stays: review_service.latest_review()
+    replacement = replacements.of_assessment(db, assessment, subs)
+    approved = sorted((sq.full_id, sq.id) for sq in questions.values() if sq.approved)
+
     by_status: Dict[str, int] = {}
+    progress: Dict[str, Dict] = {sq.full_id: {"responses": 0, "evaluated": 0, "reviewed": 0, "needs_review": 0} for sq in questions.values()}
+    queue, totals, submissions = [], [], []
     for s in subs:
         by_status[s.status] = by_status.get(s.status, 0) + 1
-    replaced = {s.id for s in subs if replacements.replaced_by(db, s)}
-    progress: Dict[str, Dict] = {sq.full_id: {"responses": 0, "evaluated": 0, "reviewed": 0, "needs_review": 0} for sq in sq_rows}
-    queue: List[Dict] = []
-    totals = []
-    for s in subs:
-        st = db.get(m.Student, s.student_id)
-        res = db.query(m.AssessmentResult).filter_by(submission_id=s.id).first()
+        st, res, mine = students[s.student_id], results.get(s.id), answers.get(s.id, [])
+        replaced = replacement[s.id]["replaced_by"] is not None
+        have = {r.subquestion_id for r in mine}
+        missing = [] if replaced or s.status in _NOT_READ else [name for name, i in approved if i not in have]
+        submissions.append({"id": str(s.id), "roll_no": st.roll_no, "name": st.name, "filename": s.filename, "status": s.status,
+                            "error": s.error, "missing_answers": missing, **replacement[s.id]})
         if res:
             totals.append({"submission_id": str(s.id), "roll_no": st.roll_no, "name": st.name, "ai_total": res.ai_total,
                            "final_total": res.final_total, "max_total": res.max_total, "status": res.status, "published": res.published,
-                           "replaced": s.id in replaced})
-        if s.id in replaced:  # nothing of it is left to mark
+                           "replaced": replaced})
+        if replaced:  # nothing of it is left to mark
             continue
-        for r in db.query(m.StudentResponse).filter_by(submission_id=s.id):
-            sq = db.get(m.SubQuestion, r.subquestion_id)
-            p = progress.setdefault(sq.full_id, {"responses": 0, "evaluated": 0, "reviewed": 0, "needs_review": 0})
+        for r in mine:
+            sq, plan, review = questions[r.subquestion_id], plans.get(r.id), reviews.get(r.id)
+            reviewed = review is not None and review_service.review_counts(review, review_service.question_maximum(sq) or 0.0)
+            p = progress[sq.full_id]
             p["responses"] += 1
-            plan = db.query(m.EvaluationPlan).filter_by(response_id=r.id, superseded=False).first()
-            p["evaluated"] += int(bool(plan and plan.status == "DONE"))
-            reviewed = review_service.response_marks(db, r)["reviewed"]
+            p["evaluated"] += int(plan is not None and plan.status == "DONE")
             p["reviewed"] += int(reviewed)
-            if r.needs_review or not reviewed:
-                p["needs_review"] += int(not reviewed)
-                if not reviewed and plan is not None:
-                    queue.append({"response_id": str(r.id), "submission_id": str(s.id), "roll_no": st.roll_no,
-                                  "subquestion": sq.full_id, "reasons": r.review_reasons})
+            p["needs_review"] += int(not reviewed)
+            if not reviewed and plan is not None:
+                queue.append({"response_id": str(r.id), "submission_id": str(s.id), "roll_no": st.roll_no,
+                              "subquestion": sq.full_id, "reasons": r.review_reasons})
     docs = [{"kind": d.kind, "filename": d.filename, "approved": d.approved, "index_status": d.index_status, "version": d.version}
             for d in db.query(m.Document).filter_by(assessment_id=assessment.id)]
-    submissions = [{"id": str(s.id), "roll_no": db.get(m.Student, s.student_id).roll_no, "name": db.get(m.Student, s.student_id).name,
-                    "filename": s.filename, "status": s.status, "error": s.error,
-                    "missing_answers": _missing_answers(db, s), **_replacement(db, s)} for s in subs]
     return {"submissions": submissions, "assessment": {"id": str(assessment.id), "title": assessment.title, "status": assessment.status,
                            "is_demo": assessment.is_demo, "subject": assessment.subject.name},
             "documents": docs, "submissions_by_status": by_status, "question_progress": progress,

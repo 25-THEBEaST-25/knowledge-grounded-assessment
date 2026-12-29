@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 IMPLEMENTED = {"TEXT"}
 
 _CODE_RE = re.compile(r"(\bdef \w+\(|\bint main\(|#include|\bpublic static|;\s*$|\{\s*$|\bfor \(|\bwhile \(|=>|\bimport \w+)", re.M)
-_MCQ_RE = re.compile(r"(?m)^\s*\(?[A-Da-d][\).]\s+\S.*\n\s*\(?[B-Eb-e][\).]\s+\S")
+_MCQ_RE = re.compile(r"(?m)^[^\S\n]*\(?[A-Da-d][\).]\s+\S.*\n\s*\(?[B-Eb-e][\).]\s+\S")
 _VISUAL_RE = re.compile(r"\b(draw|sketch|diagram|figure|label the|plot|circuit|flowchart)\b", re.I)
 _MATH_RE = re.compile(r"(\d\s*[=+\-*/^]\s*\d|\\frac|\bsolve\b|\bcalculate\b|\bcompute\b|\bderive\b|∫|∑|√)", re.I)
 
@@ -193,7 +193,8 @@ def _retrieve_context(_state: EvaluationState, run: Run) -> Dict:
     """The approved notes that bear on the answer, and the approved rubric: everything both readings are given."""
     resp, sq, work = run.resp, run.sq, run.work
     work.task.status, work.task.attempts, work.task.started_at = "RUNNING", work.task.attempts + 1, _now()
-    work.retrieval = rag_service.retrieve(rag_service.get_rag(), str(run.sub.assessment_id), sq.full_id, f"{sq.text}\n{resp.text}"[:2000])
+    work.retrieval = rag_service.approved_only(run.db, sq, rag_service.retrieve(
+        rag_service.get_rag(), str(run.sub.assessment_id), sq.full_id, f"{sq.text}\n{resp.text}"[:2000]))
     work.criteria = [{"code": c.code, "description": c.description, "max_marks": c.max_marks,
                       "expected_concepts": c.expected_concepts or [c.description]} for c in sq.rubric.criteria]
     given = {"question": sq.text, "model_answer": sq.model_answer.text, "criteria": work.criteria, "context": work.retrieval.chunks}

@@ -10,6 +10,7 @@
 #
 # To start again from nothing, stop the backend and delete demo.db and demo_storage/ (demo data only).
 set -euo pipefail
+umask 077   # new databases and logs hold names and marks: for this account of the computer only
 cd "$(dirname "$0")/.."
 
 if [ -x backend/.venv312/bin/python ]; then PY=backend/.venv312/bin/python

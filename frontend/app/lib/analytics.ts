@@ -3,6 +3,7 @@
  * the signed-in account's own plans only: a view across several faculty members does not exist.
  */
 import type { Figures, Method, Paged, PoStatus, ProgrammeKind, Subject, Term } from "./coursePlans";
+import { saveReport } from "./coursePlans";
 import { call, json, patch } from "./workflowApi";
 
 export interface ProgrammeFields { institution: string; department: string; name: string }
@@ -24,7 +25,7 @@ export interface ProgrammeOverview {
 
 export interface ComparedCourse extends Course {
   programme: string | null; rule_set: boolean; assessments: number; results: number; mean_percent: number | null;
-  outcomes: ({ id: string; code: string } & Pick<Figures, "status" | "level" | "share_percent" | "students">)[];
+  outcomes: ({ id: string; code: string } & Pick<Figures, "status" | "level" | "share_percent" | "students" | "reached">)[];
 }
 export interface Comparison extends Paged<ComparedCourse> { /** Every term of the account's plans, to filter by. */ terms: Term[] }
 
@@ -39,5 +40,6 @@ export const analytics = {
   changeProgramme: (id: string, fields: Partial<ProgrammeFields>) => call<Programme>(`/programmes/${id}`, patch(fields)),
   removeProgramme: (id: string) => call(`/programmes/${id}`, { method: "DELETE" }),
   overview: (id: string, filter: TermFilter) => call<ProgrammeOverview>(`/programmes/${id}/attainment?${query(filter)}`),
+  download: (id: string, filter: TermFilter) => saveReport(`/programmes/${id}/export?${query(filter)}`, "programme-attainment.csv"),
   compare: (filter: TermFilter, page: number) => call<Comparison>(`/faculty/course-comparison?${query(filter, { page: String(page) })}`),
 };

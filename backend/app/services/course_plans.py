@@ -20,6 +20,7 @@ from backend.app.services import audit, content_lock, review_service, terms
 from backend.app.services.audit import Actor
 from backend.app.services.visible_text import has_visible_text
 
+SMALLEST_PERCENT = 0.01  # below it a typing error, and rounding would let a student with no marks reach the target
 RULE_FIELDS = ("target_percent", "level1_percent", "level2_percent", "level3_percent")
 CODE_LIMIT, DESCRIPTION_LIMIT = 20, 2000
 
@@ -274,10 +275,10 @@ def set_rule(db: Session, plan_id, actor: Actor, rule: Optional[Dict]) -> m.Cour
     plan = _hold(db, plan_id, actor)
     if rule is not None:
         target, one, two, three = (rule[f] for f in RULE_FIELDS)
-        if not 0 < target <= 100:
-            raise PlanError("The target must be above 0 and at most 100 percent. Nothing was changed.")
-        if not 0 < one < two < three <= 100:
-            raise PlanError("The cut-offs must rise from level 1 to level 3, above 0 and at most 100 percent. Nothing was changed.")
+        if not SMALLEST_PERCENT <= target <= 100:
+            raise PlanError(f"The target must be from {SMALLEST_PERCENT:g} to 100 percent. Nothing was changed.")
+        if not SMALLEST_PERCENT <= one < two < three <= 100:
+            raise PlanError(f"The cut-offs must rise from level 1 to level 3, and be from {SMALLEST_PERCENT:g} to 100 percent. Nothing was changed.")
     before = rule_of(plan)
     if rule != before:
         for f in RULE_FIELDS:

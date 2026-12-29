@@ -84,6 +84,8 @@ _DOCX_NOTES = {
     "COMMENTS": "Comments were left out.",
     "AUTO_NUMBERS": "Automatic list numbers are not part of the text. Type question numbers by hand if any are missing.",
     "PARTS_NOT_READ": "Equations, shapes, charts, symbols or footnotes were not read.",
+    "STRUCK_TEXT": "Crossed-out text was left out.",
+    "HEADER": "Page headers and footers were not read, and one of them holds more than a name.",
     "TOO_MANY_PICTURES": f"Only the first {docx_utils.MAX_PICTURES} pictures were read.",
 }
 # Scanned material is read one file at a time, whatever its assessment: PaddleOCR gives no promise about parallel use.
@@ -241,7 +243,7 @@ _MARKS_RE = re.compile(
 )
 
 _CRIT_MARKS = re.compile(
-    r"[\[\(]\s*(\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*[\]\)]|(\d+(?:\.\d+)?)\s*(?:marks?|m)\b|[-–:]\s*(\d+(?:\.\d+)?)\s*$",
+    r"[\[\(]\s*(\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*[\]\)]|(?<!\d)(\d+(?:\.\d+)?)\s*(?:marks?|m)\b|[-–:]\s*(\d+(?:\.\d+)?)\s*$",
     re.I,
 )
 
@@ -266,7 +268,7 @@ def parse_rubric_text(text: str) -> Dict[str, List[Dict[str, Any]]]:
         for line in seg.text.splitlines():
             clean = line.strip(" \t•*-–")
             partial = bool(re.search(r"(?i)\(partial credit\)", clean))
-            clean = re.sub(r"(?i)\s*\(partial credit\)", "", clean)
+            clean = re.sub(r"(?i)(?<!\s)\s*\(partial credit\)", "", clean)
             mt = _CRIT_MARKS.search(clean)
             if not mt or not clean:
                 continue

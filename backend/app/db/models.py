@@ -346,7 +346,7 @@ class EvaluationResult(_Row, Base):
 class Evidence(_Row, Base):
     __tablename__ = "evidence"
     result_id: Mapped[uuid.UUID] = fk("evaluation_results.id", index=True)
-    criterion_id: Mapped[uuid.UUID] = fk("rubric_criteria.id", ondelete="RESTRICT")
+    criterion_id: Mapped[uuid.UUID] = fk("rubric_criteria.id", ondelete="RESTRICT", index=True)
     status: Mapped[str] = mapped_column(String(20))  # SATISFIED|PARTIAL|MISSING|INCORRECT|UNCERTAIN
     evidence_text: Mapped[str] = mapped_column(Text, default="")
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
@@ -358,7 +358,7 @@ class CriterionScore(_Row, Base):
     __tablename__ = "criterion_scores"
     __table_args__ = (UniqueConstraint("response_id", "criterion_id"),)  # blocks double-awarding
     response_id: Mapped[uuid.UUID] = fk("student_responses.id", index=True)
-    criterion_id: Mapped[uuid.UUID] = fk("rubric_criteria.id", ondelete="RESTRICT")
+    criterion_id: Mapped[uuid.UUID] = fk("rubric_criteria.id", ondelete="RESTRICT", index=True)
     evidence_id: Mapped[uuid.UUID | None] = fk("evidence.id", ondelete="SET NULL", nullable=True)
     awarded: Mapped[float] = mapped_column(Float)
     max_marks: Mapped[float] = mapped_column(Float)
@@ -494,6 +494,7 @@ class QuestionOutcome(_Row, Base):
 
 class AuditLog(_Row, Base):
     __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_logs_entity_id_created_at", "entity_id", "created_at"),)  # the history of one thing
     actor: Mapped[str] = mapped_column(String(200))  # the name at the time: a snapshot, never updated
     # The account that acted. NULL for the command line, the system, and rows from before accounts existed.
     actor_user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)  # NO ACTION

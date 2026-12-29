@@ -43,12 +43,20 @@ def unpublished_sheets(db: Session, assessments) -> int:
                             func.coalesce(m.AssessmentResult.published, False).is_(False)))
 
 
+def without_sheet(db: Session, assessments) -> int:
+    """Students on the roster of one of these assessments who have no answer sheet in it. Once for each assessment."""
+    sheet = select(m.Submission.id).where(m.Submission.assessment_id == m.AssessmentStudent.assessment_id,
+                                          m.Submission.student_id == m.AssessmentStudent.student_id).exists()
+    return db.scalar(select(func.count()).select_from(m.AssessmentStudent).where(m.AssessmentStudent.assessment_id.in_(assessments), ~sheet))
+
+
 def distribution(db: Session, assessments) -> Dict:
     """Each published result counts once: for a plan, a student with two assessments is in it twice."""
     results = review_service.published_results(db, m.Submission.assessment_id.in_(assessments))
     percentages = [p for p in map(_percent, results) if p is not None]
     return {
         "results": len(results), "without_percent": len(results) - len(percentages), "unpublished": unpublished_sheets(db, assessments),
+        "without_sheet": without_sheet(db, assessments),
         "mean": shown(_mean(percentages)), "median": shown(median(percentages)) if percentages else None,
         "min": shown(min(percentages, default=None)), "max": shown(max(percentages, default=None)),
         "bands": _bands(percentages), "questions": _by_question(db, results),
@@ -91,13 +99,13 @@ def students(db: Session, plan: m.CoursePlan) -> Dict:
                                           .where(m.Submission.assessment_id.in_(course_plans.covered(plan))).distinct())}
     rows = [_student(people[sid], of, outcomes, of_outcome, rule) for sid, of in of_student.items() if sid in people]
     rows.sort(key=lambda row: content_lock.natural(m.roll_key(row["roll_no"])))
-    return {"rule_set": rule is not None, "outcomes": [{"id": str(o.id), "code": o.code} for o in outcomes],
+    return {"rule_set": rule is not None, "target_percent": rule and rule["target_percent"], "outcomes": [{"id": str(o.id), "code": o.code} for o in outcomes],
             "unpublished": unpublished_sheets(db, course_plans.covered(plan)), "students": rows}
 
 
 def _student(who: m.Student, results: List[PublishedResult], outcomes, of_outcome: Dict, rule: Optional[Dict]) -> Dict:
     counted = [r for r in results if _percent(r) is not None]
-    marks, maximum = (fsum(getattr(r, f) for r in counted) if counted else None for f in ("final_total", "max_total"))
+    marks, maximum = (shown(fsum(getattr(r, f) for r in counted)) if counted else None for f in ("final_total", "max_total"))
     return {
         "roll_no": who.roll_no, "name": who.name, "results": len(results), "marks": marks, "max_marks": maximum,
         "percent": shown(percent(marks, maximum)) if counted else None,
@@ -148,4 +156,4 @@ def _course(db: Session, plan: m.CoursePlan, subject: m.Subject, programme: Opti
     return {"plan_id": str(plan.id), "subject": {"id": str(subject.id), "code": subject.code, "name": subject.name}, **terms.of(plan),
             "programme": programme and programme.name, "rule_set": figures["rule"] is not None, "assessments": len(figures["assessments"]),
             "results": figures["results"], "mean_percent": shown(_mean(percentages)),
-            "outcomes": [{f: o[f] for f in ("id", "code", "status", "level", "share_percent", "students")} for o in figures["outcomes"]]}
+            "outcomes": [{f: o[f] for f in ("id", "code", "status", "level", "share_percent", "students", "reached")} for o in figures["outcomes"]]}

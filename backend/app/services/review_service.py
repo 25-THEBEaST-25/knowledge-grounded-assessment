@@ -1,5 +1,6 @@
 """Human review (OSM-style) + submission roll-up. AI results are never overwritten:
 reviews are append-only and the latest one defines the final marks."""
+import json
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
@@ -279,8 +280,8 @@ def without_evaluator(plan: Optional[m.EvaluationPlan]) -> bool:
 
 
 def fingerprints(sq: m.SubQuestion) -> Dict[str, str]:
-    """What an answer is judged against, as recorded with each evaluation. The rubric is not in it: once used, it cannot
-    be replaced. A changed maximum is review_counts()."""
+    """What an answer is judged against, as recorded with each evaluation. The rubric is not in it: once an
+    evaluation used it, it cannot be replaced (a person may have marked without one: texts_version). A changed maximum is review_counts()."""
     return {"question_sha256": text_evaluator.sha256(sq.text or ""),
             "model_answer_sha256": text_evaluator.sha256(sq.model_answer.text if sq.model_answer else "")}
 
@@ -289,9 +290,17 @@ _INPUTS = {"question_sha256": "question", "model_answer_sha256": "model answer"}
 
 
 def texts_version(sq: m.SubQuestion, resp: m.StudentResponse) -> str:
-    """Identifies the texts a person decides marks from: the question, its model answer and the answer. The review page
-    sends it back with the review."""
-    return text_evaluator.sha256("".join([*fingerprints(sq).values(), text_evaluator.sha256(resp.text or "")]))
+    """Identifies the texts a person decides marks from: the question, its model answer, the criteria and the answer. The
+    review page sends it back with the review."""
+    criteria = json.dumps(criteria_of(sq), sort_keys=True)
+    return text_evaluator.sha256("".join([*fingerprints(sq).values(), text_evaluator.sha256(criteria),
+                                          text_evaluator.sha256(resp.text or "")]))
+
+
+def criteria_of(sq: m.SubQuestion) -> List[Dict]:
+    """The rubric as the audit log records it (materials_service)."""
+    return [{"code": c.code, "description": c.description, "max_marks": c.max_marks, "partial_credit": c.partial_credit}
+            for c in sq.rubric.criteria] if sq.rubric else []
 
 
 def outdated_inputs(db: Session, plan: Optional[m.EvaluationPlan], sq: m.SubQuestion) -> List[str]:
@@ -308,12 +317,13 @@ def outdated_inputs(db: Session, plan: Optional[m.EvaluationPlan], sq: m.SubQues
 
 
 def changed_since_review(db: Session, resp: m.StudentResponse, sq: m.SubQuestion, review: Optional[m.HumanReview]) -> List[str]:
-    """Which texts read differently now than when a person decided these marks: "question", "model answer", "answer". From
-    the audit log, which holds the earlier text of every change (question material: since real edits are recorded). For the
-    reviewer to see, and publishing waits until a person decides these marks again."""
+    """Which texts read differently now than when a person decided these marks: "question", "model answer", "criteria", "answer".
+    From the audit log, which holds the earlier text of every change (question material: since real edits are recorded). For the
+    reviewer to see; for all but the criteria, publishing waits until a person decides these marks again."""
     if review is None:
         return []
-    now = {"text": sq.text or "", "model_answer": sq.model_answer.text if sq.model_answer else None, "answer": resp.text}
+    now = {"text": sq.text or "", "model_answer": sq.model_answer.text if sq.model_answer else None, "answer": resp.text,
+           "criteria": criteria_of(sq)}
     documents = [str(i) for i in db.scalars(select(m.Document.id).where(m.Document.assessment_id == sq.question.assessment_id))]
     then: Dict = {}
     for row in db.scalars(select(m.AuditLog).where(m.AuditLog.created_at > review.created_at, or_(
@@ -328,7 +338,7 @@ def changed_since_review(db: Session, resp: m.StudentResponse, sq: m.SubQuestion
         changes = payload.get("changes") or {}
         for key, change in (changes if row.action == "subquestion.edited" else changes.get(sq.full_id) or {}).items():
             then.setdefault(key, change["from"])  # the first change after the review started from what it saw
-    names = {"text": "question", "model_answer": "model answer", "answer": "answer"}
+    names = {"text": "question", "model_answer": "model answer", "criteria": "criteria", "answer": "answer"}
     return [name for key, name in names.items() if key in then and then[key] != now[key]]
 
 
@@ -542,7 +552,8 @@ def _refuse_changed_texts(db: Session, submission_id) -> None:
     changed = []
     for resp in db.query(m.StudentResponse).filter_by(submission_id=submission_id):
         sq = db.get(m.SubQuestion, resp.subquestion_id)
-        what = changed_since_review(db, resp, sq, latest_review(db, resp.id))
+        # A changed rubric is shown to the reviewer but holds nothing back: whether it should is not decided (docs/assessment-workflow.md).
+        what = [x for x in changed_since_review(db, resp, sq, latest_review(db, resp.id)) if x != "criteria"]
         if what:
             changed.append(f"{sq.full_id} ({', '.join(what)})")
     if changed:
@@ -631,7 +642,8 @@ def hold_submissions(db: Session, assessment_id) -> None:
     """Take every submission row of the assessment until commit, in id order, without changing it: reviewing, publishing,
     processing and evaluating take the same rows. Always before the assessment row, never after it, as publishing does."""
     of_assessment = m.Submission.assessment_id == assessment_id
-    db.execute(select(m.Submission.id).where(of_assessment).order_by(m.Submission.id).with_for_update())
+    db.execute(select(m.Submission.id).where(of_assessment).order_by(m.Submission.id)
+               .with_for_update(key_share=True))  # as an UPDATE does: a new row may still refer to a submission
     db.execute(update(m.Submission).where(of_assessment).values(status=m.Submission.status)  # SQLite has no row locks
                .execution_options(synchronize_session=False))
 
