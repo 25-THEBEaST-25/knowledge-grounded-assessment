@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Download } from "lucide-react";
+import Link from "next/link";
+import { Download, Printer } from "lucide-react";
 import { coursePlans, type PlanAssessment, type Report, type StudentRow, type StudentSort } from "../../lib/coursePlans";
 import { useLoaded } from "../../lib/useLoaded";
 import { counted, percentText } from "../../lib/words";
@@ -39,11 +40,14 @@ export function DistributionCard({ planId, version, assessments }: Props & { ass
 const SORTS: [string, StudentSort, "asc" | "desc"][] = [
   ["Roll number", "roll_no", "asc"], ["Name", "name", "asc"], ["Highest percentage first", "percent", "desc"], ["Lowest percentage first", "percent", "asc"]];
 
-function Reached({ of, target }: { of: StudentRow["outcomes"][number]; target: number | null }) {
+/** The marks of a student for a CO, all assessments together. */
+export function Reached({ of, target }: { of: StudentRow["outcomes"][number]; target: number | null }) {
   if (of.undecided) return <span className="text-slate-600">Marks not decided</span>;
   if (of.percent === null) return <span className="text-slate-500">No data</span>;
   return <>{percentText(of.percent, target)} <span className="block text-xs text-slate-600">{target === null ? "Rule not set" : of.reached ? "Reached" : "Not reached"}</span></>;
 }
+
+export const MARKS_TOGETHER = "This plan has assessment weights. A student's marks for a CO are of all assessments together here, while the CO levels come from each assessment by itself.";
 
 export function StudentsCard({ planId, version }: Props) {
   const [sort, setSort] = useState(0);
@@ -66,6 +70,7 @@ export function StudentsCard({ planId, version }: Props) {
               </select>
             </label>
             {data.unpublished > 0 && <p className="text-sm text-slate-600">{counted(data.unpublished, "answer sheet")} without a published result {data.unpublished === 1 ? "is" : "are"} not counted.</p>}
+            {data.weighted && <p className="text-sm text-slate-600">{MARKS_TOGETHER}</p>}
             <div className="relative overflow-x-auto pb-1" tabIndex={0} role="region" aria-label="Table of students, can be scrolled sideways">
               <table className="w-full text-left text-sm">
                 <caption className="sr-only">Students of this plan</caption>
@@ -115,7 +120,7 @@ export function ReportsCard({ planId }: { planId: string }) {
   }
   return (
     <Card className="mb-6">
-      <CardHeader title="Reports" subtitle="CSV files for a spreadsheet. Each says which rule and method were used, how many results it is from, and what is missing. Every download is recorded." />
+      <CardHeader title="Reports" subtitle="CSV files for a spreadsheet. Each says which rule, weights, targets and method were used, how many results it is from, and what is missing. Every download is recorded." />
       <CardBody>
         <ul className="divide-y divide-slate-100">
           {REPORTS.map(([report, name, what]) => (
@@ -126,6 +131,11 @@ export function ReportsCard({ planId }: { planId: string }) {
               </button>
             </li>
           ))}
+          <li className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+            <span className="min-w-0 flex-1 basis-60"><b className="font-medium text-slate-900">Printable report</b>
+              <span className="block text-slate-600">All figures on one page, to print or to save as a PDF. It names students only if you choose so there.</span></span>
+            <Link href={`/faculty/course-plans/${planId}/report`} className={`${small} inline-flex items-center gap-1.5`}><Printer size={14} aria-hidden="true" /> Open the printable report</Link>
+          </li>
         </ul>
         <p role={message?.refused ? "alert" : "status"} className={`text-sm ${message?.refused ? "text-rose-700" : "text-emerald-800"}`}>{message?.text}</p>
       </CardBody>

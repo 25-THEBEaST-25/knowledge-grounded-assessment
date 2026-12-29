@@ -111,7 +111,7 @@ def test_a_new_plan_is_empty_and_has_no_rule(client):
     assert [(s["code"], s["name"]) for s in listed] == [("CN", "Subject CN")]
     plan = new_plan(alice)
     assert plan == {"id": plan["id"], "subject": listed[0], "academic_year": None, "semester": None, "programme_id": None, "po_method": None,
-                    "left_out": [], "rule": None, "outcomes": [], "programme_outcomes": [], "mappings": []}
+                    "co_target_level": None, "po_target_level": None, "weights": {}, "left_out": [], "rule": None, "outcomes": [], "programme_outcomes": [], "mappings": []}
     assert alice.get(f"/course-plans/{plan['id']}").json() == plan
     assert alice.get("/course-plans").json() == {
         "plans": [{"id": plan["id"], "subject": listed[0], "academic_year": None, "semester": None, "outcomes": 0, "rule_set": False}], "subjects_without_plan": []}

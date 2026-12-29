@@ -95,8 +95,20 @@ _Avoid_: Department outcome
 The target mark and the cut-offs for levels 1, 2 and 3 that faculty enter in a **Course plan**.
 _Avoid_: Default thresholds, benchmark
 
+**Assessment weight**:
+How much one **Assessment** counts in the **CO attainment** of a **Course plan** beside the others, if faculty enter it.
+_Avoid_: Importance, credit
+
+**Target level**:
+The attainment, up to 3, that faculty want outcomes to reach. Not the target mark of the **Attainment rule**, which is a student's.
+_Avoid_: Target, goal, benchmark
+
+**Weak outcome**:
+An outcome whose attainment is below its **Target level**. Without a target level there are none.
+_Avoid_: Failed outcome
+
 **CO attainment**:
-The level a **Course outcome** reached: the share of students who met the target mark, compared with the cut-offs.
+The level a **Course outcome** reached: the share of students who met the target mark, compared with the cut-offs. With **Assessment weights**, the weighted mean of its levels in each **Assessment**.
 _Avoid_: CO score, average
 
 **PO attainment**:

@@ -1,7 +1,8 @@
 """Reports of a course plan as CSV: CO attainment, PO and PSO attainment, and the performance of its students.
 
 A report leaves SNAPTIX, so it says by itself what it is: the rule, the method, how many results it is from, when it was
-made and what is missing. A figure that does not exist is an empty cell beside a status, never 0.
+made and what is missing. Assessment weights and target levels have tables of their own below, only when faculty entered
+some: without them a file is as it always was. A figure that does not exist is an empty cell beside a status, never 0.
 
 Texts in it were typed by people, students included, and are opened in a spreadsheet program: one that would be run as a
 formula gets an apostrophe in front (_text). A program set to another separator splits a text in the middle, for it starts
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
 from backend.app.services import attainment, audit, class_results, course_plans, programme_attainment
+from backend.app.services.programme_attainment import Calculated
 
 REPORTS = {"co-attainment": "CO attainment", "po-attainment": "PO and PSO attainment", "student-performance": "Student performance"}
 METHODS = {
@@ -24,7 +26,7 @@ METHODS = {
     "scaled_strength": "Scaled strength: sum of (CO level x strength) / (3 x number of COs used)"}
 STATUS = {
     "calculated": "Calculated", "rule_not_set": "Attainment rule not set", "no_questions": "No question is mapped to it", "no_data": "No data",
-    "method_not_chosen": "Method not chosen", "not_mapped": "No CO is mapped to it"}
+    "method_not_chosen": "Method not chosen", "not_mapped": "No CO is mapped to it", "weights_incomplete": "Assessment weights incomplete"}
 _FORMULA = "=+-@\t\r＝＋－＠"
 BOM = "\ufeff"  # Excel reads the file as UTF-8 only with it
 
@@ -70,8 +72,9 @@ def content_disposition(name: str) -> str:
 def export(db: Session, plan: m.CoursePlan, report: str, actor: audit.Actor, now: datetime) -> Tuple[str, bytes]:
     """The file, recorded in the audit log: that it was made and how large it is, not who is in it. The caller commits."""
     subject = db.get(m.Subject, plan.subject_id)
-    of_cos = attainment.of_plan(db, plan)
-    body, size = {"co-attainment": _co, "po-attainment": _po, "student-performance": _students}[report](db, plan, of_cos)
+    calculated = attainment.calculate(db, plan)
+    of_cos = calculated[0]
+    body, size = {"co-attainment": _co, "po-attainment": _po, "student-performance": _students}[report](db, plan, calculated)
     rows = [*_head(db, plan, subject, report, of_cos, now), [], *body]
     audit.log(db, actor, "course_plan.exported", "course_plan", plan.id, {"report": report, "results": of_cos["results"], **size})
     return filename(report, plan, subject), _write(rows)
@@ -88,15 +91,29 @@ def _head(db: Session, plan: m.CoursePlan, subject: m.Subject, report: str, of_c
         ["Attainment rule", "Not set" if rule is None else (
             f"Target {_number(rule['target_percent'])}% of a CO's marks; level 1 from {_number(rule['level1_percent'])}%, level 2 from "
             f"{_number(rule['level2_percent'])}%, level 3 from {_number(rule['level3_percent'])}% of the students")],
+        ["Assessment weights", _weights(of_cos)],
         ["PO/PSO method", METHODS.get(plan.po_method, "Not chosen")],
+        ["Target level of COs", _target(plan.co_target_level)], ["Target level of POs and PSOs", _target(plan.po_target_level)],
         ["Covers", "Direct attainment from published results of assessments. No surveys or other indirect measures."],
         ["Published results", of_cos["results"]],
         ["Made at", now.strftime("%Y-%m-%d %H:%M UTC")],
-        *(["Missing", line] for line in _missing(db, plan, of_cos)),
+        *(["Missing", line] for line in missing(db, plan, of_cos) or ["Nothing"]),
     ]
 
 
-def _missing(db: Session, plan: m.CoursePlan, of_cos: Dict) -> List[str]:
+def _target(level: Optional[float]) -> str:
+    return "Not entered" if level is None else f"{_number(level)} of {course_plans.MAX_LEVEL}"
+
+
+def _weights(of_cos: Dict) -> str:
+    if of_cos["weighting"]["status"] == "none":
+        return "None entered: the marks of all assessments count together"
+    entered = "; ".join(f"{a['title']}: {_number(a['weight'])}" for a in of_cos["assessments"] if a["weight"] is not None)
+    return entered + ("" if of_cos["weighting"]["status"] == "complete" else " (incomplete)")
+
+
+def missing(db: Session, plan: m.CoursePlan, of_cos: Dict) -> List[str]:
+    """What is not in the figures, a line for each."""
     lines = []
     waiting = class_results.unpublished_sheets(db, course_plans.covered(plan))
     if waiting:
@@ -104,17 +121,44 @@ def _missing(db: Session, plan: m.CoursePlan, of_cos: Dict) -> List[str]:
     absent = class_results.without_sheet(db, course_plans.covered(plan))
     if absent:
         lines.append(f"Students on the roster of an assessment without an answer sheet in it, not counted: {absent}")
+    if of_cos["weighting"]["without"]:
+        lines.append(f"No CO has a level until these assessments have a weight too: {', '.join(a['title'] for a in of_cos['weighting']['without'])}")
     lines += [f"{o['code']}: {STATUS[o['status']]}" for o in of_cos["outcomes"] if o["status"] != "calculated"]
-    lines += [f"{o['code']}: students left out because nobody decided one of their marks: {o['undecided']}" for o in of_cos["outcomes"] if o["undecided"]]
-    lines += [f"{o['code']}: students left out because their questions have no maximum marks: {o['no_maximum']}" for o in of_cos["outcomes"] if o["no_maximum"]]
+    lines += [f"{o['code']}: assessments left out of the weighted mean, without a level: {', '.join(o['weighted']['left_out'])}"
+              for o in of_cos["outcomes"] if o["status"] == "calculated" and o["weighted"] and o["weighted"]["left_out"]]
+    # With weights, students are left out of an assessment and not of the plan.
+    counted = ([(f"{a['title']}, {o['code']}", o) for a in of_cos["assessments"] for o in a["outcomes"]] if of_cos["weighting"]["status"] != "none"
+               else [(o["code"], o) for o in of_cos["outcomes"]])
+    lines += [f"{where}: students left out because nobody decided one of their marks: {o['undecided']}" for where, o in counted if o["undecided"]]
+    lines += [f"{where}: students left out because their questions have no maximum marks: {o['no_maximum']}" for where, o in counted if o["no_maximum"]]
     lines += [f"{a['title']}: questions mapped to no CO: {', '.join(q['question'] for q in a['unmapped_questions'])}"
               for a in of_cos["assessments"] if a["unmapped_questions"]]
     lines += [f"Assessment of another term, not counted: {a['title']} ({', '.join(p for p in (a['academic_year'], a['semester']) if p) or 'no term'})"
               for a in course_plans.left_out(db, plan)]
-    return lines or ["Nothing"]
+    return lines
 
 
-def _co(_db: Session, _plan: m.CoursePlan, of_cos: Dict) -> Tuple[List[list], Dict]:
+def _against_target(outcomes: List[Dict], figure: str, target: Optional[float]) -> List[list]:
+    """Nothing without a target: no gap, no judgement."""
+    if target is None:
+        return []
+    return [[], ["Outcome", "Attainment (0-3)", "Target level", "Gap (target - attainment)", "Target level reached"],
+            *([o["code"], o[figure], target, o["gap"], "No figure" if o["met"] is None else o["met"]] for o in outcomes)]
+
+
+def _weighted_means(outcomes: List[Dict]) -> List[list]:
+    weighted = [o for o in outcomes if o["weighted"]]
+    if not weighted:
+        return []
+    return [[], ["CO", "Assessment", "CO status in it", "CO level in it", "Weight", "Level x weight"],
+            *([o["code"], a["title"], STATUS[a["status"]], a["level"], a["weight"], a["product"]] for o in weighted for a in o["weighted"]["assessments"]),
+            [], ["CO", "Sum of level x weight", "Divided by (sum of weights used)", "Level (0-3)", "Assessments left out (no level)"],
+            *([o["code"], o["weighted"]["total"], o["weighted"]["divisor"], o["level"], ", ".join(o["weighted"]["left_out"])] for o in weighted)]
+
+
+def _co(_db: Session, plan: m.CoursePlan, calculated: Calculated) -> Tuple[List[list], Dict]:
+    of_cos = calculated[0]
+
     def lines(scope: str, outcomes: List[Dict]) -> List[list]:
         return [[scope, o["code"], descriptions[o["id"]], STATUS[o["status"]], o["level"], o["reached"], o["students"], o["share_percent"],
                  o["questions"], o["undecided"]] for o in outcomes]
@@ -123,21 +167,22 @@ def _co(_db: Session, _plan: m.CoursePlan, of_cos: Dict) -> Tuple[List[list], Di
     for a in of_cos["assessments"]:
         rows += lines(a["title"], a["outcomes"])
     return [["Scope", "CO", "Description", "Status", "Level (0-3)", "Students at the target", "Students counted", "Share %", "Questions",
-             "Students left out"], *rows], {}
+             "Students left out"], *rows, *_weighted_means(of_cos["outcomes"]), *_against_target(of_cos["outcomes"], "level", plan.co_target_level)], {}
 
 
-def _po(db: Session, plan: m.CoursePlan, of_cos: Dict) -> Tuple[List[list], Dict]:
-    outcomes = programme_attainment.of_plan(db, plan, of_cos)["outcomes"]
+def _po(db: Session, plan: m.CoursePlan, calculated: Calculated) -> Tuple[List[list], Dict]:
+    outcomes = programme_attainment.of_plan(db, plan, calculated)["outcomes"]
     return [
         ["Kind", "Code", "Description", "Status", "Attainment (0-3)", "Sum of level x strength", "Divided by", "COs used", "COs left out (no level)"],
         *([o["kind"], o["code"], o["description"], STATUS[o["status"]], o["value"], o["total"], o["divisor"], o["used"], ", ".join(o["left_out"])]
           for o in outcomes),
         [], ["PO/PSO", "CO", "CO status", "CO level", "Strength", "Level x strength"],
         *([o["code"], c["code"], STATUS[c["status"]], c["level"], c["strength"], c["contribution"]] for o in outcomes for c in o["contributions"]),
+        *_against_target(outcomes, "value", plan.po_target_level),
     ], {}
 
 
-def _students(db: Session, plan: m.CoursePlan, _of_cos: Dict) -> Tuple[List[list], Dict]:
+def _students(db: Session, plan: m.CoursePlan, _calculated: Calculated) -> Tuple[List[list], Dict]:
     of_class = class_results.students(db, plan)
     says = {True: "Reached", False: "Not reached", None: "No data" if of_class["rule_set"] else "Rule not set"}
     return [
@@ -167,7 +212,7 @@ def export_programme(db: Session, programme: m.Programme, academic_year: Optiona
         ["Made at", now.strftime("%Y-%m-%d %H:%M UTC")], [],
         ["Course", "Term", "Published results", "Method", "Attainment rule"],
         *([f"{c['subject']['code']} {c['subject']['name']}", term(c), c["results"], METHODS.get(c["method"], "Not chosen"),
-           "Set" if c["rule_set"] else "Not set"] for c in of["courses"]), [],
+           ("Set" if c["rule_set"] else "Not set") + ("" if c["weighting"] == "none" else ", with assessment weights")] for c in of["courses"]), [],
         ["Kind", "Code", "Status", "Mean attainment (0-3)", "Courses used", "Courses left out", "Descriptions differ between courses"],
         *([o["kind"], o["code"], status[o["status"]], o["mean"], o["used"], o["left_out"], o["descriptions_differ"]] for o in of["outcomes"]), [],
         ["Code", "Course", "Term", "Description in the course", "Status", "Attainment (0-3)", "COs left out (no level)"],
