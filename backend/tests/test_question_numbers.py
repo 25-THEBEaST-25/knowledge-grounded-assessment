@@ -126,8 +126,19 @@ def test_a_part_that_was_not_asked_for_stays_in_its_answer():
 
 
 # ---------- the heading of the sheet ----------
-def test_the_name_above_the_first_number_is_not_lost():
-    assert mapped("Name: Made Up  Roll 12\nQ1. alpha\nQ2. beta\nQ3. gamma")["Q1"] == ("Name: Made Up  Roll 12\nalpha", False)
+def test_the_name_above_the_first_number_is_in_no_answer_and_not_lost():
+    mapper = AnswerSheetMapper(Q123)
+    mapper.add_page(1, page("Name: Made Up  Roll 12\nQ1. alpha\nQ2. beta\nQ3. gamma"))
+    found = mapper.answers()
+    assert found["Q1"].text == "alpha" and found["Q1"].flags == [] and mapper.above_first_number == "Name: Made Up  Roll 12"
+
+
+def test_a_long_text_above_the_first_number_may_be_an_answer():
+    long = " ".join(["word"] * 30)
+    mapper = AnswerSheetMapper(Q123)
+    mapper.add_page(1, page(f"{long}\nQ1. alpha\nQ2. beta\nQ3. gamma"))
+    found = mapper.answers()
+    assert mapper.above_first_number == long and found["Q1"].flags == ["ANSWER_MAY_START_ABOVE"] and not found["Q2"].flags
 
 
 # ---------- one line, and faculty's own documents ----------
@@ -155,7 +166,7 @@ def test_no_text_is_ever_lost_or_duplicated():
             for number, one in enumerate(pages, start=1):
                 mapper.add_page(number, page(one))
             found = mapper.answers()
-            everything = " ".join(a.text for a in found.values())
+            everything = " ".join([mapper.above_first_number, *(a.text for a in found.values())])
             assert sorted(w for w in words if everything.count(w) == 1) == sorted(words), pages
 
 

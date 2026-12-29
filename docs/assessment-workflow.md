@@ -177,6 +177,9 @@ when any subquestion of the assessment is not found anywhere on the sheet, every
 genuinely skipped question therefore also flags the other answers for review: the cost of never presenting a
 possibly merged answer as a confident match (`answer_mapping.AnswerSheetMapper`).
 
+Text above the first question number of the first page is a heading, usually the student's name. It is in no answer and is not sent
+to Gemini; the review page shows it. If it has more than 20 words, the first answer is flagged `ANSWER_MAY_START_ABOVE`.
+
 Low confidence is **flagged, never penalised**: it routes the answer to review. Because OCR confirmation is
 mandatory for the whole submission, every extracted answer is seen by faculty before evaluation regardless
 of its confidence. Reprocessing is refused once any faculty review exists for the submission: the API answers

@@ -1,5 +1,7 @@
 import { expect, type Page } from "@playwright/test";
-import { API_URL, approvedAssessment, evaluatedSubmission, reviewUrl, signInFaculty, STUB_CORS, test, unique } from "./support";
+import {
+  answerSheet, API_URL, approvedAssessment, evaluatedSubmission, extractedSubmission, GOOD_ANSWERS, reviewUrl, signInFaculty, STUB_CORS, test, unique,
+} from "./support";
 
 /** The defects that the release fixes on top of the question numbers: typed marks that were lost, a sign-out that was not one,
  * and text that could not be read in dark mode. */
@@ -100,3 +102,11 @@ test("a server without an answer is not shown as signed out", async ({ page }) =
   await expect(page.getByTestId("signed-in-as")).toContainText("Dr. E2E");
 });
 
+test("a name above the first answer is shown apart from it", async ({ page, request }) => {
+  await signInFaculty(page);
+  const { id } = await approvedAssessment(request);
+  const sid = await extractedSubmission(request, id, unique("R"), answerSheet(["Name: Made Up Person", ...GOOD_ANSWERS]));
+  await page.goto(reviewUrl(id, sid));
+  await expect(page.getByTestId("above-first-number")).toContainText("in no answer: Name: Made Up Person");
+  await expect(page.getByLabel("Student answer text")).not.toHaveValue(/Made Up/);
+});

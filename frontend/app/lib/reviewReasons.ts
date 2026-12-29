@@ -12,6 +12,7 @@ const LABELS: Record<string, string> = {
   EVALUATION_CRASHED: "The evaluation of this answer broke off and nothing was stored: evaluate again, or mark it yourself",
   QUOTE_NOT_IN_ANSWER: "The AI quoted words that are not in the answer",
   LOW_OCR_CONFIDENCE: "The handwriting was hard to read",
+  ANSWER_MAY_START_ABOVE: "There is a long text above the first question number: the first answer may start there",
   UNCERTAIN_QUESTION_MAPPING: "Unsure which question this answer belongs to",
   LOW_OVERALL_CONFIDENCE: "Low overall confidence",
   RESPONSE_FLAGGED_AT_EXTRACTION: "Flagged when the sheet was read",

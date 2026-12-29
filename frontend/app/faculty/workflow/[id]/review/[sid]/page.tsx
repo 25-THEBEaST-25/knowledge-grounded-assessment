@@ -195,6 +195,12 @@ function ResponsePanel({
             }
           />
           <CardBody>
+            {r.region_ref.above_first_number && (
+              <p className="mb-3 break-words text-sm leading-6 text-slate-900" data-testid="above-first-number">
+                Above the first question number, in no answer: <q className="whitespace-pre-line">{r.region_ref.above_first_number}</q>. If
+                an answer starts there, add it to the student&apos;s answer yourself.
+              </p>
+            )}
             <label
               htmlFor={`ocr-text-${r.id}`}
               className="mb-2 block text-sm font-semibold text-slate-950"

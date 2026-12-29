@@ -17,11 +17,11 @@ from backend.app.db import models as m
 from backend.app.db import session as db_session
 from backend.app.db.session import new_session
 from backend.app.main import app
-from backend.app.services import evaluation_service, orchestrator_service, rag_service, review_service, text_evaluator
+from backend.app.services import evaluation_service, ocr_service, orchestrator_service, rag_service, review_service, text_evaluator
 from backend.app.services.ocr_service import decode_image
 from backend.app.services.rag_service import RAG, ChunkRecord
 from backend.tests.account_helpers import client, db_engine, fast_hashing  # noqa: F401
-from backend.tests.assessment_helpers import HashEmbedder, fake_llm_factory
+from backend.tests.assessment_helpers import GOOD_SHEET, FakeOCR, HashEmbedder, fake_llm_factory
 from backend.tests.sheet_files import encoded, pdf_of, picture
 from backend.tests.test_assessment_access import world  # noqa: F401
 from backend.tests.test_assessment_workflow import F, env, run, setup_assessment, submit  # noqa: F401 (fixture)
@@ -195,6 +195,17 @@ def test_an_unexpected_error_is_recorded_and_the_answer_goes_to_a_person(env, mo
     again = env.get(f"/submissions/{sid}", headers=F).json()["responses"][0]
     assert again["ai_marks"] == 4 and "EVALUATION_CRASHED" not in again["review_reasons"]
     assert real is review_service.recompute_submission_result
+
+
+# ---------- the name on the sheet ----------
+def test_a_name_above_the_first_answer_is_shown_to_faculty_and_not_sent_to_the_ai(env, monkeypatch):
+    ocr_service.set_ocr_backend(FakeOCR("Name: Made Up Person  Roll 12\n" + GOOD_SHEET))
+    prompts = []
+    monkeypatch.setattr(text_evaluator, "_default_llm", fake_llm_factory(calls=prompts))
+    sheet = run(env, submit(env, setup_assessment(env)))
+    assert [r["ai_marks"] for r in sheet["responses"]] == [4, 2]
+    assert prompts and not any("Made Up Person" in p for p in prompts) and not any("Made Up Person" in r["student_text"] for r in sheet["responses"])
+    assert all(r["region_ref"]["above_first_number"] == "Name: Made Up Person  Roll 12" for r in sheet["responses"])
 
 
 # ---------- files ----------

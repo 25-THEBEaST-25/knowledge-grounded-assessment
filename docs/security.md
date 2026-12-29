@@ -134,7 +134,8 @@ Audit rows and reviews are never deleted or updated by the application.
   the time limit applies.
 - **Git history is public and permanent.** A file that is cleaned or deleted later stays readable in earlier commits and clones.
 - **Uploaded answer sheets are stored unencrypted** and have no retention period.
-- **Answer text and reference material are sent to Google Gemini.** Check this against institutional policy before
+- **Answer text and reference material are sent to Google Gemini.** A name above the first question number is left out and shown to
+  faculty only; a name inside an answer, or on a later page, is part of the text and is sent. Check this against institutional policy before
   using real student data.
 - Camera metadata is not removed from a photo that a PDF program compressed a second time. Sheets stored before December 2026
   keep it on disk and in backups.

@@ -351,7 +351,10 @@ def _store_answers(db: Session, sub: m.Submission, pages: List[OCRResult], actor
     if replaced:
         audit.log(db, actor, "submission.answers_replaced", "submission", sub.id, {"answers": replaced})
     for sq, new in to_write:
-        db.add(_new_response(sub, sq, new))
+        row = _new_response(sub, sq, new)
+        if mapper.above_first_number:  # in no answer: faculty see it, the AI provider does not
+            row.region_ref = {**(row.region_ref or {}), "above_first_number": mapper.above_first_number}
+        db.add(row)
 
     confidences = [p.mean_confidence for p in pages]
     sub.ocr_confidence = round(sum(confidences) / len(confidences), 4) if confidences else 0.0
@@ -394,6 +397,7 @@ def _new_response(sub: m.Submission, sq: m.SubQuestion, a: Optional[MappedAnswer
         reasons.append("LOW_OCR_CONFIDENCE")
     if a.mapping_confidence < policy.review_threshold():
         reasons.append("UNCERTAIN_QUESTION_MAPPING")
+    reasons += a.flags
     return m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text=a.text, detected=True,
                              ocr_confidence=a.ocr_confidence, mapping_confidence=a.mapping_confidence,
                              region_ref={"regions": a.regions}, needs_review=bool(reasons), review_reasons=reasons)
