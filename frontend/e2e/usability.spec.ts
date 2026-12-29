@@ -26,6 +26,14 @@ test("what is typed for one answer is still there after looking at another", asy
   await expect(page.getByLabel("Review comment")).toHaveValue("One step is missing");
   await expect(page.getByLabel("Student answer text")).toHaveValue("A correction in progress");
 
+  // The same after looking at another page of the site.
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" }).click();
+  await expect(page).toHaveURL(/\/account$/);
+  await page.goBack();
+  await expect(page.getByLabel("Final marks")).toHaveValue("3");
+  await expect(page.getByLabel("Review comment")).toHaveValue("One step is missing");
+  await expect(tab(page, "Q1a")).toContainText("not sent");
+
   // Deciding sends the marks and the comment, not the correction, which stays.
   await page.getByRole("button", { name: "Modify" }).click();
   const said = page.getByRole("status").filter({ hasText: "Your decision on Q1a was saved." });

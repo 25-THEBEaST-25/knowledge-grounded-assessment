@@ -10,6 +10,7 @@ import { SessionBar } from "../../../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../../../components/ui/Card";
 import { Badge } from "../../../../../components/ui/Badge";
 import { JudgedEvidence, ReadingsTable } from "../../../../../components/ReadingsTable";
+import { isDraft, NO_DRAFT, useDrafts, type Draft } from "../../../../../lib/drafts";
 import { stepInWords } from "../../../../../lib/evaluationSteps";
 import { SheetTaskCard } from "../../../../../components/SheetTaskCard";
 import { reasonLabel } from "../../../../../lib/reviewReasons";
@@ -154,12 +155,6 @@ function SheetReading({ r }: { r: ResponseView }) {
     </div>
   );
 }
-
-/** What was typed for one answer and not sent yet. `textOf`: the answer text a correction was started from; it is dropped when
- * the sheet was read again since. */
-interface Draft { marks: string | null; comment: string; text: string | null; textOf: string }
-const NO_DRAFT: Draft = { marks: null, comment: "", text: null, textOf: "" };
-const isDraft = (d?: Draft) => !!d && (d.marks !== null || !!d.comment.trim() || d.text !== null);
 
 function ResponsePanel({
   sid,
@@ -708,14 +703,7 @@ export default function ReviewPage({
   const { id, sid } = use(params);
   const [sub, setSub] = useState<SubmissionView | null>(null);
   const [active, setActive] = useState(0);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({}); // by answer
-  const unsent = Object.values(drafts).some(isDraft);
-  useEffect(() => {
-    if (!unsent) return;
-    const ask = (e: BeforeUnloadEvent) => e.preventDefault(); // closing or reloading would lose them
-    window.addEventListener("beforeunload", ask);
-    return () => window.removeEventListener("beforeunload", ask);
-  }, [unsent]);
+  const [drafts, changeDraft] = useDrafts(sid);
   const said = useRef<HTMLParagraphElement>(null);
   const [msg, setMsg] = useState("");
   const [alertMsg, setAlertMsg] = useState("");
@@ -1106,7 +1094,7 @@ export default function ReviewPage({
           r={cur}
           locked={!!res?.published || !!sub?.replaced_by}
           draft={drafts[cur.id] ?? NO_DRAFT}
-          onDraft={(change) => setDrafts((all) => ({ ...all, [cur.id]: { ...(all[cur.id] ?? NO_DRAFT), ...change } }))}
+          onDraft={(change) => changeDraft(cur.id, change)}
           onDone={() => {
             setMsg(`Your decision on ${cur.subquestion} was saved.`);
             void load().then(() => said.current?.focus()); // the button that was pressed is a new one now
