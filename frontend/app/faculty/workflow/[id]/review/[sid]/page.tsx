@@ -344,6 +344,15 @@ function ResponsePanel({
               </div>
             )}
 
+            {r.sums_that_differ.length > 0 && (
+              <div data-testid="sums-that-differ" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+                <p>Calculated again by fixed rules, this does not add up as it was read. Check on the sheet whether the student or the reading is wrong. It changes no marks.</p>
+                <ul className="mt-1 list-disc pl-5 font-mono">
+                  {r.sums_that_differ.map((sum) => <li key={sum} className="break-words">{sum}</li>)}
+                </ul>
+              </div>
+            )}
+
             {r.readings_differ.length > 0 ? (
               <>
                 <p data-testid="readings-differ" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
@@ -413,11 +422,11 @@ function ResponsePanel({
             <div className="mt-4 rounded-lg border border-slate-300 bg-slate-50 p-3">
               {r.ai_marks !== null ? (
                 <p className="text-base font-semibold text-slate-950">
-                  AI-proposed marks: {r.ai_marks}/{r.max_marks}
+                  {r.by_rules ? "Marks proposed by fixed rules, without the AI" : "AI-proposed marks"}: {r.ai_marks}/{r.max_marks}
                 </p>
               ) : (
                 <p className="text-base font-semibold text-slate-950" data-testid="no-ai-marks">
-                  No AI marks{failed ? ": the AI evaluation failed" : r.no_evaluator ? ": there is no AI evaluator for this type of answer" : r.readings_differ.length > 0 ? ": the two AI readings differ" : " yet"} (out of {r.max_marks})
+                  No AI marks{failed ? ": the AI evaluation failed" : r.review_reasons.includes("OPTION_UNCLEAR") ? ": the chosen option could not be read with certainty" : r.no_evaluator ? ": there is no AI evaluator for this type of answer" : r.readings_differ.length > 0 ? ": the two AI readings differ" : " yet"} (out of {r.max_marks})
                 </p>
               )}
               {r.ai_marks_before_limit !== null && (
@@ -477,9 +486,9 @@ function ResponsePanel({
             title="Retrieved approved sources"
             action={
               <Badge
-                variant={r.retrieval?.status === "USED" ? "live" : "danger"}
+                variant={r.by_rules ? "neutral" : r.retrieval?.status === "USED" ? "live" : "danger"}
               >
-                {r.retrieval?.status ?? "NOT RUN"}
+                {r.by_rules ? "NOT NEEDED" : r.retrieval?.status ?? "NOT RUN"}
               </Badge>
             }
           />
@@ -512,7 +521,8 @@ function ResponsePanel({
               </ul>
             ) : (
               <p className="text-sm leading-6 text-slate-800">
-                No retrieved source details are available for this evaluation.
+                {r.by_rules ? "A choice question is compared with its model answer only."
+                  : "No retrieved source details are available for this evaluation."}
               </p>
             )}
 

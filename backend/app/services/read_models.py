@@ -41,6 +41,9 @@ def response_view(db, r: m.StudentResponse) -> Dict:
         "final_marks": marks["final_marks"], "reviewed": marks["reviewed"], "criteria": criteria,
         "review_outdated": marks["review_outdated"], "ai_marks_before_limit": marks["ai_marks_before_limit"],
         "ai_outdated": marks["ai_outdated"], "no_evaluator": review_service.without_evaluator(plan),
+        "by_rules": plan is not None and any(t.evaluator == "MCQ" and t.status == "DONE" for t in plan.tasks),
+        # Sums that do not add up as they were read (arithmetic.py): for the person to check, not a judgement.
+        "sums_that_differ": sorted({x for t in (plan.tasks if plan else ()) for x in (t.input_ref or {}).get("sums_that_differ") or ()}),
         "readings": _readings_view(plan, results, r.text), "readings_differ": review_service.differing_criteria(plan),
         "texts_version": review_service.texts_version(sq, r),
         "changed_since_review": review_service.changed_since_review(db, r, sq, reviews[-1] if marks["reviewed"] else None),

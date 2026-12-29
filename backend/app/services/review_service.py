@@ -258,7 +258,7 @@ def current_plan(db: Session, response_id) -> Optional[m.EvaluationPlan]:
 def _proposes_marks(plan: Optional[m.EvaluationPlan]) -> bool:
     """True only when an evaluator judged the current text. A FAILED plan (provider error, timeout, quota, malformed
     output, or blocked by a missing answer or rubric) proposes nothing, and neither does a DONE one whose only evaluators
-    do not exist yet (a calculation, code, a drawing) or whose two readings differ: it is never read as 0 marks."""
+    are missing or switched off (a calculation, code, a drawing), whose option could not be read, or whose two readings differ: it is never read as 0 marks."""
     return (plan is not None and plan.status == "DONE" and any(t.status == "DONE" for t in plan.tasks)
             and not recorded_differences(plan))
 

@@ -322,7 +322,7 @@ class EvaluationPlan(_Row, Base):
 class EvaluationTask(_Row, Base):
     __tablename__ = "evaluation_tasks"
     plan_id: Mapped[uuid.UUID] = fk("evaluation_plans.id", index=True)
-    evaluator: Mapped[str] = mapped_column(String(20))  # TEXT now; MATH/CODE/VISUAL pending
+    evaluator: Mapped[str] = mapped_column(String(20))  # TEXT|MATH|CODE|VISUAL|MCQ
     reason: Mapped[str] = mapped_column(Text)
     input_ref: Mapped[dict] = mapped_column(JsonType, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="PENDING")  # PENDING|RUNNING|DONE|FAILED|NOT_IMPLEMENTED

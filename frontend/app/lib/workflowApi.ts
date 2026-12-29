@@ -156,6 +156,10 @@ export interface ResponseView {
   changed_since_review: string[];
   /** The evaluation ran, but no AI evaluator exists for this type of answer: there are no AI marks. */
   no_evaluator: boolean;
+  /** The marks come from comparing the chosen option with the model answer: no AI was asked. */
+  by_rules: boolean;
+  /** Sums of the answer that do not add up as they were read: to be checked, not a judgement. */
+  sums_that_differ: string[];
   /** Both AI readings of the current text; empty if it was read once or not at all. */
   readings: ReadingView[];
   /** The criteria on which they differ. If there are any, there are no AI marks: a person decides. */
