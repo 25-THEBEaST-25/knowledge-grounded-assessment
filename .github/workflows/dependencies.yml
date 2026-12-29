@@ -11,8 +11,9 @@ on:
 permissions:
   contents: read
 
+# Names that no job of ci.yml has: a branch protection rule knows a check by its name only.
 jobs:
-  python:
+  audit-python:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +24,7 @@ jobs:
       # GHSA-rr9w-vmjp-9cg9: a crash in Pillow's ImageMath, which SNAPTIX never calls. No fixed version exists (December 2026).
       - run: pip-audit --no-deps --disable-pip -r backend/requirements.lock --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
-  frontend:
+  audit-frontend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

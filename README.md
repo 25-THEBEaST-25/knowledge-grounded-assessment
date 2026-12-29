@@ -121,6 +121,8 @@ every mark explainable, traceable and faculty-approved.
   shows them) the approved questions; when the owner opens uploads, they submit their own answer sheet once and
   follow its status. All of this is off until the owner turns it on.
 - **Audit trail:** every action (upload, approval, correction, confirmation, scoring, review, publish) is recorded.
+- **Virus scan of uploads (off unless configured):** with `CLAMAV_ADDRESS` set, ClamAV checks every file before it is parsed or stored; a
+  file without a clear answer is refused. See [docs/deployment.md](docs/deployment.md#virus-scan).
 - **Failure handling:** Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never faked. A failed
   AI evaluation (timeout, quota, 429/503, malformed output) gives **no marks**, cannot be accepted, and must be
   evaluated again or marked by a person before results can be published.
@@ -426,6 +428,7 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [docs/release-checklist.md](docs/release-checklist.md) | From pull requests to `main`: review, protection, merge order, upgrade, going back |
 | [docs/review-guide.md](docs/review-guide.md) | For the independent reviewer: what to read, what to try to break, how to decide |
 | [docs/deployment.md](docs/deployment.md) | Configuration, HTTPS, moving older data, backups and restores, production checklist |
+| [docs/performance.md](docs/performance.md) | Measured times and database queries, how to repeat it, and what it does not show |
 | [docs/security.md](docs/security.md) | Security measures, accounts, remaining risks |
 | [docs/accounts-roadmap.md](docs/accounts-roadmap.md) | How individual accounts were introduced, and remaining debt |
 | [docs/MONDAY_DEMO.md](docs/MONDAY_DEMO.md) | Earlier demo runbook (historical; talk track still useful) |

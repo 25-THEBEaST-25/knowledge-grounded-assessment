@@ -8,6 +8,7 @@ from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import Field, field_validator
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -675,18 +676,17 @@ def my_results(db: Session = Depends(get_db), who: Caller = Depends(access.stude
     st = db.query(m.Student).filter_by(user_id=who.user.id).first()
     if st is None:
         return []
+    mine = m.Submission.student_id == st.id
+    results, comments = review_service.published_results(db, mine, replaced_too=True), review_service.published_comments(db, mine)
+    titles = dict(db.execute(select(m.Assessment.id, m.Assessment.title)
+                             .where(m.Assessment.id.in_({r.submission.assessment_id for r in results}))).all())
     out = []
-    for s in db.query(m.Submission).filter_by(student_id=st.id):
-        res = db.query(m.AssessmentResult).filter_by(submission_id=s.id).first()
-        if not res or not res.published:
-            continue
-        a = db.get(m.Assessment, s.assessment_id)
-        qs, maxima = [], review_service.published_maxima(db, res)
-        for r in db.query(m.StudentResponse).filter_by(submission_id=s.id):
-            v = read_models.response_view(db, r)
-            review = review_service.latest_review(db, r.id)  # as published, even if a check now finds it outdated
-            qs.append({"subquestion": v["subquestion"], "question_text": v["question_text"], "final_marks": review.final_marks if review else None,
-                       "max_marks": maxima[r.id], "comment": (v["reviews"][-1]["comment"] if v["reviews"] else ""),
-                       "criteria": [{"description": c["description"], "max_marks": c["max_marks"]} for c in v["criteria"]]})
-        out.append({"assessment": a.title, "final_total": res.final_total, "max_total": res.max_total, "questions": sorted(qs, key=lambda x: x["subquestion"])})
+    for r in results:
+        questions = [{"subquestion": a.question.full_id, "question_text": a.question.text,
+                      "final_marks": a.final_marks,  # as published, even if a check now finds the review outdated
+                      "max_marks": a.max_marks, "comment": comments.get(a.response_id, ""),
+                      "criteria": [{"description": c.description, "max_marks": c.max_marks}
+                                   for c in (a.question.rubric.criteria if a.question.rubric else [])]} for a in r.answers]
+        out.append({"assessment": titles[r.submission.assessment_id], "final_total": r.final_total, "max_total": r.max_total,
+                    "questions": sorted(questions, key=lambda q: q["subquestion"])})
     return out

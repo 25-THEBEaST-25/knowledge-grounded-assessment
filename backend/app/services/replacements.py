@@ -42,6 +42,14 @@ def open_for(db: Session, assessment_id, student_id) -> Optional[m.ReplacementPe
     return next(iter(_unused(db, assessment_id, student_id)), None)
 
 
+def all_open(db: Session, assessment_id) -> Dict:
+    """open_for() of every student of the assessment who has one, by student id, with one query."""
+    out: Dict = {}
+    for p in _unused(db, assessment_id):
+        out.setdefault(p.student_id, p)
+    return out
+
+
 def state(a: m.Assessment, p: m.ReplacementPermission) -> str:
     """open | paused. After the closing time there is no open permission."""
     if a.status != upload_pause.APPROVED or upload_pause.now() >= upload_pause.aware(p.closes_at):
@@ -77,10 +85,7 @@ def of_assessment(db: Session, a: m.Assessment, subs: List[m.Submission]) -> Dic
     for s in subs:
         if s.id in earlier and (s.student_id not in newest or s.created_at > newest[s.student_id].created_at):
             newest[s.student_id] = s
-    unused: Dict = {}
-    for p in _unused(db, a.id):
-        unused.setdefault(p.student_id, p)
-    out = {}
+    unused, out = all_open(db, a.id), {}
     for s in subs:
         new = newest.get(s.student_id)
         by = new.id if new is not None and new.id != s.id and new.created_at >= s.created_at else None

@@ -46,6 +46,7 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | PDF or DOCX built to keep a parser busy (a 64 KB DOCX froze the API for 15 s, a 2 KB PDF rendered for over 2 minutes) | Parsed in a child process without server secrets: 30 s to read text, 120 s to render (30 s for the page view), 2 GB memory on Linux and macOS, two at a time | `services/document_sandbox.py` |
 | One slow upload blocked every other request | Uploads run in worker threads. One never waits for an upload to, or an approval of, another assessment, except that scanned material is read one file at a time | `api/assessments.py`, `api/materials.py` |
 | A script, a retry loop or a stolen session could upload files or start paid AI calls without end | One account may start 600 uploads, readings and evaluations an hour (students: 30 uploads), then 429; counted before the body is read. `HEAVY_REQUESTS_PER_HOUR`, `STUDENT_UPLOADS_PER_HOUR` | `usage_limits.py`, `tests/test_usage_limits.py` |
+| A file with a virus is uploaded, and faculty download and open it | Optional: with `CLAMAV_ADDRESS` set, ClamAV scans every file of every upload before it is parsed or stored. A harmful file is refused (422), and so is one without a clear answer: scanner unreachable, too slow, cut off, or file over its limit (503). Nothing is stored, and a student can still upload. The log gets the finding and the account, never the file name. **Without the setting nothing is scanned**, and preflight says so | `malware_scan.py`, `tests/test_malware_scan.py` |
 | Stored answer sheets could be read by other accounts of the computer | New files are created for the server's account only (0600, folders 0700) | `services/storage.py` |
 | Photos of answer sheets held where, when and with which device they were taken | Removed before a JPEG, PNG or WebP is stored, also inside Word and PDF files, and again when an older sheet is served; the picture itself is copied unchanged | `services/photo_metadata.py`, `tests/test_photo_metadata.py` |
 | A failed database write put names or answers in the log | Values are left out of database errors (PostgreSQL may still name the value that broke a unique rule) | `db/session.py` |
@@ -138,7 +139,11 @@ Audit rows and reviews are never deleted or updated by the application.
 - **Git history is public and permanent.** A file that is cleaned or deleted later stays readable in earlier commits and clones.
 - **Uploaded answer sheets are stored unencrypted** and have no retention period.
 - **An uploaded Word sheet can be downloaded by faculty as it is.** It is always sent as a download, never shown by the
-  site, but SNAPTIX does not scan it: open it in Word's protected view.
+  site. Without `CLAMAV_ADDRESS` nothing has scanned it: open it in Word's protected view.
+- **The virus scan is off by default, and finds only what ClamAV knows.** A clean result is no guarantee. Files stored before it
+  was switched on are not scanned, and neither is a stored file again when newer signatures arrive. ClamAV reports a file
+  whose contents exceed its own limits (`MaxFileSize`, `MaxScanSize`, `MaxRecursion`) as clean unless its `AlertExceedsMax` is
+  on. The connection to it is not encrypted: keep it on the same host or a private network.
 - **Answer text and reference material are sent to Google Gemini**, and pictures of answers too if
   `VISUAL_EVALUATION_ENABLED` is switched on (off by default). The student's name and roll number, labelled numbers, e-mail
   addresses and phone numbers are taken out first, and text above the first question number is never sent
