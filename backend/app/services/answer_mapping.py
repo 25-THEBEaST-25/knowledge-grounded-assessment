@@ -17,6 +17,10 @@ instead of being trusted. Marks are not affected; only review flags and confiden
 
 Doubtful question numbers. Whether "2." starts answer 2 or is the second point of a list is decided for the whole sheet
 (``question_numbers``). Where that stays unclear, the answers around it get the same capped confidence and so the same flag.
+
+Text above the first question number of the first page is a heading, usually with the student's name. It is no part of an answer
+and goes to no AI provider; it is kept in ``above_first_number`` and shown to faculty. A long one may be the start of an answer
+whose number was not read: ANSWER_MAY_START_ABOVE.
 """
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
@@ -29,6 +33,7 @@ from backend.app.services.segmentation_service import (
 
 # Same value segmentation gives an answer found without any marker: plausible, never a confident match.
 MISSING_QUESTION_MAPPING_CONFIDENCE = DOUBTFUL_MAPPING_CONFIDENCE
+MAX_HEADING_WORDS = 20
 
 
 @dataclass
@@ -39,6 +44,7 @@ class MappedAnswer:
     ocr_confidence: float  # mean of the per-page evidence confidences
     mapping_confidence: float  # the weakest per-page mapping confidence
     regions: List[Dict] = field(default_factory=list)  # [{"page": n, "bbox": [x0, y0, x1, y1]}]
+    flags: List[str] = field(default_factory=list)  # for faculty, beside the confidences
 
 
 def _mid_row(lines: Sequence[OCRLine]) -> Set[int]:
@@ -56,6 +62,8 @@ class AnswerSheetMapper:
         self._expected = list(expected_question_ids or [])
         self._pages: List[Tuple[int, OCRResult]] = []
         self._parts: Dict[str, Dict] = {}
+        self.above_first_number = ""  # known after answers()
+        self._may_start_above: Optional[str] = None
 
     def add_page(self, page_no: int, ocr: OCRResult) -> None:
         self._pages.append((page_no, ocr))
@@ -68,9 +76,21 @@ class AnswerSheetMapper:
             _mid_row(ocr.lines) if len(ocr.lines) == len(lines) else set() for lines, (_, ocr) in zip(texts, self._pages)])
         going_on = None  # the answer that was open at the end of the page before: a page without any number goes on with it
         for i, (page_no, ocr) in enumerate(self._pages):
-            self._map_page(page_no, ocr, build_segments(texts[i], found.markers[i], found.replaced[i], found.doubtful, expected, going_on))
+            segments = build_segments(texts[i], found.markers[i], found.replaced[i], found.doubtful, expected, going_on)
+            if i == 0:
+                self._take_heading(segments, found.markers[0])
+            self._map_page(page_no, ocr, segments)
             if found.markers[i]:
                 going_on = found.markers[i][-1][1]
+
+    def _take_heading(self, seg_result, markers) -> None:
+        self.above_first_number, self._may_start_above = seg_result.unassigned_preamble if markers else "", None
+        if not self.above_first_number:
+            return
+        first = next(s for s in seg_result.segments if s.question_id == markers[0][1])
+        first.text = first.text.removeprefix(self.above_first_number).strip()
+        if len(self.above_first_number.split()) > MAX_HEADING_WORDS:
+            self._may_start_above = normalize_question_id(first.question_id)
 
     def _map_page(self, page_no: int, ocr: OCRResult, seg_result) -> None:
         evidence = build_answer_evidence(seg_result.segments, ocr)
@@ -105,5 +125,6 @@ class AnswerSheetMapper:
                 ocr_confidence=round(sum(a["ocr"]) / len(a["ocr"]), 4),
                 mapping_confidence=mapping,
                 regions=a["regions"],
+                flags=["ANSWER_MAY_START_ABOVE"] if key == self._may_start_above else [],
             )
         return answers

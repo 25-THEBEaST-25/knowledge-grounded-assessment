@@ -161,9 +161,9 @@ them (see the root README).
 | URL | Purpose |
 | --- | --- |
 | http://localhost:8000/health | Liveness check: `{"status": "healthy"}` |
-| http://localhost:8000/docs | Swagger UI (interactive API documentation) |
+| http://localhost:8000/docs | Swagger UI (interactive API documentation), only with `API_DOCS=true` |
 | http://localhost:8000/redoc | ReDoc |
-| http://localhost:8000/openapi.json | OpenAPI schema |
+| http://localhost:8000/openapi.json | OpenAPI schema, only with `API_DOCS=true` |
 
 Swagger UI lists every endpoint and schema. The protected routes need a signed-in session and, for writes, its CSRF
 token: use the app, or the curl walkthrough in section 11.

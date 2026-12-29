@@ -222,6 +222,9 @@ Not tested against a real mail server yet.
   revision and the storage folder is writable; otherwise 503 with which check failed (`database`: `unavailable` or
   `schema_behind`; `storage`: `unavailable`). Details go to the log only. Point uptime monitoring here; the API image's
   `HEALTHCHECK` uses it.
+- `python -m backend.scripts.check_services` tries the configured PaddleOCR, Gemini and Qdrant once with made-up answers, on a
+  temporary database and Qdrant collection. Run it after setting or changing a key, a model or a version. It uses a little of
+  the Gemini quota. Exit code 0: everything works; 1: something failed; 2: something is not configured and was not checked.
 - `python -m backend.scripts.preflight` checks the configuration, database, schema revision, storage folder and admin
   accounts without changing anything; exit code 0 means the API can start. Use it after every upgrade.
 

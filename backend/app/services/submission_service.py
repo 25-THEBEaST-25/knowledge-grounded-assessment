@@ -11,10 +11,10 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, instructions, orchestrator, policy, replacements, review_service, storage
+from backend.app.services import audit, content_lock, instructions, orchestrator, pdf_utils, policy, replacements, review_service, storage
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.materials_service import max_upload_bytes
-from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text
+from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, check_image, extract_text
 from backend.app.services.pdf_utils import render_pdf_pages
 from backend.app.services.answer_mapping import AnswerSheetMapper, MappedAnswer
 
@@ -112,6 +112,13 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
         raise SubmissionError("File exceeds the upload size limit.")
     if not content.startswith(_MAGIC[ext]):
         raise SubmissionError("File content does not match its extension.")
+    try:  # a student may be able to upload only once: a file that can never be read is refused now, not later
+        if ext == ".pdf":
+            pdf_utils.check(content)
+        else:
+            check_image(content)
+    except ValueError as exc:
+        raise SubmissionError(str(exc)) from exc
     if not roll_no.strip():
         raise SubmissionError("roll_no is required.")
     for label, value, limit in (("Roll number", roll_no.strip(), 50), ("Student name", student_name.strip(), 200),
@@ -344,7 +351,10 @@ def _store_answers(db: Session, sub: m.Submission, pages: List[OCRResult], actor
     if replaced:
         audit.log(db, actor, "submission.answers_replaced", "submission", sub.id, {"answers": replaced})
     for sq, new in to_write:
-        db.add(_new_response(sub, sq, new))
+        row = _new_response(sub, sq, new)
+        if mapper.above_first_number:  # in no answer: faculty see it, the AI provider does not
+            row.region_ref = {**(row.region_ref or {}), "above_first_number": mapper.above_first_number}
+        db.add(row)
 
     confidences = [p.mean_confidence for p in pages]
     sub.ocr_confidence = round(sum(confidences) / len(confidences), 4) if confidences else 0.0
@@ -387,6 +397,7 @@ def _new_response(sub: m.Submission, sq: m.SubQuestion, a: Optional[MappedAnswer
         reasons.append("LOW_OCR_CONFIDENCE")
     if a.mapping_confidence < policy.review_threshold():
         reasons.append("UNCERTAIN_QUESTION_MAPPING")
+    reasons += a.flags
     return m.StudentResponse(submission_id=sub.id, subquestion_id=sq.id, text=a.text, detected=True,
                              ocr_confidence=a.ocr_confidence, mapping_confidence=a.mapping_confidence,
                              region_ref={"regions": a.regions}, needs_review=bool(reasons), review_reasons=reasons)
@@ -569,10 +580,17 @@ def run_claimed_evaluation(session_factory, submission_id, *, llm=None, force: b
                     audit.log(db, actor, "evaluation.discarded_stale", "student_response", rid, {"reason": str(exc)})
                     db.commit()
                     continue
-                except Exception:
+                except Exception as exc:
                     db.rollback()
                     logger.exception("Evaluation of response %s failed", rid)
                     outcome["failed"] += 1
+                    # Nothing of the run was stored: without this, faculty would see an answer that was never evaluated.
+                    audit.log(db, actor, "evaluation.failed", "student_response", rid, {"error": type(exc).__name__})
+                    flagged = db.get(m.StudentResponse, rid)
+                    if "EVALUATION_CRASHED" not in (flagged.review_reasons or []):
+                        flagged.needs_review = True
+                        flagged.review_reasons = [*(flagged.review_reasons or []), "EVALUATION_CRASHED"]
+                    db.commit()
                     continue
             key = {"ALREADY_EVALUATED": "skipped", "BLOCKED": "blocked", "FAILED": "failed"}.get(res["status"], "evaluated")
             outcome[key] += 1

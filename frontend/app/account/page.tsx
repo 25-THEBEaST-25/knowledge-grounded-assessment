@@ -4,10 +4,11 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AuthCard, field, FormError, PASSWORD_HINT, primary } from "../components/AuthCard";
+import { NoAnswer } from "../components/SessionBar";
 import { changePassword, homeFor, logout, useAccount } from "../lib/session";
 
 export default function AccountPage() {
-  const { me, loading } = useAccount();
+  const { me, loading, unreachable } = useAccount();
   const router = useRouter();
   const [form, setForm] = useState({ current: "", next: "", confirm: "" });
   const [error, setError] = useState("");
@@ -15,6 +16,7 @@ export default function AccountPage() {
   const [busy, setBusy] = useState(false);
 
   if (loading) return null;
+  if (unreachable) return <AuthCard title="Your account"><NoAnswer /></AuthCard>;
   if (!me) {
     return (
       <AuthCard title="Not signed in">
@@ -73,7 +75,10 @@ export default function AccountPage() {
       <div className="mt-6 flex justify-between text-sm">
         <Link href={homeFor(me.role)} className="font-medium text-indigo-600 hover:underline">Back to the portal</Link>
         <button type="button" className="font-medium text-slate-600 hover:underline"
-          onClick={async () => { await logout(); router.push("/login"); }}>Sign out</button>
+          onClick={async () => {
+            try { await logout(); router.push("/login"); }
+            catch (err) { setError(`You are still signed in. ${err instanceof Error ? err.message : ""}`); }
+          }}>Sign out</button>
       </div>
     </AuthCard>
   );

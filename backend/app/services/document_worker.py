@@ -40,6 +40,20 @@ def _docx_text(content: bytes) -> bytes:
     return "\n".join(p.text for p in docx.Document(io.BytesIO(content)).paragraphs).encode(errors="replace")
 
 
+def _pdf_check(content: bytes, max_pages: int) -> bytes:
+    """Refuses a PDF that could never be read, while its sender is still there."""
+    import pypdfium2 as pdfium
+    try:
+        pages = len(pdfium.PdfDocument(content))
+    except pdfium.PdfiumError as exc:
+        if "password" in str(exc).lower():
+            raise Refused("This PDF is protected with a password. Save it without one and upload it again.")
+        raise
+    if not 1 <= pages <= max_pages:
+        raise Refused(f"PDF must have between 1 and {max_pages} pages (has {pages}).")
+    return b""
+
+
 def _pdf_pages(content: bytes, scale: float, max_pages: int, max_side: int, max_pixels: int) -> bytes:
     import pypdfium2 as pdfium
     pdf = pdfium.PdfDocument(content)
@@ -63,7 +77,7 @@ if __name__ == "__main__":
         signal.alarm(int(sys.argv[2]))  # the parent enforces the time limit too, but may be stopped first
     operation, args = sys.argv[3], [float(a) if "." in a else int(a) for a in sys.argv[4:]]
     try:
-        result = {"pdf-text": _pdf_text, "docx-text": _docx_text, "pdf-pages": _pdf_pages}[operation](sys.stdin.buffer.read(), *args)
+        result = {"pdf-text": _pdf_text, "docx-text": _docx_text, "pdf-pages": _pdf_pages, "pdf-check": _pdf_check}[operation](sys.stdin.buffer.read(), *args)
     except Refused as exc:
         sys.stderr.write(str(exc))
         sys.exit(3)

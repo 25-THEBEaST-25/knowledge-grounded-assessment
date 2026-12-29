@@ -149,7 +149,8 @@ def _ensure_unchanged(db: Session, resp: m.StudentResponse, evaluated_text: str,
 def _run_text_task(db, task: m.EvaluationTask, resp, sq, sub, llm) -> List[EvidenceItem]:
     task.status, task.attempts, task.started_at = "RUNNING", task.attempts + 1, _now()
     assessment_id = str(sub.assessment_id)
-    retrieval = rag_service.retrieve(rag_service.get_rag(), assessment_id, sq.full_id, f"{sq.text}\n{resp.text}"[:2000])
+    retrieval = rag_service.approved_only(db, sq, rag_service.retrieve(
+        rag_service.get_rag(), assessment_id, sq.full_id, f"{sq.text}\n{resp.text}"[:2000]))
     criteria = [{"code": c.code, "description": c.description, "max_marks": c.max_marks,
                  "expected_concepts": c.expected_concepts or [c.description]} for c in sq.rubric.criteria]
     inp = text_evaluator.EvalInput(question=sq.text, student_answer=resp.text, model_answer=sq.model_answer.text,

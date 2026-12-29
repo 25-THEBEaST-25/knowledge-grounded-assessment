@@ -105,7 +105,7 @@ export interface ResponseView {
   /** No visible model answer: AI marks compare with nothing and cannot be accepted, and the result cannot be published. */
   model_answer_empty: boolean;
   detected: boolean; extraction_edited: boolean; needs_review: boolean; review_reasons: string[];
-  region_ref: { regions?: { page: number; bbox: number[] }[] };
+  region_ref: { regions?: { page: number; bbox: number[] }[]; /** The heading of the sheet: in no answer. */ above_first_number?: string };
   ocr_confidence: number; mapping_confidence: number; evaluator_confidence: number; overall_confidence: number;
   confidence_band: string; accepted_failed_evaluation: boolean; ai_marks: number | null; max_marks: number; final_marks: number | null; reviewed: boolean;
   /** The latest review no longer counts: the question's maximum changed after it. Its own maximum is null if unknown. */

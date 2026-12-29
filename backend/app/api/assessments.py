@@ -17,7 +17,7 @@ from backend.app.db import models as m
 from backend.app.db.session import get_db, is_busy, new_session
 from backend.app.schemas.request_body import RequestBody
 from backend.app.services import materials_service as mat
-from backend.app.services import audit, content_lock, document_sandbox, instructions, read_models, replacements, review_service, storage, submission_service as subs, upload_pause
+from backend.app.services import audit, content_lock, document_sandbox, instructions, photo_metadata, read_models, replacements, review_service, storage, submission_service as subs, upload_pause
 from backend.app.services import student_notices as notices
 from backend.app.services import student_portal as portal
 from backend.app.services.pdf_utils import render_pdf_pages
@@ -339,7 +339,7 @@ def get_submission(submission_id: str, db: Session = Depends(get_db), who: Calle
 def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     sub = _sub(db, who, submission_id, VIEW)
     try:
-        content = storage.read(sub.storage_path)
+        content = photo_metadata.clean(storage.read(sub.storage_path))  # sheets from before December 2026 still have it
     except FileNotFoundError:
         raise HTTPException(404, subs.MISSING_FILE_ERROR)
     except ValueError:

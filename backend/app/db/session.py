@@ -32,7 +32,7 @@ def get_engine() -> Engine:
     if _engine is None:
         url = database_url()
         kwargs = {"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {"pool_pre_ping": True}
-        _engine = create_engine(url, **kwargs)
+        _engine = create_engine(url, hide_parameters=True, **kwargs)  # names and answers stay out of the log
         _enable_sqlite_fk(_engine)
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     return _engine

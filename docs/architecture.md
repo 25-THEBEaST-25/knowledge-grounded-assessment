@@ -452,8 +452,10 @@ Implemented in `backend/app/services/rag_service.py`.
 
 Chunks are about 900 characters with a 120-character overlap. They are embedded with Gemini
 (`EMBEDDING_MODEL`, default `gemini-embedding-001`) and upserted into the Qdrant collection
-`QDRANT_COLLECTION` (default `snaptix_approved_material`, cosine distance). Re-indexing first deletes
-every point for that assessment, so indexing is idempotent. Point payloads carry `assessment_id`,
+`QDRANT_COLLECTION` (default `snaptix_approved_material`, cosine distance). Re-indexing stores the
+new points in batches and only then deletes the assessment's other points: a failure on the way leaves the earlier ones, and
+indexing twice changes nothing. If `EMBEDDING_MODEL` was changed to one with vectors of another length, indexing is refused with
+the reason. Point payloads carry `assessment_id`,
 `subject_id`, `document_id`, `doc_type`, `scope`, `approved`, `version`, `source` and `text`.
 
 **Retrieval (per response):** the query is the subquestion text plus the student answer (up to 2,000

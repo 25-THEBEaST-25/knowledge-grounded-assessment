@@ -272,7 +272,7 @@ npm run dev
 ```
 
 - API health: http://localhost:8000/health
-- API documentation: http://localhost:8000/docs
+- API documentation: http://localhost:8000/docs (only with `API_DOCS=true` in `.env`)
 - Application: http://localhost:3000. Sign in at `/login`.
 
 ### First run: the first account
@@ -388,6 +388,8 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [backend/README.md](backend/README.md) | Backend setup, configuration, API, curl walkthrough, tests |
 | [frontend/README.md](frontend/README.md) | Frontend setup and route overview |
 | [docs/DEMO.md](docs/DEMO.md) | Demonstration on a separate demo database, all ten steps |
+| [docs/release-checklist.md](docs/release-checklist.md) | From pull requests to `main`: review, protection, merge order, upgrade, going back |
+| [docs/review-guide.md](docs/review-guide.md) | For the independent reviewer: what to read, what to try to break, how to decide |
 | [docs/deployment.md](docs/deployment.md) | Configuration, HTTPS, moving older data, backups and restores, production checklist |
 | [docs/security.md](docs/security.md) | Security measures, accounts, remaining risks |
 | [docs/accounts-roadmap.md](docs/accounts-roadmap.md) | How individual accounts were introduced, and remaining debt |
