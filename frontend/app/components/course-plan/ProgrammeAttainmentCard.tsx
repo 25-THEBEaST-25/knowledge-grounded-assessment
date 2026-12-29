@@ -4,11 +4,11 @@ import { Bar } from "../ui/Bar";
 import { Card, CardBody, CardHeader } from "../ui/Card";
 import { coursePlans, type Method, type Plan, type PoAttainment, type ProgrammeAttainment } from "../../lib/coursePlans";
 import { counted } from "../../lib/words";
-import { small, type Save } from "./shared";
+import { AgainstTarget, small, type Save } from "./shared";
 import { METHODS, NO_VALUE } from "./programmeWords";
 
 const CO_WITHOUT_LEVEL: Record<string, string> = {
-  rule_not_set: "attainment rule not set", no_questions: "no question is mapped to it", no_data: "no data yet",
+  rule_not_set: "attainment rule not set", no_questions: "no question is mapped to it", no_data: "no data yet", weights_incomplete: "assessment weights incomplete",
 };
 
 type Show = (method: Method | null) => void;
@@ -67,7 +67,7 @@ function Breakdown({ of, method }: { of: PoAttainment; method: Method }) {
   );
 }
 
-function Outcome({ of, method }: { of: PoAttainment; method: Method | null }) {
+function Outcome({ of, method, target }: { of: PoAttainment; method: Method | null; target: number | null }) {
   return (
     <li className="py-4" data-testid={`po-${of.code}`}>
       <div className="grid gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_14rem]">
@@ -80,6 +80,7 @@ function Outcome({ of, method }: { of: PoAttainment; method: Method | null }) {
             <p className="text-sm text-slate-600"><b className="text-lg font-semibold tabular-nums text-slate-900">{of.value}</b> of 3</p>
             <Bar value={of.value} max={3} />
             <p className="mt-1 text-xs text-slate-500">From {counted(of.used, "CO")}</p>
+            <AgainstTarget of={of} target={target} />
           </div>
         ) : <p className="text-sm text-slate-600">{NO_VALUE[of.status as keyof typeof NO_VALUE]}</p>}
       </div>
@@ -108,7 +109,7 @@ export function ProgrammeAttainmentCard({ plan, attainment, save, show }: {
           <p className="text-sm text-slate-600">This plan has no POs or PSOs yet. Add them below and map the COs to them in the matrix.</p>
         ) : attainment.method && (
           <ul aria-label="PO and PSO attainment" className="divide-y divide-slate-100 border-t border-slate-100">
-            {attainment.outcomes.map((o) => <Outcome key={o.id} of={o} method={attainment.method} />)}
+            {attainment.outcomes.map((o) => <Outcome key={o.id} of={o} method={attainment.method} target={attainment.target_level} />)}
           </ul>
         )}
       </CardBody>

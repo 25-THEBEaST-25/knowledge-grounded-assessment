@@ -1,12 +1,19 @@
 "use client";
 
 import { useId, useRef } from "react";
+import type { Judged } from "../../lib/coursePlans";
 
 export const input =
   "mt-1 block w-full min-w-0 rounded-lg border border-slate-400 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-100 disabled:text-slate-500";
 export const primary = "rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50";
 const smallShape = "rounded-md border bg-white px-2.5 py-1.5 text-xs font-medium disabled:opacity-50";
 export const small = `${smallShape} border-slate-300 text-slate-700 hover:bg-slate-50`;
+
+/** Beside a figure, only when faculty entered a target level. The words say it; the colour repeats them. */
+export function AgainstTarget({ of, target }: { of: Judged; target: number | null }) {
+  if (target === null || of.gap === null) return null;
+  return <span className={`block text-xs ${of.met ? "text-slate-600" : "font-medium text-rose-800"}`}>{of.met ? `Target ${target} reached` : `${of.gap} below the target of ${target}`}</span>;
+}
 
 /** Send one change; the page then reads the plan again. `now` shows the change at once. False if it was refused: the page
  * says why. */

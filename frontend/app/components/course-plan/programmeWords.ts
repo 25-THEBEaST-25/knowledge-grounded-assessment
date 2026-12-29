@@ -8,4 +8,5 @@ export const METHODS: Record<Method, { name: string; formula: string }> = {
 /** Why there is no figure. Never shown as 0. */
 export const NO_VALUE: Record<Exclude<PoStatus, "calculated">, string> = {
   method_not_chosen: "Method not chosen", rule_not_set: "Attainment rule not set", not_mapped: "No CO is mapped to it", no_data: "No data: no mapped CO has a level",
+  weights_incomplete: "Assessment weights incomplete",
 };

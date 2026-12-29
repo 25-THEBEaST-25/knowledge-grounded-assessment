@@ -14,7 +14,11 @@ import { ProgrammeAttainmentCard } from "../../../components/course-plan/Program
 import { QuestionsCard } from "../../../components/course-plan/QuestionsCard";
 import { RuleCard } from "../../../components/course-plan/RuleCard";
 import { ConfirmButton, type Save } from "../../../components/course-plan/shared";
+import { TargetsCard } from "../../../components/course-plan/TargetsCard";
 import { TermCard } from "../../../components/course-plan/TermCard";
+import { TrendCard } from "../../../components/course-plan/TrendCard";
+import { WeakOutcomesCard } from "../../../components/course-plan/WeakOutcomesCard";
+import { WeightsCard } from "../../../components/course-plan/WeightsCard";
 import { analytics, type Programme } from "../../../lib/analytics";
 import { coursePlans, termText, type Attainment, type Plan, type ProgrammeAttainment, type Questions } from "../../../lib/coursePlans";
 import { WorkflowError } from "../../../lib/workflowApi";
@@ -92,18 +96,22 @@ export default function CoursePlanPage({ params }: { params: Promise<{ id: strin
           <AttainmentCard attainment={shown.attainment} />
           <ProgrammeAttainmentCard plan={plan} attainment={shown.programme} save={save}
             show={(po_method) => setShown((s) => s && { ...s, plan: { ...s.plan, po_method } })} />
+          <WeakOutcomesCard planId={plan.id} version={shown.version} />
           <TermCard plan={plan} programmes={shown.programmes} save={save} />
           <CourseOutcomesCard plan={plan} save={save} />
           <QuestionsCard plan={plan} questions={shown.questions} save={save} show={(questions) => setShown((s) => s && { ...s, questions })} />
           <div id="rule"><RuleCard plan={plan} save={save} /></div>
+          <div id="weights"><WeightsCard plan={plan} attainment={shown.attainment} save={save} /></div>
+          <div id="targets"><TargetsCard plan={plan} save={save} /></div>
           <ProgrammeOutcomesCard plan={plan} save={save} />
           <MatrixCard plan={plan} save={save} show={(mappings) => setShown((s) => s && { ...s, plan: { ...s.plan, mappings } })} />
+          <TrendCard planId={plan.id} version={shown.version} />
           <DistributionCard planId={plan.id} version={shown.version} assessments={shown.questions.assessments} />
           <StudentsCard planId={plan.id} version={shown.version} />
           <ReportsCard planId={plan.id} />
           <ConfirmButton label="Delete this course plan" title={`Delete the course plan for ${plan.subject.code}?`} confirm="Delete the plan"
             onConfirm={() => void remove()}>
-            <p>Its outcomes, matrix, attainment rule and the mapping of its questions are deleted. This cannot be undone.</p>
+            <p>Its outcomes, matrix, attainment rule, weights, target levels and the mapping of its questions are deleted. This cannot be undone.</p>
             <p>Assessments, marks and results do not change.</p>
           </ConfirmButton>
         </div>
