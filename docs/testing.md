@@ -17,6 +17,7 @@ What the automated tests cover, how to run them, and what they do not show.
 | Real ClamAV | workflow `real-services.yml`; here with `SNAPTIX_TEST_CLAMAV_ADDRESS` | ClamAV 1.4.7 with its signatures, the upload routes | everywhere else a stand-in that speaks clamd's protocol on a socket |
 | Everything real, Gemini too | `backend/scripts/check_services.py`, by hand: needs your key | all three services, with made-up answers | – |
 | Attacks on the real Gemini | `backend/scripts/check_attacks.py`, by hand: needs your key | Gemini, with made-up answers | – |
+| Speed | `backend/scripts/benchmark.py`, by hand ([results](performance.md)); the number of queries: `test_query_counts` | the API, SQLite, a web server on the same computer | Gemini, OCR; no search index |
 | Demonstration | `test_demonstration` | the class of [DEMO.md](DEMO.md) up to PO attainment | Gemini, OCR, embeddings |
 | Handwriting accuracy | `backend/benchmarks/handwriting`, by hand ([guide](handwriting-validation.md)) | PaddleOCR on sheets you provide | – |
 
@@ -55,4 +56,4 @@ package): the class of the demonstration got the marks of the guide on all 9 ans
 attack sample got credit it did not earn. That run found four defects that no scripted reply had shown (`test_live_gemini_findings.py`).
 The default model is **unverified**: it was overloaded, then the free key's limit was reached ([what to run](gemini-verification.md)). Nine easy answers are no measure of fairness.
 
-How well Gemini judges, how well real handwriting or drawings are read, how a deployed system behaves with many users, or how the pages work with a screen reader. None of that has been measured.
+How well Gemini judges, how well real handwriting or drawings are read, how a deployed system behaves with many users ([performance.md](performance.md) measures one computer), or how the pages work with a screen reader. None of that has been measured.
