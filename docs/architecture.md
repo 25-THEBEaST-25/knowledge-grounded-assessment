@@ -134,7 +134,8 @@ icons. There are no other runtime dependencies (see `frontend/package.json`).
 | `/faculty/workflow/[id]` | Upload materials, review/edit items, approve, manage students and graders, upload answer sheets, confirm OCR and evaluate | **Live backend** |
 | `/faculty/workflow/[id]/review/[sid]` | Per-question review: page image, extracted text and OCR correction, OCR confirmation banner, criteria, evidence, sources, confidence, accept/modify/reject, publish | **Live backend** |
 | `/faculty/course-plans` | The account's course plans; create one for a subject in which it owns an assessment | **Live backend** |
-| `/faculty/course-plans/[id]` | CO attainment with its counts, for the plan and per assessment; PO and PSO attainment by the method faculty choose, with every sum; term and programme; course outcomes, the CO of each question, the attainment rule (never prefilled), POs/PSOs and the matrix; distribution of results, students, CSV reports | **Live backend** |
+| `/faculty/course-plans/[id]` | CO attainment with its counts, for the plan and per assessment; PO and PSO attainment by the method faculty choose, with every sum; term and programme; course outcomes, the CO of each question, the attainment rule, assessment weights and target levels (never prefilled), POs/PSOs and the matrix; weak outcomes; trend over terms; distribution of results, students, CSV reports | **Live backend** |
+| `/faculty/course-plans/[id]/report` | The same figures on one page to print or save as a PDF; the student list only when ticked, and then recorded | **Live backend** |
 | `/faculty/analytics` | The account's own course plans together: PO and PSO attainment of a programme, courses side by side, filters by term; add and change programmes | **Live backend** |
 | `/student/workflow` | The signed-in student's published results | **Live backend** |
 | `/student/assessments/[id]` | One assigned assessment: instructions, shown questions, upload of the student's own answer sheet | **Live backend** |
@@ -199,7 +200,7 @@ backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirma
                      0010 (interrupted uploads), 0011 (task of each sheet),
                      0012 (replacement permissions), 0013 (interruptions from before 0010),
                      0014 (course plans), 0015 (programmes, terms, PO/PSO method),
-                     0016 (indexes)
+                     0016 (indexes), 0017 (assessment weights, target levels)
 backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
                      preflight.py: startup checks (scripts/start.sh), changes nothing;
                      check_services.py: tries the real PaddleOCR, Gemini and Qdrant with made-up answers;
@@ -236,9 +237,11 @@ frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e
 | `assessment_engine` | Deterministic marks from evidence statuses and the approved rubric |
 | `policy` | Confidence bands and review thresholds (`CONF_*`) |
 | `review_service` | Append-only faculty reviews, submission roll-up, publishing |
-| `course_plans` | Course plans: outcomes, the CO-PO/PSO matrix, the attainment rule, question mapping; which assessments a plan covers |
+| `course_plans` | Course plans: outcomes, the CO-PO/PSO matrix, the attainment rule, assessment weights, target levels, question mapping; which assessments a plan covers |
 | `attainment` | CO attainment, the faculty overview and a student's progress, calculated from published results when asked for |
 | `programme_attainment` | PO and PSO attainment from the CO levels, for one plan and for a programme |
+| `weak_outcomes`, `trend` | Outcomes below their target level with what the results show; one subject over the terms |
+| `plan_report` | What the printable report of a plan shows, read at one moment |
 | `programmes`, `terms` | A faculty member's degree programmes; the academic year and semester of plans and assessments |
 | `class_results`, `report_csv` | Distribution of published results, the students of a plan, courses side by side; the CSV reports |
 | `read_models` | JSON views over the relational trace for the review UI |
@@ -336,7 +339,7 @@ flowchart TB
 (`postgresql+psycopg://...`) is the target. If `DATABASE_URL` is unset, it falls back to
 `sqlite:///./snaptix_dev.db` (relative to the working directory) with a warning; this is for
 development only. Foreign keys are enforced on SQLite via `PRAGMA foreign_keys=ON` so behaviour
-matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0016`).
+matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0017`).
 
 All tables share a UUID primary key and a `created_at` timestamp. There are 33 tables:
 
@@ -349,7 +352,7 @@ All tables share a UUID primary key and a `created_at` timestamp. There are 33 t
 | Submissions | `submissions`, `student_responses` |
 | Evaluation trace | `evaluation_plans`, `evaluation_tasks`, `evaluation_results`, `evidence`, `criterion_scores` |
 | Review and results | `human_reviews`, `assessment_results` |
-| Outcomes (OBE) | `programmes`, `course_plans`, `course_outcomes`, `programme_outcomes`, `outcome_mappings`, `question_outcomes` |
+| Outcomes (OBE) | `programmes`, `course_plans`, `course_outcomes`, `programme_outcomes`, `outcome_mappings`, `question_outcomes`, `assessment_weights` |
 | Audit | `audit_logs` |
 
 ```mermaid
@@ -389,6 +392,8 @@ erDiagram
     COURSE_OUTCOMES ||--o{ OUTCOME_MAPPINGS : supports
     PROGRAMME_OUTCOMES ||--o{ OUTCOME_MAPPINGS : supported_by
     COURSE_PLANS ||--o{ QUESTION_OUTCOMES : maps
+    COURSE_PLANS ||--o{ ASSESSMENT_WEIGHTS : weighs
+    ASSESSMENTS ||--o{ ASSESSMENT_WEIGHTS : counts_with
     SUBQUESTIONS ||--o{ QUESTION_OUTCOMES : assesses
     COURSE_OUTCOMES ||--o{ QUESTION_OUTCOMES : assessed_by
 ```
@@ -410,11 +415,12 @@ see or change each other's work, so two of them teaching `CN` have a plan each.
 | Table | Holds |
 | --- | --- |
 | `programmes` | A degree programme as one faculty member entered it: institution, department, name |
-| `course_plans` | The subject, the owner, the term (`academic_year`, `semester`), the programme, `po_method` (empty until faculty choose), and the attainment rule: `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`. All four are empty until faculty enter them; SNAPTIX suggests no values |
+| `course_plans` | The subject, the owner, the term (`academic_year`, `semester`), the programme, `po_method` (empty until faculty choose), and the attainment rule: `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`. All four are empty until faculty enter them; SNAPTIX suggests no values. `co_target_level` and `po_target_level`: the attainment outcomes should reach, empty unless entered |
 | `course_outcomes` | The plan's COs: code and description |
 | `programme_outcomes` | The plan's POs and PSOs (`kind`): code and description |
 | `outcome_mappings` | How strongly a CO supports a PO or PSO: 1, 2 or 3 |
 | `question_outcomes` | The one CO a question assesses in a plan |
+| `assessment_weights` | How much an assessment counts in the CO levels of a plan; no rows unless faculty enter weights |
 
 `code_key` beside each outcome's `code` is the code without regard to case, width or surrounding spaces, as `roll_key` is for
 roll numbers. The model sets it whenever `code` is set.
@@ -439,7 +445,9 @@ term that its owner owns at that moment (no term matches no term), so the end of
 
 A value exactly at the target or a cut-off reaches it, also when floating point puts a sum of tenths or thirds just below; it
 is compared before it is rounded. The same is done for the whole plan, where a student's marks from all covered assessments
-count together, and for each assessment alone. Every level comes with its counts. Without a rule, a mapped question or a
+count together, and for each assessment alone. If faculty entered **assessment weights**, the level of the whole plan is instead the weighted
+mean of its levels in the assessments, an exact fraction until it is shown, without a share of students; while a weight is missing
+there is none (`weights_incomplete`). Every level comes with its counts. Without a rule, a mapped question or a
 published result there is a status saying so and no figure, never level 0. Unmapped questions are listed, not guessed.
 
 The number of queries is the same for any size of class (`review_service.published_results`).
@@ -451,8 +459,13 @@ Formulas, a worked example and the limits are in [obe-attainment.md](obe-attainm
 | Route | Answers |
 | --- | --- |
 | `PATCH /course-plans/{id}/term`, `/programme`, `/method` | Sets the term, the programme (one of the owner's), the PO/PSO method; `null` clears |
+| `PATCH`, `DELETE /course-plans/{id}/weights` | Sets the weights of the assessments named (`null` removes one); removes all |
+| `PATCH /course-plans/{id}/targets` | Sets the target levels of COs and of POs and PSOs; `null` clears |
 | `PATCH /assessments/{id}/term` | Sets the term of an assessment (owner) |
 | `GET /course-plans/{id}/programme-attainment` | Each PO and PSO with its value, its COs, levels, strengths and products, and the COs left out |
+| `GET /course-plans/{id}/weak-outcomes` | Outcomes below their target level, largest gap first, with their lowest questions or their COs |
+| `GET /course-plans/{id}/trend` | The caller's plans of the subject in term order: each CO, PO and PSO, and what differs between the terms |
+| `GET /course-plans/{id}/report` | Everything on the printable report. With `students=true` it names them, and this is recorded in the audit log |
 | `GET`, `POST /programmes`; `PATCH`, `DELETE /programmes/{id}` | The caller's programmes. One with course plans cannot be deleted (409) |
 | `GET /programmes/{id}/attainment` | For each PO and PSO code the mean over the caller's plans; `academic_year` and `semester` filter |
 | `GET /course-plans/{id}/distribution`, `GET /assessments/{id}/distribution` | Published results in ten bands, mean, median, lowest, highest, and the mean of each question. The second is for graders too |
@@ -460,7 +473,7 @@ Formulas, a worked example and the limits are in [obe-attainment.md](obe-attainm
 | `GET /course-plans/{id}/export/{report}` | CSV: `co-attainment`, `po-attainment` or `student-performance`. Recorded in the audit log |
 | `GET /faculty/course-comparison` | The caller's plans side by side; filtered and paged |
 
-The comparison and the programme read each plan in turn, so their number of queries grows with the plans shown, not with the
+The comparison, the programme and the trend read each plan in turn, so their number of queries grows with the plans shown, not with the
 size of the classes. The comparison calculates only the plans of its page.
 
 ### Integrity rules enforced by the schema
@@ -474,16 +487,17 @@ size of the classes. The comparison calculates only the plans of its page.
 | One course plan per faculty member, subject and term | `UNIQUE (subject_id, owner_user_id, term_key)` on `course_plans`. `term_key` is the year and semester without regard to case and spaces, and empty for no term: NULLs would all be different |
 | A plan is only in a programme of its own owner, and a programme with plans cannot be deleted | Foreign key `(programme_id, owner_user_id)` to `programmes (id, owner_user_id)`, `ON DELETE RESTRICT` |
 | The attainment rule is entered whole or not at all, and in order | `CHECK` on `course_plans`: all four empty, or 0 < target <= 100 and 0 < level 1 < level 2 < level 3 <= 100 |
+| A target level is empty, or above 0 and at most 3; a weight is above 0 and at most 100, once for each assessment in a plan | `CHECK` on `course_plans` and on `assessment_weights`; `UNIQUE (plan_id, assessment_id)` |
 | An outcome code is used once in a plan, whatever its case | `UNIQUE (plan_id, code_key)` on `course_outcomes` and on `programme_outcomes` (POs and PSOs together) |
 | Programme outcomes are PO or PSO; a mapping has strength 1, 2 or 3 and exists once | `CHECK` on `kind` and on `strength`; `UNIQUE (course_outcome_id, programme_outcome_id)` |
 | A question has at most one CO in a plan, and it is one of that plan's | `UNIQUE (subquestion_id, plan_id)`; foreign key `(course_outcome_id, plan_id)` to `course_outcomes (id, plan_id)` |
-| No mapping outlives its question, outcome or plan | `ON DELETE CASCADE` on all of them |
+| No mapping outlives its question, outcome or plan, and no weight its assessment or plan | `ON DELETE CASCADE` on all of them |
 | An account or subject with a course plan cannot be deleted | `ON DELETE RESTRICT` from `course_plans` |
 | AI results are never overwritten by review | `human_reviews` is append-only; the latest review defines the final marks |
 | Changes of material, answers, marks, results and rights are attributable | `audit_logs` row written in the same transaction (the short-lived claims `PROCESSING` and `EVALUATING` are not logged) |
 
 The schema does not enforce that both sides of an `outcome_mappings` row belong to the same plan, nor that a mapped
-question belongs to an assessment of the plan's subject which its owner owns: `services/course_plans.py` checks both. It takes
+question or a weighted assessment is one of the plan's subject and term which its owner owns: `services/course_plans.py` checks all three. It takes
 the plan's row before every change, so simultaneous edits of one plan run one after the other.
 
 `audit_logs` has no `assessment_id` column. `GET /assessments/{id}/audit` scopes rows by resolving the

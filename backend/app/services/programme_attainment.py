@@ -13,7 +13,7 @@ The levels are whole numbers, or exact fractions where the plan has assessment w
 
 A mapped CO without a level is left out of both sums and named beside the figure, never counted as 0. For a programme, the
 figure of an outcome is the mean over the owner's courses (plans) that have one. Figures by different methods are not on the
-same scale, so then there is no mean. docs/obe-attainment.md has a worked example."""
+same scale, so then there is no mean. docs/obe-attainment.md has worked examples."""
 import re
 from collections import Counter
 from fractions import Fraction
