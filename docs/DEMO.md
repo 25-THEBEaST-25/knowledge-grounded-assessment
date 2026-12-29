@@ -86,6 +86,19 @@ a paper with "answer any two" is not supported; it has not run on a server with 
 Optional shortcut for step 2: once the faculty account exists, `scripts/demo.sh owner <faculty email>` creates a `[DEMO]`
 assessment with the materials already uploaded, owned by that account; approve it in the app.
 
+## Without the AI
+
+`demo_assets/choice/` has a second paper that needs neither Gemini nor the internet: three choice questions and a calculation. Use it to
+show fixed rules at work, or as the **fallback** when Gemini cannot be reached or its daily limit is used up. Say then that no AI takes part. Create an
+assessment, upload the three text files, approve, upload `choice_answer_sheet.png`, confirm and evaluate:
+
+| Answer | What the review page shows |
+| --- | --- |
+| Q1 "(b) TCP" | 1 of 1, proposed by fixed rules, without the AI |
+| Q2 "(b) Transport" | 0 of 1: option b was chosen; the model answer is option c |
+| Q3 "a or b" | No marks: the option could not be read with certainty, so a person looks at the sheet. Not a 0 |
+| Q4 "1000 / 100 = 100 s" | No marks, because maths is not judged by the AI unless the college switches it on. The sum that does not add up is pointed out |
+
 ## If something goes wrong
 
 | Symptom | Do |
@@ -94,7 +107,7 @@ assessment with the materials already uploaded, owned by that account; approve i
 | Sign-in refused for a while | Too many wrong passwords from this computer: wait the time shown |
 | Invitation refused | It expired, was revoked, was used already, or is bound to another email: create a new one |
 | Submission `FAILED` | The error is shown honestly; **Retry** |
-| An answer shows `EVALUATOR_FAILED` | Gemini was unreachable or the key is missing: **Confirm OCR & evaluate** again, or go on without the AI and give the marks above with **Modify** and a comment. Steps 5 to 7 need no internet |
+| An answer shows `EVALUATOR_FAILED` | Gemini was unreachable or the key is missing: **Confirm OCR & evaluate** again, or go on without the AI and give the marks above with **Modify** and a comment, or show the [paper without the AI](#without-the-ai). Steps 5 to 7 need no internet |
 | An answer has no AI marks and shows "the two AI readings differ" | Not a fault: Gemini read it twice and did not agree with itself. Show both readings, then **Modify** with a comment |
 | Forgotten demo password | `/admin` → **Reset code** for that account; the admin's own: create another admin with `scripts/demo.sh admin` |
 
