@@ -381,7 +381,7 @@ backend/
   app/services/       Business logic (ingestion, OCR, RAG, orchestrator, evaluator, engine, review, audit)
   app/db/             SQLAlchemy models and session
   alembic/            Database migrations
-  scripts/            demo_seed.py, preflight.py (startup checks)
+  scripts/            demo_seed.py, preflight.py (startup checks), check_services.py (tries the real services)
   tests/              Backend test suite
 frontend/
   app/faculty/        Faculty portal (workflow/ is the live assessment workflow, course-plans/ the course plans)
@@ -410,7 +410,9 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [docs/handwriting-validation.md](docs/handwriting-validation.md) | Handwriting OCR and answer-mapping benchmark: dataset format, metrics, validation plan |
 | [backend/README.md](backend/README.md) | Backend setup, configuration, API, curl walkthrough, tests |
 | [frontend/README.md](frontend/README.md) | Frontend setup and route overview |
-| [docs/DEMO.md](docs/DEMO.md) | Demonstration on a separate demo database, all ten steps |
+| [docs/DEMO.md](docs/DEMO.md) | The 20-minute demonstration for faculty, from question paper to PO attainment, on a separate demo database |
+| [docs/release-checklist.md](docs/release-checklist.md) | From pull requests to `main`: review, protection, merge order, upgrade, going back |
+| [docs/review-guide.md](docs/review-guide.md) | For the independent reviewer: what to read, what to try to break, how to decide |
 | [docs/deployment.md](docs/deployment.md) | Configuration, HTTPS, moving older data, backups and restores, production checklist |
 | [docs/security.md](docs/security.md) | Security measures, accounts, remaining risks |
 | [docs/accounts-roadmap.md](docs/accounts-roadmap.md) | How individual accounts were introduced, and remaining debt |

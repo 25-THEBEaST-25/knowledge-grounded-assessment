@@ -1,6 +1,6 @@
 # Running SNAPTIX independently
 
-How to run SNAPTIX for real users: configuration, first start, moving data from before accounts, backups and
+How to run SNAPTIX for real users (for merging a release, see [release-checklist.md](release-checklist.md)): configuration, first start, moving data from before accounts, backups and
 restores, logging, and the checklist that must be complete first.
 
 > **Status: not production-ready.** Nothing on this page has been tried on a server yet. HTTPS, backups and restores,
@@ -227,6 +227,9 @@ Not tested against a real mail server yet.
   revision and the storage folder is writable; otherwise 503 with which check failed (`database`: `unavailable` or
   `schema_behind`; `storage`: `unavailable`). Details go to the log only. Point uptime monitoring here; the API image's
   `HEALTHCHECK` uses it.
+- `python -m backend.scripts.check_services` tries the configured PaddleOCR, Gemini and Qdrant once with made-up answers, on a
+  temporary database and Qdrant collection. Run it after setting or changing a key, a model or a version. It uses a little of
+  the Gemini quota. Exit code 0: everything works; 1: something failed; 2: something is not configured and was not checked.
 - `python -m backend.scripts.preflight` checks the configuration, database, schema revision, storage folder and admin
   accounts without changing anything; exit code 0 means the API can start. Use it after every upgrade.
 
@@ -246,6 +249,7 @@ None of these is verified yet.
 - [ ] Served over HTTPS, HTTP redirected, HSTS on; the API reachable only through the proxy (`deploy/compose.yml`
   with Caddy does this; tried only on one computer with Caddy's internal certificates).
 - [ ] `CORS_ORIGINS` is exactly the frontend origin; `SESSION_COOKIE_SECURE=true`; no role keys left in `.env`.
+- [ ] `python -m backend.scripts.check_services` passes on the server, with the real key and Qdrant.
 - [ ] PostgreSQL with a new password, not on a public network; Qdrant with an API key and a fixed version.
 - [ ] One Uvicorn worker, run as an unprivileged user with a memory limit; `--forwarded-allow-ips` set to the proxy.
 - [ ] Proxy limits: body size and `/docs` blocked (in `deploy/Caddyfile`); per-address rate limits need a Caddy

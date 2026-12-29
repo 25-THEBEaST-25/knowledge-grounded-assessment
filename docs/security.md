@@ -140,7 +140,8 @@ Audit rows and reviews are never deleted or updated by the application.
 - **An uploaded Word sheet can be downloaded by faculty as it is.** It is always sent as a download, never shown by the
   site, but SNAPTIX does not scan it: open it in Word's protected view.
 - **Answer text and reference material are sent to Google Gemini**, and pictures of answers too if
-  `VISUAL_EVALUATION_ENABLED` is switched on (off by default). Check this against institutional policy before
+  `VISUAL_EVALUATION_ENABLED` is switched on (off by default). A name above the first question number is left out and shown to
+  faculty only; a name inside an answer, or on a later page, is part of the text and is sent. Check this against institutional policy before
   using real student data.
 - **A faculty member can claim a roll number before any other course has it.** They put it on their own roster, invite it and
   register the account themselves; a sheet uploaded later in another course then belongs to that account, whose holder can
