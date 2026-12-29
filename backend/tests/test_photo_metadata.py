@@ -142,11 +142,15 @@ def zipped(name: str, content: bytes, stored: bytes = b"") -> bytes:
 
 
 def cost(data: bytes) -> tuple:
-    """The cleaned file, the most memory that took (MB) and the seconds."""
-    tracemalloc.start()
+    """The cleaned file, the most memory that took (MB) and the seconds: measured apart, as measuring memory takes much longer
+    than the work does."""
     started = time.process_time()
+    out = photo_metadata.clean(data)
+    seconds = time.process_time() - started
+    tracemalloc.start()
     try:
-        return photo_metadata.clean(data), tracemalloc.get_traced_memory()[1] / 2**20, time.process_time() - started
+        assert photo_metadata.clean(data) == out
+        return out, tracemalloc.get_traced_memory()[1] / 2**20, seconds
     finally:
         tracemalloc.stop()
 
@@ -168,6 +172,7 @@ SLOW = {
     "a picture of stuffed bytes": b"\xff\xd8\xff\xda\x00\x02" + b"\xff\x00" * 2**21,
     "a picture of padding": b"\xff\xd8\xff\xda\x00\x02" + b"\xff" * 2**22,
     "blocks that claim to overlap": b"%PDF-1.7" + b"\xff\xe1\xff\xffExif\x00\x00" * 2**19,
+    "small blocks side by side": b"%PDF-1.7" + b"\xff\xe1\x00\x08Exif\x00\x00" * 2**19,
     "EXIF again and again": b"\xff\xd8" + (b"\xff\xe1\x00\x10Exif\x00\x00II*\x00\x08\x00\x00\x00") * 2**18,
 }
 
