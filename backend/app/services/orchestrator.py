@@ -15,7 +15,7 @@ from typing import Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, consensus_judge, evaluation_graph, evaluation_service, policy, rag_service, review_service, text_evaluator, visual_evaluator
+from backend.app.services import audit, consensus_judge, evaluation_graph, evaluation_service, personal_data, policy, rag_service, review_service, text_evaluator, visual_evaluator
 from backend.app.services.assessment_engine import CriterionSpec, EvidenceItem, score_response
 from backend.app.services.evaluation_graph import EvaluationState, Reading, ReadingFailure
 from backend.app.services.evaluation_service import GeminiUnavailableError
@@ -103,6 +103,7 @@ class Work:
     retrieval: Optional[rag_service.Retrieval] = None
     criteria: List[Dict] = field(default_factory=list)
     pictures: List[visual_evaluator.AnswerImage] = field(default_factory=list)  # not empty: the AI looks at them
+    answer: personal_data.Cleaned = personal_data.Cleaned("")  # what the AI is given instead of the stored text
     read: Optional[Callable[[], tuple[text_evaluator.EvaluatorOutput, Dict]]] = None  # one call to the AI
 
 
@@ -149,14 +150,29 @@ def _check_material(_state: EvaluationState, run: Run) -> Dict:
         flags.append("MODEL_ANSWER_NOT_APPROVED")
     elif not has_visible_text(ma.text):
         flags.append("MODEL_ANSWER_EMPTY")
+    run.work.answer = _without_identifiers(run)
     run.work.pictures = _pictures(run)
     if not run.work.pictures and (not run.resp.detected or not run.resp.text.strip()):  # a drawing needs no text
         flags.append("ANSWER_NOT_FOUND")
+    if not flags and run.work.answer.removed:  # the AI is given less than the person sees, and no picture
+        return {"flags": ["IDENTIFIER_REMOVED"], "blocked": False}
     return {"flags": flags, "blocked": bool(flags)}
 
 
+def _without_identifiers(run: Run) -> personal_data.Cleaned:
+    """The answer without the student's name, roll number and the like. Only this leaves for the AI provider."""
+    sq, student = run.sq, run.db.get(m.Student, run.sub.student_id)
+    keep = [sq.text, sq.model_answer.text if sq.model_answer else ""]
+    for c in sq.rubric.criteria if sq.rubric else []:
+        keep += [c.description, *(c.expected_concepts or [])]
+    return personal_data.without_identifiers(run.resp.text, name=student.name, roll_no=student.roll_no, keep="\n".join(map(str, keep)))
+
+
 def _pictures(run: Run) -> List[visual_evaluator.AnswerImage]:
-    """The pictures of this answer, if the question asks for a drawing and pictures may be sent to the AI provider."""
+    """The pictures of this answer, if the question asks for a drawing and pictures may be sent to the AI provider. None if
+    a name or number was read in the answer: it can be taken out of the text, but not out of a picture."""
+    if run.work.answer.removed:
+        return []
     if not policy.visual_evaluation_enabled() or "VISUAL" not in _kinds(*classify_response(run.sq.text, run.resp.text)):
         return []
     return visual_evaluator.answer_images(run.sub, run.resp)
@@ -194,17 +210,19 @@ def _retrieve_context(_state: EvaluationState, run: Run) -> Dict:
     resp, sq, work = run.resp, run.sq, run.work
     work.task.status, work.task.attempts, work.task.started_at = "RUNNING", work.task.attempts + 1, _now()
     work.retrieval = rag_service.approved_only(run.db, sq, rag_service.retrieve(
-        rag_service.get_rag(), str(run.sub.assessment_id), sq.full_id, f"{sq.text}\n{resp.text}"[:2000]))
+        rag_service.get_rag(), str(run.sub.assessment_id), sq.full_id, f"{sq.text}\n{work.answer.text}"[:2000]))
     work.criteria = [{"code": c.code, "description": c.description, "max_marks": c.max_marks,
                       "expected_concepts": c.expected_concepts or [c.description]} for c in sq.rubric.criteria]
+    if work.answer.removed:  # what was taken out, never the values
+        work.task.input_ref = {**(work.task.input_ref or {}), "identifiers_removed": list(work.answer.removed)}
     given = {"question": sq.text, "model_answer": sq.model_answer.text, "criteria": work.criteria, "context": work.retrieval.chunks}
     llm = run.llm
     if work.pictures:
-        seen = visual_evaluator.VisualInput(**given, images=work.pictures, ocr_text=resp.text)
+        seen = visual_evaluator.VisualInput(**given, images=work.pictures, ocr_text=work.answer.text)
         work.read = partial(visual_evaluator.evaluate, seen, llm and (lambda prompt, _pictures: llm(prompt)))
     else:
         work.read = partial(text_evaluator.evaluate, text_evaluator.EvalInput(
-            **given, student_answer=resp.text, ocr_confidence=resp.ocr_confidence), llm)
+            **given, student_answer=work.answer.text, ocr_confidence=resp.ocr_confidence), llm)
     return {"flags": _instructions_to_the_ai(resp.text, sq.model_answer.text, work.retrieval.chunks)}
 
 

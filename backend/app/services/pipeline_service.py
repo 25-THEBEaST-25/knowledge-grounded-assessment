@@ -27,6 +27,7 @@ from backend.app.services.ocr_service import OCRLine, OCRResult, crop_region, ex
 from backend.app.services.prompt_data import tries_to_instruct
 from backend.app.services.segmentation_service import (
     Segment,
+    SegmentationResult,
     normalize_question_id,
     segment_answers,
 )
@@ -414,6 +415,15 @@ def build_response(
     )
 
 
+def _take_heading(found: SegmentationResult) -> None:
+    """Text above the first question number is usually the student's name: it is in no answer and does not go to the AI provider,
+    as in answer_mapping.AnswerSheetMapper. It stays in `extracted_text`."""
+    heading = found.unassigned_preamble
+    first = next((s for s in found.segments if found.markers and s.question_id == found.markers[0][1]), None)
+    if heading and first:
+        first.text = first.text.removeprefix(heading).strip()
+
+
 def evaluate_handwritten_image(
     image_bytes: bytes,
     questions: Sequence[QuestionSpec],
@@ -424,6 +434,7 @@ def evaluate_handwritten_image(
     ocr = extract_text(image_bytes)
     expected = [q.question_id for q in deduped]
     segmentation = segment_answers(ocr.text, expected_question_ids=expected)
+    _take_heading(segmentation)
     results = evaluate_segments(
         segmentation.segments, deduped, ocr.mean_confidence, evaluator=evaluator, ocr=ocr, trace_owner=trace_owner
     )
