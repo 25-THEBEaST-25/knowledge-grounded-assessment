@@ -53,7 +53,7 @@ export function WeightsCard({ plan, attainment, save }: { plan: Plan; attainment
       <CardHeader title="Assessment weights (optional)" action={<Badge variant={variant} className="shrink-0 whitespace-nowrap">{text}</Badge>}
         subtitle="Without weights, the marks of all assessments count together. With them, a CO gets a level in each assessment, and its level in the plan is their mean by these weights. SNAPTIX suggests none." />
       <CardBody>
-        <p className="mb-2 text-sm text-slate-600">Each is above 0 and at most 100. They count in proportion, so they need not add up to 100. Enter one for every assessment with questions mapped to a CO, or none at all.</p>
+        <p className="mb-2 text-sm text-slate-600">Each is from 0.01 to 100. They count in proportion, so they need not add up to 100. Enter one for every assessment with questions mapped to a CO, or none at all.</p>
         {attainment.assessments.length === 0 ? <p className="text-sm text-slate-600">This plan covers no assessment now.</p>
           : <WeightsForm key={JSON.stringify(plan.weights)} plan={plan} attainment={attainment} save={save} />}
       </CardBody>
