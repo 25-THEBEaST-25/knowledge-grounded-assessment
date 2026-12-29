@@ -33,6 +33,14 @@ class CriterionEvidenceOut(BaseModel):
     confidence: float = Field(ge=0, le=1)
     source_refs: List[str] = Field(default_factory=list)
 
+    @field_validator("*", mode="before")
+    @classmethod
+    def _storable(cls, v):
+        """Without NUL and halves of a character, which no database column takes: they would lose the whole evaluation."""
+        if isinstance(v, list):
+            return [cls._storable(item) for item in v]
+        return re.sub("[\x00\ud800-\udfff]", "", v) if isinstance(v, str) else v
+
     @field_validator("status")
     @classmethod
     def _status(cls, v: str) -> str:

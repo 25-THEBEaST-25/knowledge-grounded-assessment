@@ -272,7 +272,7 @@ npm run dev
 ```
 
 - API health: http://localhost:8000/health
-- API documentation: http://localhost:8000/docs
+- API documentation: http://localhost:8000/docs (only with `API_DOCS=true` in `.env`)
 - Application: http://localhost:3000. Sign in at `/login`.
 
 ### First run: the first account

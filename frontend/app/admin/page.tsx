@@ -7,6 +7,7 @@ import { AppShell } from "../components/AppShell";
 import { MembersPanel } from "../components/MembersPanel";
 import { OneTimeCode } from "../components/OneTimeCode";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
+import { NoAnswer } from "../components/SessionBar";
 import { accounts, useAccount, type AssessmentRow, type Delivery, type Invite, type UserRow } from "../lib/session";
 
 const input = "mt-1 block rounded-md border border-slate-300 px-2 py-1.5 text-sm";
@@ -14,7 +15,7 @@ const small = "rounded-md border border-slate-300 px-2 py-1 text-xs font-medium 
 
 /** Accounts, invitations and assessment members. Admins see no answer sheet or mark: they are members of nothing. */
 export default function AdminPage() {
-  const { me, loading } = useAccount();
+  const { me, loading, unreachable } = useAccount();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [assessments, setAssessments] = useState<AssessmentRow[]>([]);
@@ -49,6 +50,7 @@ export default function AdminPage() {
   }
 
   if (loading) return null;
+  if (unreachable) return <main className="p-10"><NoAnswer /></main>;
   if (me?.role !== "admin") {
     return (
       <main className="p-10 text-sm text-slate-700">

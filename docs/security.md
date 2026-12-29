@@ -39,6 +39,11 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | Tests ran with the developer's real keys, because a service loaded `.env` again | One loader that respects `SNAPTIX_SKIP_DOTENV` | `project_env.py` |
 | Non-ASCII `Authorization` header caused HTTP 500 | HTTP 401 | `api/access.py` |
 | Request bodies were read completely before the caller was checked | Every writing request without a staff session and its CSRF token is refused before its body is read; HTTP 413 above twice `MAX_UPLOAD_MB` (at least 2 MB) | `http_limits.py` |
+| A script, a retry loop or a stolen session could upload files or start paid AI calls without end | One account may start 600 uploads, readings and evaluations an hour (students: 30 uploads), then 429; counted before the body is read. `HEAVY_REQUESTS_PER_HOUR`, `STUDENT_UPLOADS_PER_HOUR` | `usage_limits.py`, `tests/test_usage_limits.py` |
+| Stored answer sheets could be read by other accounts of the computer | New files are created for the server's account only (0600, folders 0700) | `services/storage.py` |
+| Photos of answer sheets held where, when and with which device they were taken | Removed before a photo or a scanned PDF is stored, and again when an older sheet is served; the picture itself is copied unchanged | `services/photo_metadata.py`, `tests/test_photo_metadata.py` |
+| A failed database write put names or answers in the log | Values are left out of database errors (PostgreSQL may still name the value that broke a unique rule) | `db/session.py` |
+| `/docs` and `/openapi.json` describe the API to anyone | Off unless `API_DOCS=true`; also blocked by `deploy/Caddyfile` | `main.py` |
 | Small PDF declaring a huge page (a 188-byte file used about 2 GB) | Render scale reduced to stay within the OCR image limits | `services/document_worker.py` |
 | Rare image formats, where most Pillow advisories are | Only JPEG, PNG and WebP are decoded | `services/ocr_service.py` |
 | DOCX that unpacks to a huge size | Refused above 100 MB unpacked | `services/ingestion_service.py` |
@@ -114,8 +119,9 @@ Audit rows and reviews are never deleted or updated by the application.
   that channel must be private. A stolen password works until it is changed or the account is deactivated.
 - **A script injected into the frontend could act as the signed-in user.** It cannot read the HttpOnly cookie, but it
   could send requests with it. The Content Security Policy does not restrict scripts.
-- **Rate limiting covers wrong passwords and codes only.** Uploads, membership changes and paid Gemini calls are not
-  throttled. The counters are per process and in memory. Everyone behind one address shares the address limit, so one
+- **Rate limits are per process and in memory**: a restart clears them. They cover wrong passwords and codes, and uploads,
+  readings and evaluations per account. Membership changes and reading are not limited, and there is no limit for all accounts
+  together. Everyone behind one address shares the address limit, so one
   person there can delay *new* sign-ins for as long as they keep trying wrong passwords.
   Uvicorn trusts `X-Forwarded-For` from 127.0.0.1, so programs on the server itself can avoid the limit; behind a proxy on
   another host, set `--forwarded-allow-ips`, or all users count as one address.
@@ -127,7 +133,8 @@ Audit rows and reviews are never deleted or updated by the application.
 - **Uploaded answer sheets are stored unencrypted** and have no retention period.
 - **Answer text and reference material are sent to Google Gemini.** Check this against institutional policy before
   using real student data.
-- `/docs` and `/openapi.json` are public and describe the API.
+- Camera metadata is not removed from a photo that a PDF program compressed a second time. Sheets stored before December 2026
+  keep it on disk and in backups.
 - `docker-compose.yml` uses `qdrant/qdrant:latest`, a public development password, and Qdrant without an API key.
 - Only direct Python dependencies (and `pyasn1`) are pinned, so transitive versions can differ between installations.
 - The audits cover known advisories on the day they were run. CI does not repeat them.
@@ -156,7 +163,7 @@ but an ignored file can still be added with `git add -f`. Photos contain the pla
 3. Set a new PostgreSQL password, a Qdrant API key and a fixed Qdrant version; keep both off public networks.
 4. Run the API as an unprivileged user with a memory limit, and only one Uvicorn worker.
 5. Restrict access to `STORAGE_DIR`, backups and `.env` (`chmod 600 .env`).
-6. Block `/docs` and `/openapi.json` at the proxy.
+6. Leave `API_DOCS` off, and block `/docs` and `/openapi.json` at the proxy too.
 
 The full checklist, with backups and restores: [deployment.md](deployment.md).
 

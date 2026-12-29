@@ -11,10 +11,10 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, instructions, orchestrator, policy, replacements, review_service, storage
+from backend.app.services import audit, content_lock, instructions, orchestrator, pdf_utils, policy, replacements, review_service, storage
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.app.services.materials_service import max_upload_bytes
-from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, extract_text
+from backend.app.services.ocr_service import InvalidImageError, OCRResult, OCRUnavailableError, check_image, extract_text
 from backend.app.services.pdf_utils import render_pdf_pages
 from backend.app.services.answer_mapping import AnswerSheetMapper, MappedAnswer
 
@@ -112,6 +112,13 @@ def upload_submission(db: Session, assessment: m.Assessment, *, roll_no: str, st
         raise SubmissionError("File exceeds the upload size limit.")
     if not content.startswith(_MAGIC[ext]):
         raise SubmissionError("File content does not match its extension.")
+    try:  # a student may be able to upload only once: a file that can never be read is refused now, not later
+        if ext == ".pdf":
+            pdf_utils.check(content)
+        else:
+            check_image(content)
+    except ValueError as exc:
+        raise SubmissionError(str(exc)) from exc
     if not roll_no.strip():
         raise SubmissionError("roll_no is required.")
     for label, value, limit in (("Roll number", roll_no.strip(), 50), ("Student name", student_name.strip(), 200),
@@ -569,10 +576,17 @@ def run_claimed_evaluation(session_factory, submission_id, *, llm=None, force: b
                     audit.log(db, actor, "evaluation.discarded_stale", "student_response", rid, {"reason": str(exc)})
                     db.commit()
                     continue
-                except Exception:
+                except Exception as exc:
                     db.rollback()
                     logger.exception("Evaluation of response %s failed", rid)
                     outcome["failed"] += 1
+                    # Nothing of the run was stored: without this, faculty would see an answer that was never evaluated.
+                    audit.log(db, actor, "evaluation.failed", "student_response", rid, {"error": type(exc).__name__})
+                    flagged = db.get(m.StudentResponse, rid)
+                    if "EVALUATION_CRASHED" not in (flagged.review_reasons or []):
+                        flagged.needs_review = True
+                        flagged.review_reasons = [*(flagged.review_reasons or []), "EVALUATION_CRASHED"]
+                    db.commit()
                     continue
             key = {"ALREADY_EVALUATED": "skipped", "BLOCKED": "blocked", "FAILED": "failed"}.get(res["status"], "evaluated")
             outcome[key] += 1

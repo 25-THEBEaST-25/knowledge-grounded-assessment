@@ -10,6 +10,7 @@ import { SessionBar } from "../../../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../../../components/ui/Card";
 import { Badge } from "../../../../../components/ui/Badge";
 import { SheetTaskCard } from "../../../../../components/SheetTaskCard";
+import { isDraft, NO_DRAFT, useDrafts, type Draft } from "../../../../../lib/drafts";
 import { reasonLabel } from "../../../../../lib/reviewReasons";
 import { wf, type ResponseView, type SubmissionView } from "../../../../../lib/workflowApi";
 
@@ -75,8 +76,8 @@ function PageImage({ sid, page }: { sid: string; page: number }) {
 
   if (err) return <p className="text-sm text-rose-700">{err}</p>;
 
-  // eslint-disable-next-line @next/next/no-img-element
   return url ? (
+    // eslint-disable-next-line @next/next/no-img-element -- a private picture, loaded with the session
     <img
       src={url}
       alt={`Answer sheet page ${page}`}
@@ -94,6 +95,8 @@ function ResponsePanel({
   sid,
   r,
   locked,
+  draft,
+  onDraft,
   onDone,
   onTextSaved,
 }: {
@@ -101,13 +104,15 @@ function ResponsePanel({
   r: ResponseView;
   /** The result is published: nothing can change until it is unpublished (the server refuses too). */
   locked: boolean;
+  /** Kept by the page, so that looking at another answer does not lose it. */
+  draft: Draft;
+  onDraft: (change: Partial<Draft>) => void;
   onDone: () => void;
   onTextSaved: () => void;
 }) {
-  const [editedMarks, setMarks] = useState<string | null>(null);
-  const marks = editedMarks ?? String(r.final_marks ?? r.ai_marks ?? ""); // follows a re-evaluation until edited
-  const [comment, setComment] = useState("");
-  const [text, setText] = useState(r.student_text);
+  const marks = draft.marks ?? String(r.final_marks ?? r.ai_marks ?? ""); // follows a re-evaluation until edited
+  const comment = draft.comment;
+  const text = draft.textOf === r.student_text && draft.text !== null ? draft.text : r.student_text;
   const [err, setErr] = useState("");
   const [textErr, setTextErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -133,7 +138,7 @@ function ResponsePanel({
         texts_version: r.texts_version, // the same: refused if the question, model answer or answer reads differently by now
         ...(action !== "ACCEPT" ? { final_marks: Number(marks) } : {}),
       });
-      setComment("");
+      onDraft({ marks: null, comment: "" });
       onDone();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Review action failed.");
@@ -150,6 +155,7 @@ function ResponsePanel({
       // Saving resets the submission's OCR confirmation on the server. Evaluation is NOT started here:
       // faculty must confirm the corrected text first (banner above the answers).
       await wf.correctText(r.id, text);
+      onDraft({ text: null });
       onTextSaved();
     } catch (e) {
       setTextErr(e instanceof Error ? e.message : "Saving the correction failed.");
@@ -200,7 +206,7 @@ function ResponsePanel({
               rows={6}
               className={`${fieldClass} w-full leading-6`}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => onDraft({ text: e.target.value === r.student_text ? null : e.target.value, textOf: r.student_text })}
             />
             <button
               type="button"
@@ -483,7 +489,7 @@ function ResponsePanel({
                   aria-label="Final marks"
                   className={`${fieldClass} mt-1 w-full`}
                   value={marks}
-                  onChange={(e) => setMarks(e.target.value)}
+                  onChange={(e) => onDraft({ marks: e.target.value })}
                 />
               </label>
 
@@ -493,7 +499,7 @@ function ResponsePanel({
                   className={`${fieldClass} mt-1 w-full`}
                   placeholder="Required when modifying or rejecting"
                   value={comment}
-                  onChange={(e) => setComment(e.target.value)}
+                  onChange={(e) => onDraft({ comment: e.target.value })}
                 />
               </label>
             </div>
@@ -615,6 +621,7 @@ export default function ReviewPage({
   const { id, sid } = use(params);
   const [sub, setSub] = useState<SubmissionView | null>(null);
   const [active, setActive] = useState(0);
+  const [drafts, changeDraft] = useDrafts(sid);
   const [msg, setMsg] = useState("");
   const [alertMsg, setAlertMsg] = useState("");
   const [loadErr, setLoadErr] = useState("");
@@ -983,6 +990,7 @@ export default function ReviewPage({
           >
             {response.subquestion}{" "}
             {response.reviewed ? "✓" : response.needs_review ? "⚠" : ""}
+            {isDraft(drafts[response.id]) && <span className="ml-1 text-xs font-medium text-amber-800">not sent</span>}
           </button>
         ))}
       </div>
@@ -993,6 +1001,8 @@ export default function ReviewPage({
           sid={sid}
           r={cur}
           locked={!!res?.published || !!sub?.replaced_by}
+          draft={drafts[cur.id] ?? NO_DRAFT}
+          onDraft={(change) => changeDraft(cur.id, change)}
           onDone={() => {
             setMsg("");
             void load();

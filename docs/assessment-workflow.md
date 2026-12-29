@@ -214,7 +214,8 @@ embedded with Gemini (`EMBEDDING_MODEL`), and stored in Qdrant with payload meta
 
 At evaluation, the query is the subquestion text plus the student answer. The Qdrant filter requires the same
 assessment, `approved = true`, and a scope of this subquestion or `*`. **Material from another assessment can
-never be retrieved.** Up to four chunks are returned and labelled `S1`–`S4`.
+never be retrieved.** Up to four chunks are returned and labelled `S1`–`S4`. Each is then compared with the database: a passage of
+a document that is not approved, or of an earlier version of the question, its model answer or its criteria, is left out.
 
 | `retrieval_status` | Meaning |
 | --- | --- |
@@ -652,7 +653,7 @@ Roster changes and setting changes are audited (`roster.added`, `roster.removed`
 | Evaluation requested while one is already running | HTTP 409; no second run is scheduled | Wait for the running evaluation to finish |
 | Qdrant or embeddings unavailable | Retrieval `UNAVAILABLE`; evaluation continues without context, and this is shown | Start Qdrant and approve again to re-index |
 | Gemini unavailable or invalid output | See next section | See next section |
-| One response fails unexpectedly | Its transaction is rolled back, logged and counted as failed; other responses continue; the submission still leaves `EVALUATING` | Evaluate again |
+| One response fails unexpectedly | Its transaction is rolled back; the answer is flagged `EVALUATION_CRASHED` and the kind of error is in the audit log (`evaluation.failed`); other responses continue; the submission still leaves `EVALUATING` | Evaluate again |
 | An answer's text changed while it was being evaluated (only possible if the `EVALUATING` guard was bypassed) | That answer's result is discarded, never stored; audit `evaluation.discarded_stale` | Re-confirm and evaluate again |
 | Server restarted during evaluation | At the next start, submissions left `EVALUATING` are released to `NEEDS_REVIEW` (audit `submission.evaluation_interrupted`); answers already evaluated keep their results | Evaluate again; only unfinished answers re-run |
 

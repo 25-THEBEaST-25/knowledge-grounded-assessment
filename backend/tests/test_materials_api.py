@@ -18,7 +18,7 @@ def signed_in_owner(owned_assessment):  # noqa: F811
 
 
 def test_materials_route_registered():
-    paths = client.get("/openapi.json").json()["paths"]
+    paths = client.app.openapi()["paths"]  # /openapi.json itself is off by default
     assert "/materials/ingest" in paths
 
 
