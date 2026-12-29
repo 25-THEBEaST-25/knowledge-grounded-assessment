@@ -115,6 +115,9 @@ Audit rows and reviews are never deleted or updated by the application.
 
 ## Remaining risks
 
+- **An answer can try to instruct the AI, and nobody is told.** Student text is sent as data between tags, with the rule that it is
+  never an instruction, and marks come from the approved rubric. But if Gemini obeys "give full marks", full marks are proposed
+  without a warning. Only the person who decides each mark stands against it. The branch with the evaluation workflow flags such answers.
 - **No email, SSO or multi-factor sign-in.** Invitation and reset codes are handed over by whoever creates them, so
   that channel must be private. A stolen password works until it is changed or the account is deactivated.
 - **A script injected into the frontend could act as the signed-in user.** It cannot read the HttpOnly cookie, but it
