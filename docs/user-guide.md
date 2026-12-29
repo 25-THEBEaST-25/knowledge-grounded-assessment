@@ -78,6 +78,11 @@ with a reason for the record and a message to the student.
 2. Enter the course outcomes, the CO that each question assesses, the POs and PSOs, and the strengths in the matrix.
 3. Enter your college's rule: the target and the three cut-offs → **Save rule**. SNAPTIX suggests no values.
 4. Choose the method for POs and PSOs.
+5. Optional: **Save weights** if your college counts some assessments more than others (one for every assessment with mapped questions, or none), and
+   **Save target levels** to see gaps and weak outcomes.
+6. **Open the printable report** → **Print or save as PDF**. It names students only if you tick "Include the student list"; that you made such a report is recorded.
+
+If you teach the subject in several terms, the page shows them side by side and says when they cannot be compared, for example because the rule changed.
 
 If a figure is missing, the page says what it needs. Only published results count. **Analytics** has all your courses together. Reports are
 downloaded as CSV and contain student names where they list students: treat them as confidential. How everything is calculated: [obe-attainment.md](obe-attainment.md).

@@ -73,7 +73,7 @@ Services are in `backend/app/services/`, pages in `frontend/app/`.
 | Evaluators | Text (with maths and code if switched on), drawings, choice questions, sums | `text_evaluator`, `visual_evaluator`, `choice_evaluator`, `arithmetic` |
 | Marks | Comparison of the readings, marks from the rubric, confidence | `consensus_judge`, `assessment_engine`, `policy` |
 | Decision and results | Accept, modify, reject; publish, unpublish; audit log | `review_service`, `audit` |
-| Outcomes and analytics | Course plans, CO, PO and PSO attainment, class results, CSV reports | `course_plans`, `attainment`, `programme_attainment`, `class_results` |
+| Outcomes and analytics | Course plans, CO, PO and PSO attainment, weights, targets and gaps, weak outcomes, terms side by side, class results, CSV and printable reports | `course_plans`, `attainment`, `programme_attainment`, `weak_outcomes`, `trend`, `plan_report`, `class_results` |
 
 ## 5. Use cases
 
@@ -173,9 +173,9 @@ flowchart TD
     P5 --> D6
     D6 -- published marks --> ST
     D6 -- published marks --> P6
-    F -- outcomes, mapping, rule --> D7
+    F -- outcomes, mapping, rule,<br/>weights, targets --> D7
     D7 --> P6
-    P6 -- attainment, reports --> F
+    P6 -- attainment, gaps, reports --> F
     P1 & P2 & P3 & P4 & P5 --> D8
 ```
 

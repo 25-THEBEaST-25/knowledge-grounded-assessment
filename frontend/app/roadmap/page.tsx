@@ -61,6 +61,10 @@ const IMPLEMENTED = [
     detail: "Calculated from the CO levels by one of two formulas that faculty choose; none is preset. For one course, and over a faculty member's own courses of a programme. Distribution of results, students of a course, courses side by side, and CSV reports.",
   },
   {
+    title: "Weights, target levels, weak outcomes, trends and a printable report",
+    detail: "Faculty may weigh assessments and enter target levels; then every outcome has its gap, and weak ones are listed with the figures behind them. Terms of a subject stand side by side, with a warning where they cannot be compared. No value is suggested.",
+  },
+  {
     title: "Individual accounts and safe failure handling",
     detail: "Invite-only accounts for admins, faculty and students, with database-backed sessions. Each assessment has owners and graders; students see only their own published results. Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never replaced with invented results.",
   },

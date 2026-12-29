@@ -131,6 +131,9 @@ every mark explainable, traceable and faculty-approved.
 - **PO and PSO attainment and class results:** calculated from the CO levels by one of two formulas that faculty choose (none is
   preset), with every sum shown; for one course, and over a faculty member's own courses of a programme. Distribution of
   results, students of a course, courses side by side, and CSV reports. See [docs/obe-attainment.md](docs/obe-attainment.md).
+- **Weights, target levels, trends and a printable report:** faculty may give each assessment a weight and enter a target level.
+  SNAPTIX then shows the gap of every outcome, lists the weak ones with the figures behind them, compares the terms of a subject,
+  and has a report to print or save as PDF. Nothing is suggested, and without a target nothing is called weak.
 - **Individual accounts:** invite-only accounts for admins, faculty and students, with database-backed sessions.
   Each assessment has owners and graders; students see only their own published results.
 
