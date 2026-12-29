@@ -17,7 +17,7 @@ database (the session check included).
 | Faked | text recognition and Gemini (both answer at once); there is no search index |
 | Class | 3 assessments of 5 questions, each with a published sheet from every student |
 | Computer | Apple M5, 16 GB, macOS 27.3, Python 3.13.12, 30 December 2026 |
-| Load | the computer was busy with other work (load average 6 to 8), so times vary from run to run |
+| Load | the computer was busy with other work (load average 5 to 8), so times vary from run to run |
 
 **The number of queries is exact and does not depend on the computer. The times are only a hint**: some pages that nobody changed
 took half as long in the second of two runs.
@@ -28,32 +28,32 @@ Milliseconds, after the changes below.
 
 | Page | Queries (30 / 120) | Median (30 / 120) | 95th percentile (30 / 120) |
 | --- | --- | --- | --- |
-| Assessments of a teacher | 5 / 5 | 2.9 / 2.8 | 3.7 / 3.4 |
-| Assessment page | 20 / 20 | 5.9 / 6.6 | 8.3 / 8.1 |
-| Submission list and review queue | 17 / 17 | 10.9 / 30.1 | 14.5 / 95.2 |
-| Review page of one sheet | 127 / 127 | 20.7 / 16.4 | 24.3 / 18.3 |
-| Roster | 8 / 8 | 4.2 / 4.2 | 4.8 / 5.0 |
-| Audit log (200 rows) | 11 / 11 | 10.1 / 11.1 | 12.6 / 12.5 |
-| Distribution of one assessment | 13 / 13 | 9.1 / 13.3 | 13.9 / 14.9 |
-| Faculty overview | 4 / 4 | 3.6 / 2.7 | 4.6 / 3.7 |
-| Course comparison | 16 / 16 | 15.7 / 34.6 | 19.6 / 91.9 |
-| Course plan | 9 / 9 | 3.8 / 2.6 | 4.5 / 3.7 |
-| Course plan: questions | 7 / 7 | 4.6 / 3.0 | 5.4 / 4.5 |
-| Course plan: attainment | 15 / 15 | 15.3 / 34.3 | 18.1 / 91.8 |
-| Course plan: PO attainment | 17 / 17 | 15.4 / 33.4 | 18.7 / 92.5 |
-| Course plan: distribution | 12 / 12 | 13.3 / 33.5 | 16.2 / 94.7 |
-| Course plan: students (first 50) | 13 / 13 | 16.7 / 40.6 | 19.8 / 113.7 |
-| Programme attainment | 19 / 19 | 13.6 / 42.1 | 21.1 / 113.9 |
-| CSV: CO attainment | 21 / 21 | 14.0 / 35.7 | 15.6 / 97.5 |
-| CSV: PO attainment | 23 / 23 | 14.8 / 35.9 | 15.8 / 96.5 |
-| CSV: students | 31 / 31 | 23.7 / 67.2 | 24.9 / 133.4 |
-| Student: assessments | 19 / 19 | 3.4 / 3.4 | 4.5 / 4.6 |
-| Student: one assessment | 10 / 10 | 2.2 / 2.2 | 3.0 / 3.3 |
-| Student: results | 11 / 11 | 3.4 / 3.2 | 4.7 / 4.2 |
-| Student: progress | 10 / 10 | 4.0 / 3.8 | 6.1 / 5.4 |
-| Student: notices | 3 / 3 | 1.5 / 1.4 | 2.2 / 1.7 |
+| Assessments of a teacher | 5 / 5 | 1.6 / 1.9 | 2.3 / 2.5 |
+| Assessment page | 20 / 20 | 4.6 / 4.1 | 7.2 / 7.1 |
+| Submission list and review queue | 17 / 17 | 9.3 / 27.4 | 14.2 / 90.9 |
+| Review page of one sheet | 127 / 127 | 17.7 / 17.8 | 22.3 / 22.5 |
+| Roster | 8 / 8 | 2.8 / 4.2 | 3.8 / 6.7 |
+| Audit log (200 rows) | 11 / 11 | 7.4 / 11.9 | 12.8 / 18.0 |
+| Distribution of one assessment | 13 / 13 | 6.8 / 13.7 | 10.9 / 19.9 |
+| Faculty overview | 4 / 4 | 2.1 / 2.6 | 3.3 / 4.4 |
+| Course comparison | 17 / 17 | 13.7 / 39.1 | 19.6 / 108.4 |
+| Course plan | 10 / 10 | 2.8 / 2.7 | 3.9 / 3.8 |
+| Course plan: questions | 7 / 7 | 3.4 / 3.3 | 5.0 / 5.1 |
+| Course plan: attainment | 16 / 16 | 12.6 / 37.6 | 18.5 / 102.5 |
+| Course plan: PO attainment | 18 / 18 | 12.5 / 37.7 | 18.7 / 107.6 |
+| Course plan: distribution | 12 / 12 | 11.7 / 35.1 | 17.5 / 104.5 |
+| Course plan: students (first 50) | 14 / 14 | 12.9 / 38.3 | 19.0 / 111.3 |
+| Programme attainment | 20 / 20 | 13.6 / 38.7 | 19.2 / 111.2 |
+| CSV: CO attainment | 22 / 22 | 15.3 / 40.5 | 21.6 / 114.5 |
+| CSV: PO attainment | 24 / 24 | 15.3 / 40.1 | 20.6 / 113.2 |
+| CSV: students | 33 / 33 | 26.2 / 73.9 | 31.1 / 150.6 |
+| Student: assessments | 19 / 19 | 3.5 / 3.7 | 5.4 / 5.2 |
+| Student: one assessment | 10 / 10 | 2.3 / 2.4 | 4.1 / 3.4 |
+| Student: results | 11 / 11 | 3.3 / 4.0 | 5.6 / 5.7 |
+| Student: progress | 10 / 10 | 4.1 / 4.1 | 7.3 / 7.0 |
+| Student: notices | 3 / 3 | 1.3 / 1.3 | 1.8 / 2.0 |
 
-**The pages over a whole class have a slow request now and then** (about 90 instead of 35 ms). It is Python's garbage collector: with it
+**The pages over a whole class have a slow request now and then** (about 90 to 150 instead of 30 to 75 ms). It is Python's garbage collector: with it
 switched off, the 95th percentile of attainment for 120 students was 32 ms at a median of 30. Nothing was changed for it.
 
 ## Uploading
@@ -62,15 +62,15 @@ Sheets of 1.9 MB from 20 new students into one assessment, first one after the o
 
 | | Median, one at a time | Median, 5 at once | 95th percentile, 5 at once | Sheets a second, 5 at once |
 | --- | --- | --- | --- | --- |
-| 30 students already there | 13.5 ms | 65.2 ms | 72.0 ms | 76 |
-| 120 students already there | 10.9 ms | 49.3 ms | 58.3 ms | 98 |
+| 30 students already there | 11.3 ms | 51.3 ms | 56.8 ms | 97 |
+| 120 students already there | 10.6 ms | 50.8 ms | 58.3 ms | 95 |
 
 Uploads into one assessment wait for each other, by design, so five at once take five times as long each, and none is refused. A PDF or
 a Word file takes longer: it is checked in a process of its own. A virus scan, if switched on, is not in these figures.
 
 ## What was changed
 
-These pages asked the database again for every student, question or result. Now the number of queries stays the same:
+Measured before and after that change alone. These pages asked the database again for every student, question or result. Now the number of queries stays the same:
 
 | Page | It grew with | Queries before | Queries after | Median before | Median after |
 | --- | --- | --- | --- | --- | --- |

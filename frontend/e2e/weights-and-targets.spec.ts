@@ -127,7 +127,7 @@ test("a subject taught twice shows both terms as bars and in a table, and says w
   await expect(table.getByRole("row", { name: /Year 1/ })).toContainText("levels from 40, 60 and 80%");
   await expect(table.getByRole("row", { name: /Year 2/ })).toContainText("This plan");
   await expect(page.getByTestId("trend-PO1")).toContainText("Not in the plan");
-  const note = page.getByRole("note");
+  const note = page.getByRole("note").filter({ hasText: "not directly comparable" }); // the PO card has a note too
   await expect(note).toContainText("These figures are not directly comparable. The terms use different attainment rules.");
   await expect(note).toContainText("Your plans describe CO1 in different words.");
 });

@@ -54,6 +54,7 @@ Two PostgreSQL runs at the same time need two databases. To keep your own SNAPTI
 Tried by hand with the real Gemini on 29 December 2026 (`gemini-3.5-flash-lite`, made-up printed answers, a stand-in for the LangGraph
 package): the class of the demonstration got the marks of the guide on all 9 answers it judged, four drawings were told apart, and no
 attack sample got credit it did not earn. That run found four defects that no scripted reply had shown (`test_live_gemini_findings.py`).
+The rules for mathematical working and code (`WORKING_EVALUATION_ENABLED`) were written later and have **never been tried with the real Gemini**.
 The default model is **unverified**: it was overloaded, then the free key's limit was reached ([what to run](gemini-verification.md)). Nine easy answers are no measure of fairness.
 
 How well Gemini judges, how well real handwriting or drawings are read, how a deployed system behaves with many users ([performance.md](performance.md) measures one computer), or how the pages work with a screen reader. None of that has been measured.
