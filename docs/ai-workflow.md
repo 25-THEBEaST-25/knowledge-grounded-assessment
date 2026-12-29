@@ -17,6 +17,7 @@ flowchart TD
     load --> check[check_material]
     check --> plan[plan_evaluation]
     plan -- "nothing to mark, or no evaluator for it" --> store
+    plan -- "a choice question" --> opt[compare_option] --> store
     plan --> ctx[retrieve_context]
     ctx --> r1[first_reading]
     r1 -- failed --> store
@@ -35,6 +36,7 @@ flowchart TD
 | `load_answer` | Stops if the current evaluation is still valid, or the question waits for approval. Notes the texts it starts from. |
 | `check_material` | Is there an answer, an approved rubric and an approved, non-empty model answer? |
 | `plan_evaluation` | Stores the plan: the type of answer (fixed rules, no AI) and the evaluators it needs. |
+| `compare_option` | Compares the chosen option with the model answer by fixed rules (`choice_evaluator.py`). No AI is asked. |
 | `retrieve_context` | Finds the approved notes that bear on the answer, and the approved rubric. |
 | `first_reading`, `second_reading` | Two separate calls to the AI with the same input. Neither is told what the other said. |
 | `validate_reading(s)` | Stores each reading with its model, prompt and input fingerprints. Flags quotes that are not in the answer. |
@@ -70,6 +72,34 @@ of its text alone ([multimodal-ingestion.md](multimodal-ingestion.md)). The step
 shown apart from words a student wrote, and every such answer is flagged (`JUDGED_FROM_PICTURE`), because the claim cannot be
 checked against a text. Without the setting, or if it is uncertain which part of the page belongs to the answer, nothing is
 sent and a person marks the drawing.
+
+## Mathematical working and code
+
+With `WORKING_EVALUATION_ENABLED` on, both readings also judge calculations and program code from the text that was read. The steps are
+the same; the rules sent to the AI are extended (`text_evaluator.WORKING_RULES`): a symbol that may be misread makes a criterion
+`UNCERTAIN`, a value that is wrong only because of an earlier slip is said to be so and not decided, and the AI may not claim to have run
+code. Every such answer is flagged (`JUDGED_FROM_WORKING`). Without the setting a person marks them.
+
+`arithmetic.py` calculates plain sums again in every answer, with or without the AI. A difference is shown to the person and changes no
+marks. SNAPTIX runs nothing a student wrote.
+
+## Who does what
+
+Not everything is a step of the graph, and not every "agent" is an AI. A stage that a person ends is a stage of its own.
+
+| Role | Where | AI? |
+| --- | --- | --- |
+| Takes in assessments and material | `materials_service`, `ingestion_service` | no |
+| Understands documents, reads scans and handwriting | `answer_sheet`, `docx_utils`, `ocr_service` | PaddleOCR |
+| Matches answers and questions | `question_numbers`, `answer_mapping` | no |
+| Classifies the answer | step `plan_evaluation` | no |
+| Finds the approved material | step `retrieve_context`, `rag_service` | embeddings only |
+| Evaluates the answer | steps `first_reading`, `second_reading`; for a choice `compare_option` | Gemini; none for a choice |
+| Checks the evaluation | steps `validate_readings`, `compare_readings` | no |
+| Works out the marks | step `store_proposal`, `assessment_engine` | no |
+| Decides | faculty: `review_service`, with the audit log | never |
+| Explains | the evidence and reasoning beside each criterion; what students read is written by faculty | Gemini, shown to faculty only |
+| Attainment | `attainment`, `programme_attainment` | no |
 
 ## Text that tries to instruct the AI
 
@@ -144,5 +174,5 @@ switches that off in the code for its own runs, whatever the environment says.
 ## Limits
 
 - Two readings by one model are not two independent examiners. Both can make the same mistake.
-- Only text answers and, if it is switched on, drawings have an AI evaluator. Others go to a person without AI marks.
+- Drawings, mathematical working and code are judged only if switched on, and nobody has measured how well.
 - The confidence thresholds are provisional engineering values, not measured probabilities.

@@ -3,6 +3,7 @@ const STEPS: Record<string, string> = {
   load_answer: "Read the answer as it is stored now",
   check_material: "Checked for an answer, an approved rubric and an approved model answer",
   plan_evaluation: "Decided which evaluator this type of answer needs",
+  compare_option: "Compared the chosen option with the model answer by fixed rules, without the AI",
   retrieve_context: "Looked up the approved notes and the rubric",
   first_reading: "First AI reading",
   second_reading: "Second AI reading, asked separately",

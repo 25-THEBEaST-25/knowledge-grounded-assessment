@@ -383,7 +383,7 @@ function ResponsePanel({
                       </td>
                       <td className="py-3 pr-3 text-sm leading-6 text-slate-900">
                         {c.evidence ? (
-                          <JudgedEvidence evidence={c.evidence} testId={c.code} />
+                          <JudgedEvidence evidence={c.evidence} testId={c.code} byRules={r.by_rules} />
                         ) : (
                           <span className="font-medium text-slate-800">
                             No evidence available
@@ -645,7 +645,7 @@ function ResponsePanel({
                 </summary>
                 {r.provenance && (
                   <p className="mt-2 text-xs leading-5 text-slate-700">
-                    Current run: model <code>{r.provenance.model}</code>, prompt <code>{r.provenance.prompt_version}</code>,
+                    Current run: {r.by_rules ? "no AI" : <>model <code>{r.provenance.model}</code></>}, {r.by_rules ? "rules" : "prompt"} <code>{r.provenance.prompt_version}</code>,
                     retrieval {r.provenance.retrieval.status}{r.provenance.retrieval.refs.length ? ` (${r.provenance.retrieval.refs.join(", ")})` : ""},
                     at {new Date(r.provenance.evaluated_at).toLocaleString()}. Answer fingerprint <code>{r.provenance.answer_sha256.slice(0, 12)}</code>.
                   </p>

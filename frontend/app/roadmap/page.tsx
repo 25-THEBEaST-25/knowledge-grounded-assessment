@@ -41,6 +41,10 @@ const IMPLEMENTED = [
     detail: "Off by default, because it sends pictures of answers to Gemini. The AI says what it sees for each criterion, and such an answer always goes to a person. How well it judges drawings has not been measured.",
   },
   {
+    title: "Choice questions by fixed rules; maths and code if switched on",
+    detail: "The chosen option is compared with the model answer without the AI; an unclear one goes to a person. The AI reads mathematical working and code only if the college switches it on, and such an answer always goes to a person. How well it judges them has not been measured.",
+  },
+  {
     title: "Deterministic rubric scoring and confidence policy",
     detail: "Marks are calculated in Python from the approved rubric, with maxima and partial-credit rules enforced. Low confidence, missing rubrics and evaluator failures force faculty review.",
   },
@@ -80,8 +84,8 @@ const ROADMAP = [
     detail: "Not built. Faculty see only their own courses; a view of a whole programme needs a role that is not decided. Only direct attainment, from assessments, is calculated.",
   },
   {
-    title: "Evaluators for mathematics, code and MCQs",
-    detail: "Not built. These answers go to faculty, with no marks simulated.",
+    title: "Running code and checking algebra",
+    detail: "Not built. A student's code is never run, and only plain sums are calculated again.",
   },
   {
     title: "Single sign-on",

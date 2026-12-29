@@ -228,7 +228,9 @@ frontend/e2e/        Playwright browser tests (same fakes, via backend/tests/e2e
 | `visual_evaluator` | Evidence from the pictures of one answer; off unless `VISUAL_EVALUATION_ENABLED` is on |
 | `document_sandbox`, `document_worker` | Run the PDF and DOCX parsers in a child process with time and memory limits |
 | `evaluation_graph` | The order of the evaluation steps as a LangGraph graph, and the validated state between them |
-| `orchestrator` | The steps of the graph: classify each response, persist an evaluation plan and tasks, run the TEXT evaluator (two readings), hand the evidence they agree on to the engine |
+| `choice_evaluator` | Choice questions: fixed rules compare the chosen option with the model answer; no AI |
+| `arithmetic` | Sums in an answer that do not add up as they were read: a hint for the person, never marks |
+| `orchestrator` | The steps of the graph: classify each response, persist an evaluation plan and tasks, run the evaluator (two readings, or fixed rules for a choice), hand the evidence they agree on to the engine |
 | `rag_service` | Chunking, Gemini embeddings, Qdrant indexing and scoped retrieval |
 | `text_evaluator` | Build the Gemini prompt; validate the JSON evidence it returns |
 | `consensus_judge` | Fixed rules that compare the two readings; any difference means no AI proposal |
@@ -732,7 +734,9 @@ For each response, `evaluate_response` runs the workflow of `evaluation_graph.py
    to label the response `TEXT`, `MATH`, `CODE`, `VISUAL`, `MCQ` or `MIXED`. It persists an
    `evaluation_plans` row and one `evaluation_tasks` row per needed evaluator. Earlier plans are marked
    `superseded`.
-4. Runs every `PENDING` task. The **TEXT** evaluator is always there. The **VISUAL** one takes its place for drawings if it is
+4. Runs the `PENDING` task. A choice question whose options, model answer and rubric are clear is compared by fixed rules
+   (`choice_evaluator`, task `MCQ`): no AI, no second reading. Otherwise the **TEXT** evaluator is always there. With
+   `WORKING_EVALUATION_ENABLED` it also reads MATH and CODE, with rules of their own, and flags them `JUDGED_FROM_WORKING`. The **VISUAL** one takes its place for drawings if it is
    switched on and the pictures of the answer are certain ([multimodal-ingestion.md](multimodal-ingestion.md)). Other tasks are recorded as `NOT_IMPLEMENTED` and add the `EVALUATOR_NOT_IMPLEMENTED` flag; no marks are
    simulated. For `MIXED` responses the TEXT task always runs for the conceptual part.
    The TEXT evaluator is called **twice**, separately, with one and the same input; the second call does not see
@@ -948,8 +952,9 @@ Request handling conventions in `api/assessments.py`:
 These are the architectural limits of the current implementation. The full technical-debt list is
 in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technical-debt).
 
-- **There are evaluators for text and, if switched on, for drawings.** MATH, CODE and MCQ responses are routed
-  and labelled `NOT_IMPLEMENTED`; faculty must mark them.
+- **Drawings, mathematical working and code are judged only if switched on**; otherwise they are labelled `NOT_IMPLEMENTED` and
+  faculty mark them. Code is never run, and nothing is solved: the arithmetic check covers plain sums only. A choice question is marked by
+  fixed rules only if it has one key and one criterion.
 - **Two readings, one model.** The consensus judge compares two readings by the same Gemini model; a mistake made in both
   passes it. Nothing about its effect has been measured.
 - **The answer image is sent to Gemini only for drawings**, and only with `VISUAL_EVALUATION_ENABLED`. Text is evaluated from
@@ -982,8 +987,9 @@ indirect measures such as surveys count, and with what weight, is the college's 
 
 ### 15.2 More evaluators (planned)
 
-MATH, CODE and MCQ answers have no evaluator: a person marks them. The workflow records such tasks as `NOT_IMPLEMENTED`, so a new
-evaluator with the output of `text_evaluator` can take their place.
+Running a student's code against test cases needs a sandbox, and checking algebra needs an algebra system. Both would give
+evidence in the form that `text_evaluator` returns, beside the readings. Choice questions with several right options need a rule for
+partial marks, which is the college's to decide.
 
 ### 15.3 Other planned improvements
 

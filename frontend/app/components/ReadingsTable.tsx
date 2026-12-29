@@ -15,16 +15,16 @@ const statusVariant = (s: string) =>
 const label = "mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500";
 
 /** What one reading says about one criterion: status, the student's words, the model's reasoning and its sources, which must
- * not be confused. `testId`: the criterion's code, where the page shows it once. */
-export function JudgedEvidence({ evidence: e, testId }: { evidence: Omit<ReadingView["criteria"][number], "code">; testId?: string }) {
+ * not be confused. `testId`: the criterion's code, where the page shows it once. `byRules`: no AI was asked (a choice question). */
+export function JudgedEvidence({ evidence: e, testId, byRules = false }: { evidence: Omit<ReadingView["criteria"][number], "code">; testId?: string; byRules?: boolean }) {
   const id = (what: string) => testId && `${what}-${testId}`;
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={statusVariant(e.status)}>{e.status}</Badge>
-        <span className="font-medium text-slate-800">{pct(e.confidence)} confidence</span>
+        {!byRules && <span className="font-medium text-slate-800">{pct(e.confidence)} confidence</span>}
       </div>
-      <p className={label}>{e.seen ? "What the AI says it sees in the picture" : "Student's words, as quoted by the AI"}</p>
+      <p className={label}>{e.seen ? "What the AI says it sees in the picture" : byRules ? "The student's answer, as it was read" : "Student's words, as quoted by the AI"}</p>
       {e.seen ? (
         <p className="mt-1 text-sm leading-6 text-slate-950" data-testid={id("seen")}>
           {e.text || "Nothing visible concerns this criterion."} <span className="text-slate-700">Check it against the sheet.</span>
@@ -37,10 +37,10 @@ export function JudgedEvidence({ evidence: e, testId }: { evidence: Omit<Reading
       {e.quote_in_answer === false && (
         <p className="mt-1" data-testid={id("quote-check")}><Badge variant="danger">Not found in the answer: check it against the sheet</Badge></p>
       )}
-      {e.quote_in_answer === true && <p className="mt-1 text-xs text-emerald-700" data-testid={id("quote-check")}>Found in the answer text</p>}
+      {e.quote_in_answer === true && !byRules && <p className="mt-1 text-xs text-emerald-700" data-testid={id("quote-check")}>Found in the answer text</p>}
       {e.rationale && (
         <>
-          <p className={label}>AI reasoning (generated, not evidence)</p>
+          <p className={label}>{byRules ? "Compared by fixed rules" : "AI reasoning (generated, not evidence)"}</p>
           <p className="mt-1 text-sm italic leading-6 text-slate-700" data-testid={id("rationale")}>{e.rationale}</p>
         </>
       )}

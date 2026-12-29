@@ -105,6 +105,10 @@ every mark explainable, traceable and faculty-approved.
   or publishes. See [docs/ai-workflow.md](docs/ai-workflow.md).
 - **Drawings (off unless switched on):** Gemini looks at the pictures of the one answer and says what it sees for each
   criterion. Such an answer always goes to a person. See [docs/multimodal-ingestion.md](docs/multimodal-ingestion.md).
+- **Choice questions (MCQ):** fixed rules compare the chosen option with the model answer, without the AI. If the option cannot be
+  read with certainty, or a reason is asked for, a person marks it: it is never "wrong" because it could not be read.
+- **Maths and code (off unless switched on):** the AI reads the working or the code twice, with rules of their own, and such an
+  answer always goes to a person. In every answer, sums that do not add up as they were read are pointed out by fixed rules.
 - **Deterministic rubric scoring:** Python calculates marks from the statuses and the approved rubric. Maxima
   are enforced, partial credit is applied only where the rubric allows it, and double-awarding is blocked.
 - **Confidence policy:** OCR, mapping and evaluator confidence are combined conservatively. Low confidence and
@@ -142,8 +146,8 @@ every mark explainable, traceable and faculty-approved.
 
 - **Attainment across faculty members:** each faculty member sees only their own courses; a programme-wide view needs a role
   that is not decided. Surveys (indirect attainment) are not covered.
-- **Evaluators for mathematical working, code and MCQs.** These answers go to faculty as `NOT_IMPLEMENTED`, without AI marks.
-- Per-user accounts and institutional single sign-on.
+- **Running a student's code** against test cases, and an algebra system for mathematical working.
+- Institutional single sign-on.
 - Validation on a large set of genuine handwriting, and calibrated confidence thresholds.
 
 ---
@@ -343,8 +347,8 @@ on every push and pull request to `main`.
 ## Known limitations
 
 - **Not production-ready.** SNAPTIX is a prototype for academic evaluation and demonstration.
-- **Text answers, and drawings if switched on.** Mathematical, code and MCQ answers are routed to faculty as
-  `NOT_IMPLEMENTED`; no marks are simulated for them. How well the AI judges drawings has not been measured.
+- **Drawings, mathematical working and code only if switched on.** Otherwise they are routed to faculty as `NOT_IMPLEMENTED`; no marks
+  are simulated for them. How well the AI judges them has not been measured. Code is read, never run.
 - **Handwriting accuracy is unvalidated.** No genuine handwriting set has been evaluated. The demo sheet is
   synthetic printed text.
 - **Two readings, one model.** The consensus judge finds answers on which Gemini disagrees with itself. A mistake made in
@@ -367,8 +371,8 @@ The complete list, including technical debt, is in
 
 - **PO and PSO attainment across faculty members**, once the college has decided who may see it; class and student
   learning-gap analysis on real data.
-- **More evaluators:** mathematical, code and MCQ answers; and measuring the drawing evaluator against faculty marks.
-- Per-user authentication with institutional single sign-on.
+- **Measuring the evaluators** for drawings, mathematical working and code against faculty marks; running code in a sandbox.
+- Institutional single sign-on.
 - Validation and threshold calibration against faculty-labelled genuine handwriting.
 - Rubric versioning, assessment-scoped audit logs, a durable job queue and object storage.
 
