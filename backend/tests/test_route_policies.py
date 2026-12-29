@@ -74,7 +74,9 @@ POLICIES = {
         ("GET", "/faculty/overview"), ("GET", "/course-plans"), ("POST", "/course-plans"),
         ("GET", "/course-plans/{plan_id}"), ("DELETE", "/course-plans/{plan_id}"),
         ("PATCH", "/course-plans/{plan_id}/term"), ("PATCH", "/course-plans/{plan_id}/programme"),
-        ("PATCH", "/course-plans/{plan_id}/method"),
+        ("PATCH", "/course-plans/{plan_id}/method"), ("PATCH", "/course-plans/{plan_id}/weights"), ("DELETE", "/course-plans/{plan_id}/weights"),
+        ("PATCH", "/course-plans/{plan_id}/targets"), ("GET", "/course-plans/{plan_id}/weak-outcomes"),
+        ("GET", "/course-plans/{plan_id}/trend"), ("GET", "/course-plans/{plan_id}/report"),
         # Programmes: their owner only, in the same way.
         ("GET", "/programmes"), ("POST", "/programmes"), ("PATCH", "/programmes/{programme_id}"), ("DELETE", "/programmes/{programme_id}"),
         ("GET", "/programmes/{programme_id}/attainment"), ("GET", "/programmes/{programme_id}/export"),

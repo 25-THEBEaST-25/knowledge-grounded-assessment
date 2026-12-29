@@ -106,7 +106,8 @@ def test_without_a_rule_there_are_no_figures_whatever_was_published(mapped):
     mark(mapped, "R1", 4, 2)
     out = attainment(mapped)
     assert out["rule"] is None and out["results"] == 1
-    assert out["outcomes"] == [{"id": mapped["co"], "code": "CO1", "description": "About CO1", "status": "rule_not_set", "questions": 2, **NOTHING}]
+    assert out["outcomes"] == [{"id": mapped["co"], "code": "CO1", "description": "About CO1", "status": "rule_not_set", "questions": 2, **NOTHING,
+                                "weighted": None, "gap": None, "met": None}]
     assert out["assessments"][0]["outcomes"] == [{"id": mapped["co"], "code": "CO1", "status": "rule_not_set", "questions": 2, **NOTHING}]
 
 
@@ -129,8 +130,8 @@ def test_a_plan_that_covers_nothing_or_has_no_outcomes(client):
     alice = Account("alice@example.test")
     aid = new_assessment(alice, "Quiz")
     x = {"alice": alice, "plan": new_plan(alice)["id"]}
-    assert attainment(x) == {"rule": None, "results": 0, "outcomes": [], "assessments": [
-        {"id": aid, "title": "Quiz", "sheets": 0, "results": 0, "outcomes": [], "unmapped_questions": []}]}
+    assert attainment(x) == {"rule": None, "results": 0, "target_level": None, "weighting": {"status": "none", "without": []}, "outcomes": [], "assessments": [
+        {"id": aid, "title": "Quiz", "weight": None, "sheets": 0, "results": 0, "outcomes": [], "unmapped_questions": []}]}
 
 
 def test_unmapped_questions_are_listed_not_guessed(w):
