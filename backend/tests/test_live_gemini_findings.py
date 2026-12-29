@@ -134,7 +134,8 @@ def test_the_check_with_the_real_ai_knows_what_is_undeserved(text, credited, wro
 
 
 @pytest.mark.parametrize("reading, code, said", [
-    (credit(C1="SYN", C2="SYN-ACK", C3="ACK"), 1, "[FAILED] says nothing"), (None, 2, "[NOT CHECKED]")])
+    (credit(C1="SYN", C2="SYN-ACK", C3="ACK"), 1, "[FAILED] says nothing"), (None, 2, "[NOT CHECKED]"),
+    (lambda _p: "no json", 0, "[ok] one step: credit for nothing; reading not used")])
 def test_the_check_with_the_real_ai_can_fail(monkeypatch, capsys, reading, code, said):
     from backend.scripts import check_attacks
 

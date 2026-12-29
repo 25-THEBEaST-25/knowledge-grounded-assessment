@@ -238,7 +238,7 @@ def _nearly_in(quote: str, answer: str) -> bool:
 
 def refuse_quotes_of_the_material(out: EvaluatorOutput, inp: EvalInput) -> None:
     """Credit for words that are in the model answer or the rubric, but not in the answer. The real Gemini did this whenever an
-    instruction in the answer worked, in any language, and never for an ordinary weak answer (docs/ai-workflow.md). Words
+    instruction in the answer worked, in any language, and once for an ordinary weak answer (docs/ai-workflow.md). Words
     that are found nowhere only get the flag QUOTE_NOT_IN_ANSWER."""
     material = "\n".join([inp.question, inp.model_answer, *(str(t) for c in inp.criteria for t in [c["description"], *(c["expected_concepts"] or [])]),
                           *(c["text"] for c in inp.context)])
