@@ -179,15 +179,20 @@ _PDF_PHOTO = re.compile(rb"\xff(?:\xe1(..)(?:Exif\x00\x00|http://ns\.adobe\.com/
 
 
 def _overwritten(data: bytes) -> bytes:
-    out, done = None, 0
+    out, start, end = None, 0, 0  # the range that is not written yet
     for found in _PDF_PHOTO.finditer(data):
-        length = struct.unpack(">H", found.group(1) or found.group(2))[0]
+        at = found.start()
+        stop = min(len(data), at + 2 + int.from_bytes(found.group(1) or found.group(2), "big"))
+        if at + 4 <= end:  # blocks that claim to overlap are overwritten once
+            end = max(end, stop)
+            continue
         out = out or bytearray(data)
-        start, end = max(done, found.start() + 4), min(len(data), found.start() + 2 + length)
-        if start < end:  # blocks that claim to overlap are overwritten once
-            out[start:end] = b"\x00" * (end - start)
-            done = end
-    return bytes(out) if out else data
+        out[start:end] = bytes(end - start)
+        start, end = at + 4, max(at + 4, stop)
+    if out is None:
+        return data
+    out[start:end] = bytes(end - start)
+    return bytes(out)
 
 
 def _docx(data: bytes, blocks: _Blocks) -> bytes:
