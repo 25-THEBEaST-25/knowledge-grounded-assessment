@@ -71,6 +71,15 @@ def test_the_subject_matter_stays(text, who):
     assert without_identifiers(text, **who, keep=KEEP) == without_identifiers(text) and without_identifiers(text).text == text
 
 
+@pytest.mark.parametrize("line", ["Name: x1", "Student name: Asha Rao", "Name: Asha Rao Roll No: 23CS041"])
+def test_a_whole_document_of_labels_takes_no_longer_than_its_length(line):
+    """Reference documents go through here too, and can have megabytes."""
+    text = f"{line}\n" * (1_000_000 // len(line))
+    start = time.perf_counter()
+    without_identifiers(text)
+    assert time.perf_counter() - start < 5  # it takes well under a second; with a count from the top for each line, over 10
+
+
 def test_in_an_answer_about_e_mail_only_the_students_own_address_goes():
     text = "MAIL FROM: <bob@mail.test> RCPT TO: <asha@mail.test>"
     assert without_identifiers(text, **WHO, keep="A mail from alice@example.com").text == "MAIL FROM: <bob@mail.test> RCPT TO: <[e-mail address removed]>"

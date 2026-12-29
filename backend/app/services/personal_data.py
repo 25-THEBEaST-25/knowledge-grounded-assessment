@@ -9,7 +9,9 @@ student named Newton may write about Newton. A single part of a name goes only w
 strong reduction and no guarantee: a nickname, a misread name or another person's name can still be sent (docs/security.md)."""
 import re
 import unicodedata
+from bisect import bisect_right
 from dataclasses import dataclass
+from itertools import accumulate
 from typing import Iterable, List, Sequence, Set, Tuple
 
 NAME, ROLL_NO, EMAIL, PHONE = "name", "roll number", "e-mail address", "phone number"
@@ -118,8 +120,9 @@ def _labelled_name_spans(text: str, name: str) -> Iterable[Tuple[int, int]]:
     answer can have a "Name:" of its own."""
     known = [_fold(w) for w in _WORD.findall(name)]
     lines = text.split("\n")
+    starts = list(accumulate((len(line) + 1 for line in lines), initial=0))  # looked up, not counted from the top each time
     for found in _LABELLED_NAME.finditer(text):
-        here = text.count("\n", 0, found.start("value"))
+        here = bisect_right(starts, found.start("value")) - 1
         near = "\n".join(lines[max(0, here - 1):here + 2])
         said = [_fold(w) for w in _WORD.findall(found["value"])]
         if found["sure"] or _HAS_NUMBER_LABEL.search(near) or any(len(k) > 1 and _nearly(k, w) for k in known for w in said):

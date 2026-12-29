@@ -402,6 +402,7 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [docs/ai-workflow.md](docs/ai-workflow.md) | The LangGraph workflow: steps, conditions, state, retries, what a person decides |
 | [docs/api.md](docs/api.md) | Every API request, who may send it and its fields (generated from the code) |
 | [docs/testing.md](docs/testing.md) | How to run every test suite, and what no test covers |
+| [docs/gemini-verification.md](docs/gemini-verification.md) | What to run before calling a Gemini model verified; the default one is not |
 | [docs/obe-attainment.md](docs/obe-attainment.md) | How CO, PO and PSO attainment is calculated, with a worked example and its limits |
 | [docs/assessment-workflow.md](docs/assessment-workflow.md) | The 12-step workflow, failure handling, technical debt |
 | [docs/proposed-system.md](docs/proposed-system.md) | Proposed system: workflow, who decides what, advantages and limitations |
