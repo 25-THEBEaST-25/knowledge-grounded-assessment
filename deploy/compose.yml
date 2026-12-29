@@ -28,6 +28,17 @@ services:
       QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?set QDRANT_API_KEY in production.env}
     volumes: ["qdrantdata:/qdrant/storage"]
 
+  # Optional virus scan of uploads: set CLAMAV_ADDRESS=clamav:3310 in production.env and add "--profile clamav" to every
+  # docker compose command (docs/deployment.md, "Virus scan"). With only the address every upload is
+  # refused; without it, uploads are not scanned.
+  clamav:
+    image: clamav/clamav:1.4.7   # the long-term support line; the version that real-services.yml tests
+    platform: linux/amd64
+    profiles: [clamav]
+    restart: unless-stopped
+    volumes: ["clamavdb:/var/lib/clamav"]   # the signatures; the image updates them daily by itself
+    mem_limit: 4g   # ClamAV's own advice: it loads its signatures twice while it updates them
+
   backend:
     build: { context: .., dockerfile: deploy/backend.Dockerfile }
     platform: linux/amd64   # PaddlePaddle 3.3.1 publishes Linux wheels for x86-64 only
@@ -72,5 +83,6 @@ volumes:
   qdrantdata:
   storage:
   backups:
+  clamavdb:
   caddydata:
   caddyconfig:

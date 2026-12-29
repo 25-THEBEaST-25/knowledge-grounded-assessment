@@ -73,6 +73,22 @@ def check_settings(r: Report) -> None:
         r.add(OK, "QDRANT_URL not set: retrieval uses the local fallback")
 
 
+def check_scanner(r: Report) -> None:
+    """Not a PROBLEM if the server does not answer yet: ClamAV needs minutes to start, and until then uploads are refused."""
+    from backend.app import malware_scan
+    from backend.app.services.materials_service import max_upload_bytes
+
+    if not malware_scan.address():
+        r.add(WARN, "CLAMAV_ADDRESS not set: uploaded files are NOT scanned for viruses")
+        return
+    try:
+        malware_scan.check_size(max_upload_bytes())
+    except malware_scan.ScannerError as exc:
+        r.add(WARN, f"virus scanner: {exc}. Every upload it cannot check is refused (503)")
+    else:
+        r.add(OK, "virus scanner answers and accepts files up to MAX_UPLOAD_MB")
+
+
 def check_storage(r: Report) -> Path:
     folder = Path(os.getenv("STORAGE_DIR", "./storage")).resolve()
     if not folder.exists():
@@ -140,6 +156,7 @@ def run() -> Report:
     check_python(r)
     check_packages(r)
     check_settings(r)
+    check_scanner(r)
     check_storage(r)
     check_database(r)
     return r

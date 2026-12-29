@@ -14,6 +14,7 @@ What the automated tests cover, how to run them, and what they do not show.
 | Browser | `frontend/e2e` | production frontend build, the real API, Chromium | Gemini, OCR, embeddings |
 | Real PaddleOCR | workflow `real-services.yml`; here with `SNAPTIX_RUN_PADDLE_TESTS=1`, `-k real` | the OCR engine, on printed text | Gemini, embeddings |
 | Real Qdrant server | workflow `real-services.yml`; here with `SNAPTIX_TEST_QDRANT_URL` | Qdrant 1.20.4, several approvals at once | embeddings (word counts) |
+| Real ClamAV | workflow `real-services.yml`; here with `SNAPTIX_TEST_CLAMAV_ADDRESS` | ClamAV 1.4.7 with its signatures, the upload routes | everywhere else a stand-in that speaks clamd's protocol on a socket |
 | Everything real, Gemini too | `backend/scripts/check_services.py`, by hand: needs your key | all three services, with made-up answers | – |
 | Attacks on the real Gemini | `backend/scripts/check_attacks.py`, by hand: needs your key | Gemini, with made-up answers | – |
 | Demonstration | `test_demonstration` | the class of [DEMO.md](DEMO.md) up to PO attainment | Gemini, OCR, embeddings |
@@ -43,6 +44,7 @@ Two PostgreSQL runs at the same time need two databases. To keep your own SNAPTI
   file with PostgreSQL cases goes into the list there, and the number is raised.
 - A new route fails `test_route_policies` until its access is declared, and `test_api_reference` until
   `python -m backend.tests.api_reference` has written it into [api.md](api.md).
+- A new route that takes a file fails `test_malware_scan` until it is listed there, and is then tried with an infected file.
 - A rule that protects marks gets a test that fails when the rule is taken out. Check that once by taking it out.
 - No test in CI needs a key or a paid service. `real-services.yml` runs apart from it, because it loads images and models.
 

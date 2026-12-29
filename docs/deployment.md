@@ -16,6 +16,7 @@ restores, logging, and the checklist that must be complete first.
 | Database | PostgreSQL 16 | SQLite is for development and demonstrations only |
 | Files | `STORAGE_DIR` on local disk | Uploaded materials and answer sheets |
 | Vectors | Qdrant (optional) | Rebuilt from approved material by approving again |
+| Virus scan | ClamAV (optional) | [Off unless configured](#virus-scan) |
 | AI | Google Gemini (`GEMINI_API_KEY`) | Answer text is sent to Google: check this against institutional policy |
 
 ### With Docker Compose (one server)
@@ -52,6 +53,7 @@ by the service account only (`chmod 600 .env`).
 | `GEMINI_API_KEY` | The institution's key |
 | `QDRANT_URL`, `QDRANT_API_KEY` | A Qdrant with an API key and a fixed version, not on a public network |
 | `STORAGE_DIR` | An absolute path on a backed-up disk |
+| `CLAMAV_ADDRESS` | Optional: the ClamAV server that scans uploads ([Virus scan](#virus-scan)). Empty: not scanned |
 | `LOG_LEVEL` | `INFO` (never `DEBUG` with real data) |
 
 Delete `FACULTY_API_KEY` and `STUDENT_API_KEY` if an old `.env` still has them: they open nothing, and the server logs
@@ -220,6 +222,27 @@ The link carries the code in the URL fragment (`/register#code=...`), so it stay
 
 Not tested against a real mail server yet.
 
+## Virus scan
+
+Off by default: uploads are then **not scanned**, and preflight says so at every start. To switch it on, set
+`CLAMAV_ADDRESS` to a ClamAV server (`clamd`): `host:3310`, or `unix:/run/clamav/clamd.ctl` on the same computer. With Docker
+Compose, put `CLAMAV_ADDRESS=clamav:3310` in `production.env` and add the profile to every command:
+
+```bash
+docker compose -f deploy/compose.yml --env-file deploy/production.env --profile clamav up -d --build
+docker compose -f deploy/compose.yml --env-file deploy/production.env --profile clamav exec backend python -m backend.scripts.preflight
+```
+
+- ClamAV needs up to 4 GB of memory, and some minutes for its first start. Until it answers, **every upload is refused** with 503
+  ("Try again in a few minutes"); everything else works. Monitor it: `/health/ready` does not cover it.
+- Its `StreamMaxLength` must be at least `MAX_UPLOAD_MB` (ClamAV's default is 100 MB). Preflight sends it a file of that size.
+- `clamd` has no password and no encryption. Never publish its port; keep it on the same host or a private network.
+- A refused file is in the log with what was found, the address of the request and the account's id. A false alarm: check the
+  file with a second scanner, then have ClamAV ignore that signature (its `.ign2` files) rather than switching the scan off.
+- `CLAMAV_TIMEOUT_SECONDS` (default 30) limits the scan of one upload, waiting included.
+
+The Compose profile has not been tried on a server. The scan itself is tested with a real ClamAV by `real-services.yml`.
+
 ## Health checks
 
 - `GET /health` returns `{"status": "healthy"}` when the API process is up (liveness; no database query).
@@ -261,6 +284,8 @@ None of these is verified yet.
 - [ ] `.env`, `STORAGE_DIR` and backups readable by the service account only.
 - [ ] A security review of the deployed system (not only the code), including the proxy and server.
 - [ ] `npm audit` and `pip-audit` clean on the deployed versions.
+- [ ] Virus scan of uploads switched on and seen refusing the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/), or
+  the decision to run without it written down.
 - [ ] Uptime monitoring on `GET /health/ready`, and someone who is told when it fails.
 
 See also [security.md](security.md) for the measures in place and the remaining risks.

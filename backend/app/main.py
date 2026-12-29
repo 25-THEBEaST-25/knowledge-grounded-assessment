@@ -8,7 +8,7 @@ import logging
 from contextlib import asynccontextmanager
 from functools import lru_cache
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -25,6 +25,7 @@ from backend.app.api.programmes import router as programmes_router
 from backend.app.api.students import router as students_router
 from backend.app.db.session import new_session
 from backend.app.http_limits import BodySizeLimitMiddleware, AuthBeforeBodyMiddleware, SecurityHeadersMiddleware
+from backend.app.malware_scan import scan_uploads
 from backend.app.services import submission_service
 
 logger = logging.getLogger(__name__)
@@ -101,6 +102,7 @@ app = FastAPI(
     redoc_url="/redoc" if API_DOCS else None,
     openapi_url="/openapi.json" if API_DOCS else None,
     lifespan=lifespan,
+    dependencies=[Depends(scan_uploads)],  # before every route, so that no upload route can forget it
 )
 
 
