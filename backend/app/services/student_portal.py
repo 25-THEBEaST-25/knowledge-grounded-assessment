@@ -238,11 +238,12 @@ def remove_from_roster(db: Session, a: m.Assessment, actor: Actor, roll_no: str,
 def roster_view(db: Session, a: m.Assessment) -> List[Dict]:
     on_roster = {r.student_id for r in db.query(m.AssessmentStudent).filter_by(assessment_id=a.id)}
     submitted = {r.student_id for r in db.query(m.Submission.student_id).filter_by(assessment_id=a.id)}
+    permissions = replacements.all_open(db, a.id)
     out = []
     for st in db.query(m.Student).filter(m.Student.id.in_(on_roster | submitted)):
         out.append({"roll_no": st.roll_no, "name": st.name, "on_roster": st.id in on_roster,
                     "has_account": st.user_id is not None, "submitted": st.id in submitted})
-        if permission := replacements.open_for(db, a.id, st.id):
+        if permission := permissions.get(st.id):
             out[-1]["replacement"] = replacements.view(a, permission)
     return sorted(out, key=lambda r: r["roll_no"].casefold())
 

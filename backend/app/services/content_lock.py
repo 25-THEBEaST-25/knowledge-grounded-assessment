@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from typing import Dict, List
 
 from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from backend.app.db import models as m
 
@@ -68,7 +68,8 @@ class ContentLock:
 
 def questions(db: Session, assessment_id) -> List[m.SubQuestion]:
     return (db.query(m.SubQuestion).join(m.Question, m.SubQuestion.question_id == m.Question.id)
-            .filter(m.Question.assessment_id == assessment_id).all())
+            .filter(m.Question.assessment_id == assessment_id)
+            .options(selectinload(m.SubQuestion.model_answer)).all())  # questions_version() asks each for its model answer
 
 
 def questions_version(rows: List[m.SubQuestion]) -> str:
