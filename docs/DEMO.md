@@ -80,7 +80,7 @@ result with both tables.
 publish right has no publish button. After publishing, marks are locked until the owner unpublishes, and the student is told. The
 CSV reports state the rule, the method and what is missing.
 
-**Say it openly:** only text answers are judged; the accuracy for real handwriting has not been measured; every question counts, so
+**Say it openly:** the AI judges text answers, rules compare choice questions, and drawings, maths and code go to a person here; the accuracy for real handwriting has not been measured; every question counts, so
 a paper with "answer any two" is not supported; it has not run on a server with real students.
 
 Optional shortcut for step 2: once the faculty account exists, `scripts/demo.sh owner <faculty email>` creates a `[DEMO]`

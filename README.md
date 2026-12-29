@@ -404,6 +404,9 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Technical architecture and diagrams |
 | [docs/ai-workflow.md](docs/ai-workflow.md) | The LangGraph workflow: steps, conditions, state, retries, what a person decides |
+| [docs/project-report.md](docs/project-report.md) | Abstract, scope, modules, use cases, data flow (levels 0 to 2), class and sequence diagrams |
+| [docs/user-guide.md](docs/user-guide.md) | For faculty, students and administrators: what to click and what happens then |
+| [docs/database.md](docs/database.md) | ER diagrams with every table and column (generated from the code) |
 | [docs/api.md](docs/api.md) | Every API request, who may send it and its fields (generated from the code) |
 | [docs/testing.md](docs/testing.md) | How to run every test suite, and what no test covers |
 | [docs/gemini-verification.md](docs/gemini-verification.md) | What to run before calling a Gemini model verified; the default one is not |
