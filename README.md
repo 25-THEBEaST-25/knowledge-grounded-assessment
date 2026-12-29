@@ -381,7 +381,7 @@ backend/
   app/services/       Business logic (ingestion, OCR, RAG, orchestrator, evaluator, engine, review, audit)
   app/db/             SQLAlchemy models and session
   alembic/            Database migrations
-  scripts/            demo_seed.py, preflight.py (startup checks)
+  scripts/            demo_seed.py, preflight.py (startup checks), check_services.py (tries the real services)
   tests/              Backend test suite
 frontend/
   app/faculty/        Faculty portal (workflow/ is the live assessment workflow, course-plans/ the course plans)

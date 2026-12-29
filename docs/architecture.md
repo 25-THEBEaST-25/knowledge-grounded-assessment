@@ -202,6 +202,7 @@ backend/alembic/     Migrations 0001 (initial schema), 0002 (OCR review confirma
                      0016 (indexes)
 backend/scripts/     demo_seed.py: demo materials, only on a demo database and storage folder;
                      preflight.py: startup checks (scripts/start.sh), changes nothing;
+                     check_services.py: tries the real PaddleOCR, Gemini and Qdrant with made-up answers;
                      backup.py: backup and restore of the database and the files
 backend/benchmarks/  Handwriting benchmark (docs/handwriting-validation.md)
 deploy/              Containers for one server: Caddy, frontend, backend, PostgreSQL, Qdrant
@@ -962,7 +963,8 @@ in [assessment-workflow.md](assessment-workflow.md#known-limitations-and-technic
 - **Rubrics are not versioned**; a rubric used for grading cannot be replaced (409).
 - **Direct attainment of one faculty member's courses only**: no surveys, and no programme across several faculty members
   ([§15.1](#151-attainment-across-faculty-members-not-decided)).
-- **No automated tests against live Gemini, a Qdrant server or PaddleOCR**; tests use fakes, and Qdrant in memory. They run on
+- **No automated tests against live Gemini.** A real Qdrant server and the real PaddleOCR engine (printed text only) are tried by
+  a workflow of their own, `real-services.yml`; all other tests use stand-ins for the three. They run on
   SQLite, and in CI many also on PostgreSQL; the CI `migrations` job runs the migrations against real PostgreSQL.
 
 ---
