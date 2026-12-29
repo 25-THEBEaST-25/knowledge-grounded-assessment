@@ -3,16 +3,20 @@ what it never does. What each step decides is tested where it was before (test_s
 
 Runs on SQLite, and on PostgreSQL when SNAPTIX_TEST_POSTGRES_URL is set. The world is that of test_assessment_access."""
 import logging
+import os
 import re
+import signal
 import uuid
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from langsmith import utils
 from pydantic import ValidationError
 
 from backend.app.db import models as m
 from backend.app.db.session import new_session
+from backend.app.main import app
 from backend.app.services import evaluation_graph, orchestrator, submission_service, text_evaluator
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.tests.account_helpers import client, db_engine, fast_hashing  # noqa: F401 (fixtures)
@@ -240,3 +244,43 @@ def test_an_interrupted_evaluation_goes_on_with_the_answers_that_are_left(world,
         for q in ("Q1a", "Q1b"):
             r = answer(world, q)
             assert db.query(m.CriterionScore).filter_by(response_id=uuid.UUID(r["id"])).count() == len(r["criteria"])
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_a_killed_process_leaves_no_half_written_answer_and_the_next_one_finishes(world, db_engine):
+    """The same with a real process that gets SIGKILL in the middle of the second answer: no `finally` and no rollback of ours runs."""
+    for full_id in ("Q1a", "Q1b"):
+        correct_text(world, answer(world, full_id)["student_text"] + " Indeed.", full_id)
+    submission, before = uuid.UUID(sid(world)), marks_and_reviews()
+    with new_session() as db:
+        submission_service.confirm_ocr_review(db, submission, "Alice")
+        submission_service.claim_evaluation(db, submission)
+        db.commit()
+    calls = []
+
+    def llm(prompt):
+        calls.append(prompt)
+        if len(calls) == 3:  # both readings of the first answer are done
+            os.kill(os.getpid(), signal.SIGKILL)
+        return fake_llm_factory()(prompt)
+
+    db_engine.dispose()
+    child = os.fork()
+    if child == 0:
+        try:
+            submission_service.run_claimed_evaluation(new_session, submission, llm=llm)
+        finally:
+            os._exit(3)  # only if it was not killed
+    _, status = os.waitpid(child, 0)
+    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL
+
+    with new_session() as db:
+        assert db.get(m.Submission, submission).status == "EVALUATING"
+    left = [answer(world, q) for q in ("Q1a", "Q1b")]
+    assert sorted(r["ai_marks"] is not None for r in left) == [False, True]  # one stored whole, nothing of the other
+    with TestClient(app):  # the next start
+        pass
+    out = submission_service.evaluate_submission(new_session, submission, llm=fake_llm_factory())
+    assert (out["skipped"], out["evaluated"], out["failed"]) == (1, 1, 0)
+    assert [answer(world, q)["ai_marks"] for q in ("Q1a", "Q1b")] == [4, 2]
+    assert marks_and_reviews()["human_reviews"] == before["human_reviews"]

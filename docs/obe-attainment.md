@@ -106,3 +106,49 @@ a level. Whether an absent student should count as not reaching the target is a 
   reading. To keep the figures of a day, download the report.
 - **No paging.** A programme reads all its course plans at once. That is meant for the plans of one faculty member, not for
   thousands; how it behaves at that size has not been measured.
+
+## 8. A whole class, by hand
+
+Worked out on paper, without the application. `backend/tests/test_attainment_reference_class.py` enters this class and compares the
+pages and the CSV files with it. Target 60 %; level 1 from 50 %, level 2 from 60 %, level 3 from 70 % of the students. Made-up marks.
+
+| | T1 Q1 /10 | T1 Q2 /5 | T1 Q3 /5 | T2 Q1 /20 | T2 Q2 /10 | T2 Q3 /10 | T2 Q4 /5 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **CO** | CO1 | CO2 | CO3 | CO2 | CO3 | CO4 | CO1 |
+| S1 | 9 | 4 | 4 | 16 | 8 | 5 | 5 |
+| S2 | 6 | 3 | 2 | 12 | 7 | 4 | 3 |
+| S3 | 5 | 4 | 3 | 10 | 6 | 3 | 4 |
+| S4 | 7 | 1 | 1 | 15 | 2 | 5.5 | 2 |
+| S5 | 4 | 5 | 5 | 8 | 9 | 2 | 3 |
+| S6 | 8 | 0 | 3 | 14 | 6 | 1 | 4 |
+| S7 | 3 | 3 | 0 | 11 | 5 | 6 | 5 |
+| S8 | 10 | 5 | 2.5 | 20 | 6.5 | 0 | 5 |
+| S9 | 5.5 | 3.5 | 4 | absent | absent | absent | absent |
+
+T2 also has a Q5 that is mapped to no CO, S10 has a sheet with full marks that is **not published**, and CO5 has no question. None of
+these may change a figure.
+
+Each student's marks for each CO, **bold** where they reach 60 % of the maximum (S9: of T1 alone):
+
+| | CO1 /15 | CO2 /25 | CO3 /15 | CO4 /10 |
+| --- | --- | --- | --- | --- |
+| S1 | **14** | **20** | **12** | 5 |
+| S2 | **9** | **15** | **9** | 4 |
+| S3 | **9** | 14 | **9** | 3 |
+| S4 | **9** | **16** | 3 | 5.5 |
+| S5 | 7 | 13 | **14** | 2 |
+| S6 | **12** | 14 | **9** | 1 |
+| S7 | 8 | 14 | 5 | **6** |
+| S8 | **15** | **25** | **9** | 0 |
+| S9 | 5.5 of 10 | **3.5 of 5** | **4 of 5** | – |
+| Share | 6 of 9 = 66.6667 % | 5 of 9 = 55.5556 % | 7 of 9 = 77.7778 % | 1 of 8 = 12.5 % |
+| **Level** | **2** | **1** | **3** | **0** |
+
+| | Strengths | Weighted mean | Scaled strength |
+| --- | --- | --- | --- |
+| PO1 | CO1 3, CO2 2, CO3 1 | (6 + 2 + 3) ÷ 6 = **1.8333** | 11 ÷ 9 = **1.2222** |
+| PO2 | CO2 3, CO4 2 | (3 + 0) ÷ 5 = **0.6** | 3 ÷ 6 = **0.5** |
+| PO3 | CO5 3 | no figure: CO5 has no level | no figure |
+| PO4 | CO4 1 | 0 ÷ 1 = **0** | 0 ÷ 3 = **0** |
+| PSO1 | CO1 1, CO3 3, CO5 2 | (2 + 9) ÷ 4 = **2.75**, CO5 left out | 11 ÷ 6 = **1.8333** |
+| PSO2 | none | no figure: not mapped | no figure |

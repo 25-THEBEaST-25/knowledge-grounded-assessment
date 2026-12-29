@@ -33,6 +33,8 @@ GitHub → Settings → Branches (or Rules) → `main`:
 
 - [ ] `python -m backend.scripts.check_services` ends with "Everything asked for works". CI cannot do this for Gemini: it has no key.
 - [ ] `python -m backend.scripts.check_attacks` ends with "0 failed, 0 not checked" for the model that will be used.
+- [ ] The key belongs to a project **with billing**. Google's [terms](https://ai.google.dev/gemini-api/terms) say not to send personal
+  information on a free key, and that people may read what is sent.
 - [ ] The key's daily limit covers the planned number of answers, twice ([DEMO.md](DEMO.md#the-day-before)).
 - [ ] The whole demonstration ([DEMO.md](DEMO.md)) once, in a browser, on a demo database.
 
@@ -55,6 +57,7 @@ GitHub → Settings → Branches (or Rules) → `main`:
 - [ ] `pip install -r backend/requirements.txt -c backend/requirements.lock`, `npm ci`, `npm run build`.
 - [ ] `alembic -c backend/alembic.ini upgrade head`, then `python -m backend.scripts.preflight`.
 - [ ] `python -m backend.app.cli check-marks` and `check-results`: both only read. A person settles what they list.
+- [ ] Approve assessments with reference documents again, so that their contacts leave the index.
 - [ ] Start it, sign in, and open one assessment, one answer sheet and one published result.
 
 ## 7. Going back

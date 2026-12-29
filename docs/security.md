@@ -142,8 +142,8 @@ Audit rows and reviews are never deleted or updated by the application.
 - **Answer text and reference material are sent to Google Gemini**, and pictures of answers too if
   `VISUAL_EVALUATION_ENABLED` is switched on (off by default). The student's name and roll number, labelled numbers, e-mail
   addresses and phone numbers are taken out first, and text above the first question number is never sent
-  ([ai-workflow.md](ai-workflow.md#what-the-ai-provider-is-told-about-the-student)). This reduces what is sent and guarantees nothing: a nickname or a
-  badly misread name can remain. The older routes `/evaluation/evaluate` and `/handwritten/evaluate` do not know who the student is
+  ([ai-workflow.md](ai-workflow.md#what-the-ai-provider-is-told-about-the-student)). This reduces what is sent and guarantees nothing: a nickname, a
+  badly misread name, or a signature in a picture can remain. The older routes `/evaluation/evaluate` and `/handwritten/evaluate` do not know who the student is
   and only find labelled names and numbers. Google may use what is sent on a **free** key to improve its products: use a paid
   key for students' work, and check all of this against institutional policy.
 - **A faculty member can claim a roll number before any other course has it.** They put it on their own roster, invite it and

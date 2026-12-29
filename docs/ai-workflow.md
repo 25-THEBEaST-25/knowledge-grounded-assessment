@@ -73,7 +73,7 @@ sent and a person marks the drawing.
 
 ## Text that tries to instruct the AI
 
-Answers, notes, model answers, questions, rubrics and file names are text that other people wrote. None of it is ever an
+Answers, notes, model answers, questions and rubrics are text that other people wrote. None of it is ever an
 instruction (`backend/app/services/prompt_data.py`):
 
 | Layer | What it does |
@@ -107,8 +107,19 @@ such as "Seat No:", e-mail addresses and phone numbers. The stored answer stays 
 (`IDENTIFIER_REMOVED`), and no picture of it is sent. Text above the first question number is never sent. Words of the question, the
 model answer and the rubric always stay, so that a student named Newton can write about Newton's laws.
 
-This is a strong reduction, not a guarantee: a nickname, another person's name or a badly misread name can still be sent, and so can
-handwriting in a picture that was not read as text.
+The name and e-mail address of the student's account go too, where they differ from the roster. A passage from the notes is sent with
+its kind (`notes`, `model_answer`), not its file name, and contacts and labelled names or numbers are taken out of reference documents
+before they are indexed. File names of answer sheets, titles, faculty names and document properties are not sent at all. A picture is a
+new PNG of the answer's strip, without the metadata of the photo or document.
+
+| Can still be sent | Why |
+| --- | --- |
+| A nickname, another person's name, a badly misread name | SNAPTIX does not know it |
+| An unlabelled name in reference documents ("Prepared by ...") | It cannot be told from subject matter |
+| A signature or handwriting in a picture, if it was not read as text | Only with `VISUAL_EVALUATION_ENABLED`, which is off by default |
+| Personal details that faculty type into a question, model answer or rubric | These are what the answer is judged by |
+
+Notes indexed by an earlier version keep what they had until their assessment is approved again.
 
 ## Failures, retries and restarts
 
