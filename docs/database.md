@@ -8,7 +8,7 @@ fails when it is out of date. What the tables are for, and the rules the schema 
 - `||--o{` one to many; `|o--o{` the same, but the reference may be empty; `||--o|` and `|o--o|` at most one.
 - A table of another group is shown without its columns.
 
-33 tables.
+34 tables.
 
 ## Accounts
 
@@ -361,6 +361,8 @@ erDiagram
     course_plans ||--o{ programme_outcomes : "plan_id"
     course_outcomes ||--o{ outcome_mappings : "course_outcome_id"
     programme_outcomes ||--o{ outcome_mappings : "programme_outcome_id"
+    course_plans ||--o{ assessment_weights : "plan_id"
+    assessments ||--o{ assessment_weights : "assessment_id"
     subquestions ||--o{ question_outcomes : "subquestion_id"
     course_plans ||--o{ question_outcomes : "plan_id"
     course_outcomes ||--o{ question_outcomes : "course_outcome_id, plan_id"
@@ -380,6 +382,8 @@ erDiagram
         float level3_percent
         uuid programme_id FK
         string po_method
+        float co_target_level
+        float po_target_level
         string academic_year
         string semester
         string term_key
@@ -402,6 +406,11 @@ erDiagram
         uuid programme_outcome_id FK
         integer strength
     }
+    assessment_weights {
+        uuid plan_id FK
+        uuid assessment_id FK
+        float weight
+    }
     question_outcomes {
         uuid subquestion_id FK
         uuid plan_id FK
@@ -412,10 +421,11 @@ erDiagram
 | Table | May be empty | References (when the other row is deleted) |
 | --- | --- | --- |
 | `programmes` | – | `owner_user_id` → `users` (restrict) |
-| `course_plans` | `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`, `programme_id`, `po_method`, `academic_year`, `semester` | `subject_id` → `subjects` (restrict), `owner_user_id` → `users` (restrict), `programme_id, owner_user_id` → `programmes` (restrict) |
+| `course_plans` | `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`, `programme_id`, `po_method`, `co_target_level`, `po_target_level`, `academic_year`, `semester` | `subject_id` → `subjects` (restrict), `owner_user_id` → `users` (restrict), `programme_id, owner_user_id` → `programmes` (restrict) |
 | `course_outcomes` | – | `plan_id` → `course_plans` (cascade) |
 | `programme_outcomes` | – | `plan_id` → `course_plans` (cascade) |
 | `outcome_mappings` | – | `course_outcome_id` → `course_outcomes` (cascade), `programme_outcome_id` → `programme_outcomes` (cascade) |
+| `assessment_weights` | – | `plan_id` → `course_plans` (cascade), `assessment_id` → `assessments` (cascade) |
 | `question_outcomes` | – | `subquestion_id` → `subquestions` (cascade), `plan_id` → `course_plans` (cascade), `course_outcome_id, plan_id` → `course_outcomes` (cascade) |
 
 ## Audit

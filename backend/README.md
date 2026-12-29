@@ -103,8 +103,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0016 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans, 0015 programmes, terms and the PO/PSO method, 0016 indexes
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0017 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans, 0015 programmes, terms and the PO/PSO method, 0016 indexes, 0017 assessment weights and target levels
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -153,6 +153,9 @@ it covered), and a plan's programme and PO/PSO method (NULL). No existing value 
 the migration's transaction. Its downgrade refuses, changing nothing, while somebody has plans for two terms of one subject.
 
 `0016` adds indexes on the audit log and on the rubric criteria that evidence and scores refer to. No value changes.
+
+`0017` adds the empty table `assessment_weights` and the target levels of course plans (NULL). No figure changes until faculty enter
+some. Its downgrade drops what they entered.
 
 After upgrading, run `python -m backend.app.cli check-results` (read-only) too. It lists students with more than one published
 result in an assessment, which earlier versions allowed (the owner unpublishes the ones that do not count, with a reason), and

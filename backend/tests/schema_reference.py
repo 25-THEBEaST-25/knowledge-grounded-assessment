@@ -19,7 +19,7 @@ GROUPS = [
                                                     "student_responses")),
     ("Evaluation, decision and result", ("evaluation_plans", "evaluation_tasks", "evaluation_results", "evidence", "criterion_scores",
                                          "human_reviews", "assessment_results")),
-    ("Outcome-based education", ("programmes", "course_plans", "course_outcomes", "programme_outcomes", "outcome_mappings",
+    ("Outcome-based education", ("programmes", "course_plans", "course_outcomes", "programme_outcomes", "outcome_mappings", "assessment_weights",
                                  "question_outcomes")),
     ("Audit", ("audit_logs",)),
 ]
