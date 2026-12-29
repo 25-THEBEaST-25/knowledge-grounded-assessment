@@ -52,10 +52,11 @@ def alembic(action: str, revision: str) -> None:
     getattr(command, action)(cfg, revision)
 
 
-CHECKED = {  # columns whose values a CHECK limits (0014, 0015)
+CHECKED = {  # columns whose values a CHECK limits (0014, 0015, 0017)
     ("course_plans", "po_method"): ("weighted_mean", "scaled_strength"),
     ("course_plans", "level1_percent"): (3.25, 4.25), ("course_plans", "level2_percent"): (5.25, 6.25),
     ("course_plans", "level3_percent"): (7.25, 8.25), ("programme_outcomes", "kind"): ("PO", "PSO"),
+    ("course_plans", "co_target_level"): (1.25, 2.25), ("course_plans", "po_target_level"): (1.5, 2.5),
     ("outcome_mappings", "strength"): (1, 3)}
 
 
@@ -649,9 +650,10 @@ def test_0015_downgrade_refuses_two_plans_of_one_subject_and_changes_nothing(db_
     alembic("upgrade", "0015")
     engine = sa.create_engine(db_url)
     with engine.begin() as c:
-        plan = m.CoursePlan.__table__
+        plan = sa.Table("course_plans", sa.MetaData(), autoload_with=c)  # as it is at 0015: the model has the columns of later revisions
         row = dict(c.execute(sa.select(plan)).mappings().first())
-        c.execute(plan.insert(), {**row, "id": uuid.uuid4(), "academic_year": "Y2", "term_key": "y2"})
+        new = uuid.uuid4()
+        c.execute(plan.insert(), {**row, "id": new if engine.dialect.name == "postgresql" else new.hex, "academic_year": "Y2", "term_key": "y2"})
     engine.dispose()
     before, shape = snapshot(db_url), schema(db_url)
     with pytest.raises(RuntimeError, match="more than one course plan"):
@@ -671,3 +673,38 @@ def test_0016_only_adds_indexes_and_can_be_undone(db_url):
     assert all(after[t]["columns"] == shape[t]["columns"] for t in shape)
     alembic("downgrade", "0015")
     assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0017: assessment weights and target levels ----------
+NEW_IN_0017 = {"co_target_level", "po_target_level"}
+
+
+def test_0017_keeps_every_existing_value_and_sets_no_weight_or_target(db_url):
+    alembic("upgrade", "0016")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0017")
+    assert version(db_url) == "0017"
+    after = schema(db_url)
+    assert set(after) - set(shape) == {"assessment_weights"} and {t for t in shape if after[t] != shape[t]} == {"course_plans"}
+    assert {c[0] for c in after["course_plans"]["columns"]} - {c[0] for c in shape["course_plans"]["columns"]} == NEW_IN_0017
+    assert snapshot(db_url, {t: [c[0] for c in s["columns"]] for t, s in shape.items()}) == before
+    engine = sa.create_engine(db_url)
+    with engine.connect() as c:
+        assert c.execute(sa.text("SELECT co_target_level, po_target_level FROM course_plans")).all() == [(None, None)] * 2
+        assert c.execute(sa.text("SELECT COUNT(*) FROM assessment_weights")).scalar() == 0
+    engine.dispose()
+
+
+def test_0017_down_and_up_again_restores_the_0016_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0016")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0017")
+    _run(db_url, "UPDATE course_plans SET co_target_level = 2, po_target_level = 1.5",
+         "INSERT INTO assessment_weights (id, plan_id, assessment_id, weight, created_at) "
+         "SELECT p.id, p.id, (SELECT id FROM assessments LIMIT 1), 30, p.created_at FROM course_plans p")
+    alembic("downgrade", "0016")
+    assert version(db_url) == "0016" and snapshot(db_url) == before and schema(db_url) == shape
+    alembic("upgrade", "0017")
+    assert version(db_url) == "0017"

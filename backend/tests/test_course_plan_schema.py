@@ -129,6 +129,39 @@ def test_the_method_is_empty_or_one_of_the_two(ids):
         choose("average")
 
 
+@pytest.mark.parametrize("field", ["co_target_level", "po_target_level"])
+def test_a_target_level_is_empty_or_above_0_and_at_most_3(ids, field):
+    def put(value):
+        with new_session() as db:
+            db.execute(sa.update(m.CoursePlan).where(m.CoursePlan.id == ids["ada_plan"]).values({field: value}))
+            db.commit()
+    with new_session() as db:
+        assert getattr(db.get(m.CoursePlan, ids["ada_plan"]), field) is None
+    for value in (0.01, 3, None):
+        put(value)
+    for value in (0, -1, 3.01):
+        with pytest.raises(sa.exc.IntegrityError):
+            put(value)
+
+
+def test_a_weight_is_above_0_and_at_most_100_exists_once_and_goes_with_its_plan_or_assessment(ids):
+    def weight(value, plan="ada_plan"):
+        return m.AssessmentWeight(plan_id=ids[plan], assessment_id=ids["assessment"], weight=value)
+    for value in (0, -1, 100.5, None):
+        refused(weight(value))
+    add(weight(100))
+    refused(weight(1))
+    add(weight(1, "ben_plan"))
+    with new_session() as db:
+        db.delete(db.get(m.CoursePlan, ids["ada_plan"]))
+        db.commit()
+    assert count(m.AssessmentWeight) == 1
+    with new_session() as db:
+        db.execute(sa.delete(m.Assessment).where(m.Assessment.id == ids["assessment"]))
+        db.commit()
+    assert count(m.AssessmentWeight) == 0 and count(m.CoursePlan) == 1
+
+
 def test_a_new_plan_has_no_attainment_rule(ids):
     with new_session() as db:
         plan = db.get(m.CoursePlan, ids["ada_plan"])
@@ -304,7 +337,7 @@ def rules(url) -> dict:
                "indexes": sorted((i["name"], tuple(i["column_names"])) for i in insp.get_indexes(t)),
                "foreign_keys": sorted((tuple(f["constrained_columns"]), f["referred_table"], tuple(f["referred_columns"]),
                                        f["options"].get("ondelete")) for f in insp.get_foreign_keys(t))}
-           for t in COURSE_PLAN_TABLES | {"programmes"}}
+           for t in COURSE_PLAN_TABLES | {"programmes", "assessment_weights"}}
     engine.dispose()
     return out
 
