@@ -1,6 +1,6 @@
 # Running SNAPTIX independently
 
-How to run SNAPTIX for real users: configuration, first start, moving data from before accounts, backups and
+How to run SNAPTIX for real users (for merging a release, see [release-checklist.md](release-checklist.md)): configuration, first start, moving data from before accounts, backups and
 restores, logging, and the checklist that must be complete first.
 
 > **Status: not production-ready.** Nothing on this page has been tried on a server yet. HTTPS, backups and restores,
@@ -103,7 +103,8 @@ scripts/create-admin.sh admin@example.edu "Admin Name"   # asks for the password
 ```
 
 Then sign in at `/login`, invite faculty from `/admin`, and let each faculty member create their assessments. Codes
-are shown once: hand them over in person or through a private channel, since there is no email delivery yet.
+are shown once: hand them over in person or through a private channel, or configure
+[email delivery](#email-delivery-of-codes).
 
 ## Moving data from before accounts
 
@@ -114,9 +115,19 @@ Data created with the shared keys keeps working, but nobody can open it until it
    `DATABASE_URL=sqlite:////absolute/path/copy.db alembic -c backend/alembic.ini upgrade head` on it, and compare row
    counts with the original. Then `alembic -c backend/alembic.ini upgrade head` on the real one
    (`scripts/start.sh` refuses to start until this is done, and never runs it itself). The account migrations (`0003` to `0005`) only add tables and
-   columns; nothing existing is changed or deleted. Check with `alembic ... current`: `0007 (head)`.
+   columns; nothing existing is changed or deleted. Check with `alembic ... current`: `0016 (head)`.
    `0006` only lets the AI-mark columns be empty (a failed evaluation proposes no marks); no value changes.
    `0007` adds student settings (all off for existing assessments), the roster table and the uploader column.
+   `0008` adds the maximum marks a review was given out of (empty for existing reviews); no value changes.
+   `0009` adds the notices to students and the list of questions students see, filled where they see them now.
+   `0010` adds when student uploads were interrupted (empty). It prints how many owners must check a deadline.
+   `0011` adds the task of each new answer sheet (empty for existing ones), `0012` an empty table.
+   `0013` fills in, from the audit log, since when uploads were interrupted; it prints how many deadlines remain to check.
+   `0014` adds five empty tables for course plans; no value changes.
+   `0015` adds programmes, terms and the PO/PSO method, all empty; no value changes.
+   `0016` adds three indexes; no value changes. If an upgrade is interrupted on SQLite (power cut, full disk), do not run it
+   again on that file: restore the backup of this section and start over.
+   Then run `check-marks` and `check-results` (`python -m backend.app.cli ...`, both read-only) and settle what they list.
 2. Create the admin (`scripts/create-admin.sh`) and start the backend (`scripts/start.sh`).
 3. Invite each faculty member. On `/admin` → **Assessments and members**, make the right person **owner** of each
    existing assessment. Owners then add graders.
@@ -216,6 +227,9 @@ Not tested against a real mail server yet.
   revision and the storage folder is writable; otherwise 503 with which check failed (`database`: `unavailable` or
   `schema_behind`; `storage`: `unavailable`). Details go to the log only. Point uptime monitoring here; the API image's
   `HEALTHCHECK` uses it.
+- `python -m backend.scripts.check_services` tries the configured PaddleOCR, Gemini and Qdrant once with made-up answers, on a
+  temporary database and Qdrant collection. Run it after setting or changing a key, a model or a version. It uses a little of
+  the Gemini quota. Exit code 0: everything works; 1: something failed; 2: something is not configured and was not checked.
 - `python -m backend.scripts.preflight` checks the configuration, database, schema revision, storage folder and admin
   accounts without changing anything; exit code 0 means the API can start. Use it after every upgrade.
 
@@ -235,6 +249,7 @@ None of these is verified yet.
 - [ ] Served over HTTPS, HTTP redirected, HSTS on; the API reachable only through the proxy (`deploy/compose.yml`
   with Caddy does this; tried only on one computer with Caddy's internal certificates).
 - [ ] `CORS_ORIGINS` is exactly the frontend origin; `SESSION_COOKIE_SECURE=true`; no role keys left in `.env`.
+- [ ] `python -m backend.scripts.check_services` passes on the server, with the real key and Qdrant.
 - [ ] PostgreSQL with a new password, not on a public network; Qdrant with an API key and a fixed version.
 - [ ] One Uvicorn worker, run as an unprivileged user with a memory limit; `--forwarded-allow-ips` set to the proxy.
 - [ ] Proxy limits: body size and `/docs` blocked (in `deploy/Caddyfile`); per-address rate limits need a Caddy

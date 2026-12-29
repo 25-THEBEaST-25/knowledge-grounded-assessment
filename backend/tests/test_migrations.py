@@ -4,6 +4,7 @@ ids on audit rows and reviews) keep every existing row and value, assign nothing
 Every table that exists at 0002 is filled with made-up rows (two per table, foreign keys linked), then compared column
 by column after the upgrade, and compared with its schema after the downgrade. Runs on SQLite, and on PostgreSQL when
 SNAPTIX_TEST_POSTGRES_URL is set (each run uses its own schema and drops it)."""
+import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,11 +52,20 @@ def alembic(action: str, revision: str) -> None:
     getattr(command, action)(cfg, revision)
 
 
+CHECKED = {  # columns whose values a CHECK limits (0014, 0015)
+    ("course_plans", "po_method"): ("weighted_mean", "scaled_strength"),
+    ("course_plans", "level1_percent"): (3.25, 4.25), ("course_plans", "level2_percent"): (5.25, 6.25),
+    ("course_plans", "level3_percent"): (7.25, 8.25), ("programme_outcomes", "kind"): ("PO", "PSO"),
+    ("outcome_mappings", "strength"): (1, 3)}
+
+
 def _value(column: sa.Column, i: int, parents: dict, dialect: str):
+    if (column.table.name, column.name) in CHECKED:
+        return CHECKED[column.table.name, column.name][i]
     if column.name == "id":  # SQLite stores Uuid as 32 hex characters, which reflection reports as CHAR(32)
         return uuid.uuid4() if dialect == "postgresql" else uuid.uuid4().hex
     if column.foreign_keys:
-        target = next(iter(column.foreign_keys)).column.table.name
+        target = next(f.column.table.name for f in column.foreign_keys if f.column.name == "id")
         if column.nullable and i == 1:
             return None
         return parents[target][i]
@@ -389,4 +399,275 @@ def test_0007_downgrade_restores_the_0006_data_and_schema_exactly(db_url):
     alembic("upgrade", "0007")
     alembic("downgrade", "0006")
     assert version(db_url) == "0006"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0008: the maximum a review was given out of ----------
+def test_0008_keeps_every_existing_value_and_guesses_no_maximum(db_url):
+    alembic("upgrade", "0007")
+    seed(db_url)
+    before = snapshot(db_url)
+    alembic("upgrade", "0008")
+    assert version(db_url) == "0008"
+    engine = sa.create_engine(db_url)
+    keep = {t: [c["name"] for c in sa.inspect(engine).get_columns(t) if (t, c["name"]) != ("human_reviews", "max_marks")]
+            for t in before}
+    assert snapshot(db_url, keep) == before
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT max_marks FROM human_reviews")).all()
+        assert rows and all(tuple(r) == (None,) for r in rows)
+    engine.dispose()
+
+
+def test_0008_downgrade_restores_the_0007_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0007")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0008")
+    alembic("downgrade", "0007")
+    assert version(db_url) == "0007"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0009: notices, and the questions students are shown ----------
+def _show(url: str, *, status: str) -> None:
+    """The seeded assessments, visible and in `status`; the first gets two more approved questions and an unapproved one."""
+    engine = sa.create_engine(url)
+    with engine.begin() as c:
+        c.execute(sa.text("UPDATE assessments SET questions_visible = :on, status = :s"), {"on": True, "s": status})
+        c.execute(sa.text("UPDATE subquestions SET approved = :on"), {"on": True})
+        qid = c.execute(sa.text("SELECT q.id FROM questions q JOIN assessments a ON a.id = q.assessment_id "
+                                "ORDER BY a.created_at")).scalars().first()
+        table = sa.table("subquestions", *(sa.column(n) for n in ("question_id", "key", "full_id", "text", "max_marks", "approved")),
+                         sa.column("id", sa.Uuid()), sa.column("created_at", sa.DateTime(timezone=True)))
+        for key, approved in (("a10", True), ("a9", True), ("z", False)):
+            c.execute(table.insert().values(id=uuid.uuid4(), created_at=datetime.now(timezone.utc), question_id=qid, key=key,
+                                            full_id=f"Q1{key}", text=f"Text {key} ✓", max_marks=2.5, approved=approved))
+    engine.dispose()
+
+
+def _shown(url: str) -> list:
+    """Of every assessment, in the order they were created."""
+    engine = sa.create_engine(url)
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT shown_questions FROM assessments ORDER BY created_at")).scalars().all()
+    engine.dispose()
+    return [json.loads(r) if isinstance(r, str) else r for r in rows]
+
+
+@pytest.mark.parametrize("status, filled", [("MATERIALS_APPROVED", True), ("DRAFT", False)])
+def test_0009_keeps_every_existing_value_and_what_students_see(db_url, status, filled):
+    alembic("upgrade", "0008")
+    seed(db_url)
+    _show(db_url, status=status)
+    before = snapshot(db_url)
+    alembic("upgrade", "0009")
+    assert version(db_url) == "0009"
+    engine = sa.create_engine(db_url)
+    keep = {t: [c["name"] for c in sa.inspect(engine).get_columns(t) if (t, c["name"]) != ("assessments", "shown_questions")]
+            for t in before}
+    assert snapshot(db_url, keep) == before
+    with engine.connect() as c:
+        assert c.execute(sa.text("SELECT COUNT(*) FROM student_notices")).scalar() == 0
+    engine.dispose()
+    if not filled:
+        assert _shown(db_url) == [None, None]  # their text may not be approved
+        return
+    shown, other = _shown(db_url)
+    assert len(shown) == 3 and len(other) == 1  # each only its own
+    ids = [q["id"] for q in shown]
+    assert ids.index("Q1a9") < ids.index("Q1a10") and "Q1z" not in ids
+    assert {"id": "Q1a10", "text": "Text a10 ✓", "max_marks": 2.5} in shown
+
+
+def test_0009_fills_nothing_for_hidden_questions(db_url):
+    alembic("upgrade", "0008")
+    seed(db_url)
+    _show(db_url, status="MATERIALS_APPROVED")
+    engine = sa.create_engine(db_url)
+    with engine.begin() as c:
+        c.execute(sa.text("UPDATE assessments SET questions_visible = :off"), {"off": False})
+    engine.dispose()
+    alembic("upgrade", "0009")
+    assert _shown(db_url) == [None, None]
+
+
+def test_0009_downgrade_restores_the_0008_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0008")
+    seed(db_url)
+    _show(db_url, status="MATERIALS_APPROVED")
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0009")
+    alembic("downgrade", "0008")
+    assert version(db_url) == "0008"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+    alembic("upgrade", "0009")  # and up again
+    assert _shown(db_url)[0]
+
+
+# ---------- 0010: interrupted uploads ----------
+def test_0010_keeps_every_existing_value_and_interrupts_nothing(db_url, capsys):
+    alembic("upgrade", "0009")
+    seed(db_url)
+    engine = sa.create_engine(db_url)
+    with engine.begin() as c:
+        c.execute(sa.text("UPDATE assessments SET student_uploads_open = :on"), {"on": True})
+    before = snapshot(db_url)
+    alembic("upgrade", "0010")
+    assert version(db_url) == "0010" and "0010: 2 assessments" in capsys.readouterr().out
+    new = {("assessments", "uploads_interrupted_at"), ("assessments", "interrupted_by_hiding")}
+    keep = {t: [c["name"] for c in sa.inspect(engine).get_columns(t) if (t, c["name"]) not in new] for t in before}
+    assert snapshot(db_url, keep) == before
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT uploads_interrupted_at, interrupted_by_hiding FROM assessments")).all()
+    engine.dispose()
+    assert rows and all((at, bool(hidden)) == (None, False) for at, hidden in rows)
+
+
+def test_0010_downgrade_restores_the_0009_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0009")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0010")
+    alembic("downgrade", "0009")
+    assert version(db_url) == "0009"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0011: what each sheet was uploaded for ----------
+def test_0011_keeps_every_existing_value_and_guesses_no_task(db_url):
+    alembic("upgrade", "0010")
+    seed(db_url)
+    before = snapshot(db_url)
+    alembic("upgrade", "0011")
+    assert version(db_url) == "0011"
+    engine = sa.create_engine(db_url)
+    keep = {t: [c["name"] for c in sa.inspect(engine).get_columns(t) if (t, c["name"]) != ("submissions", "task")]
+            for t in before}
+    assert snapshot(db_url, keep) == before
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT task FROM submissions")).all()
+    engine.dispose()
+    assert rows and all(tuple(r) == (None,) for r in rows)
+
+
+def test_0011_downgrade_restores_the_0010_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0010")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0011")
+    alembic("downgrade", "0010")
+    assert version(db_url) == "0010"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0012: replacement permissions ----------
+def test_0012_adds_an_empty_table_and_the_downgrade_removes_only_it(db_url):
+    alembic("upgrade", "0011")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0012")
+    assert version(db_url) == "0012"
+    after = snapshot(db_url)
+    assert after.pop("replacement_permissions") == [] and after == before
+    alembic("downgrade", "0011")
+    assert snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0014: course plans ----------
+COURSE_PLAN_TABLES = {"course_plans", "course_outcomes", "programme_outcomes", "outcome_mappings", "question_outcomes"}
+
+
+def test_0014_adds_five_empty_tables_and_the_downgrade_removes_only_them(db_url):
+    alembic("upgrade", "0013")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0014")
+    assert version(db_url) == "0014"
+    after = snapshot(db_url)
+    assert {t for t in after if t not in before} == COURSE_PLAN_TABLES
+    assert all(after.pop(t) == [] for t in COURSE_PLAN_TABLES) and after == before
+    assert {t: s for t, s in schema(db_url).items() if t in shape} == shape
+    alembic("downgrade", "0013")
+    assert snapshot(db_url) == before and schema(db_url) == shape
+    alembic("upgrade", "0014")
+    assert version(db_url) == "0014"
+
+
+# ---------- 0015: programmes, terms and the PO/PSO method ----------
+TERM = {"academic_year", "semester", "term_key"}
+NEW_IN_0015 = {"course_plans": TERM | {"programme_id", "po_method"}, "assessments": TERM}
+
+
+def _run(url: str, *statements: str) -> None:
+    engine = sa.create_engine(url)
+    with engine.begin() as c:
+        for statement in statements:
+            c.execute(sa.text(statement))
+    engine.dispose()
+
+
+def test_0015_keeps_every_existing_value_and_sets_no_term_programme_or_method(db_url):
+    alembic("upgrade", "0014")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0015")
+    assert version(db_url) == "0015"
+    after = schema(db_url)
+    assert {t: {c[0] for c in s["columns"]} - {c[0] for c in shape[t]["columns"]} for t, s in after.items() if t in shape and s != shape[t]} == NEW_IN_0015
+    keep = {t: [c[0] for c in s["columns"]] for t, s in shape.items()}
+    assert snapshot(db_url, keep) == before  # outcomes, mappings and questions too: SQLite rebuilds the plans' table
+    engine = sa.create_engine(db_url)
+    with engine.connect() as c:
+        for table, columns in NEW_IN_0015.items():
+            rows = c.execute(sa.text(f"SELECT {', '.join(sorted(columns - {'term_key'}))}, term_key FROM {table}")).all()
+            assert rows and all(tuple(r) == (None,) * (len(columns) - 1) + ("",) for r in rows)
+        assert c.execute(sa.text("SELECT COUNT(*) FROM programmes")).scalar() == 0
+        if engine.dialect.name == "sqlite":
+            assert c.execute(sa.text("PRAGMA foreign_key_check")).all() == []
+    engine.dispose()
+
+
+def test_0015_down_and_up_again_restores_the_0014_data_and_schema_exactly(db_url):
+    alembic("upgrade", "0014")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0015")
+    _run(db_url, "UPDATE course_plans SET academic_year = 'Y1', term_key = 'y1', po_method = 'weighted_mean'",
+         "UPDATE assessments SET semester = 'S1', term_key = 's1'")
+    alembic("downgrade", "0014")
+    assert version(db_url) == "0014"
+    assert snapshot(db_url) == before and schema(db_url) == shape
+    alembic("upgrade", "0015")
+    assert version(db_url) == "0015"
+
+
+def test_0015_downgrade_refuses_two_plans_of_one_subject_and_changes_nothing(db_url):
+    """0014 allows one plan for a subject. Which of two terms to drop is not the migration's to decide."""
+    alembic("upgrade", "0014")
+    seed(db_url)
+    alembic("upgrade", "0015")
+    engine = sa.create_engine(db_url)
+    with engine.begin() as c:
+        plan = m.CoursePlan.__table__
+        row = dict(c.execute(sa.select(plan)).mappings().first())
+        c.execute(plan.insert(), {**row, "id": uuid.uuid4(), "academic_year": "Y2", "term_key": "y2"})
+    engine.dispose()
+    before, shape = snapshot(db_url), schema(db_url)
+    with pytest.raises(RuntimeError, match="more than one course plan"):
+        alembic("downgrade", "0014")
+    assert version(db_url) == "0015" and snapshot(db_url) == before and schema(db_url) == shape
+
+
+# ---------- 0016: indexes ----------
+def test_0016_only_adds_indexes_and_can_be_undone(db_url):
+    alembic("upgrade", "0015")
+    seed(db_url)
+    before, shape = snapshot(db_url), schema(db_url)
+    alembic("upgrade", "0016")
+    assert version(db_url) == "0016" and snapshot(db_url) == before
+    after = schema(db_url)
+    assert {t for t in after if after[t] != shape[t]} == {"audit_logs", "evidence", "criterion_scores"}
+    assert all(after[t]["columns"] == shape[t]["columns"] for t in shape)
+    alembic("downgrade", "0015")
     assert snapshot(db_url) == before and schema(db_url) == shape

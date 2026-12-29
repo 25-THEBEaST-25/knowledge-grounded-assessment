@@ -29,6 +29,7 @@ os.environ.update(
     CORS_ORIGINS=os.environ["E2E_FRONTEND_URL"],
     GEMINI_API_KEY="",
     OCR_CACHE_ENABLED="true",
+    VISUAL_EVALUATION_ENABLED="true",  # but see _only_if_named_so
 )
 for name in ("QDRANT_URL", "QDRANT_API_KEY", "FACULTY_API_KEY", "STUDENT_API_KEY"):
     os.environ.pop(name, None)
@@ -41,7 +42,7 @@ from qdrant_client import QdrantClient  # noqa: E402
 from backend.app.db import models as m  # noqa: E402
 from backend.app.db.session import get_engine  # noqa: E402
 from backend.app.main import app  # noqa: E402
-from backend.app.services import evaluation_service, materials_service, ocr_service, rag_service  # noqa: E402
+from backend.app.services import evaluation_service, materials_service, ocr_service, orchestrator, rag_service  # noqa: E402
 from backend.tests.assessment_helpers import HashEmbedder  # noqa: E402
 
 STEP_SECONDS = 0.7  # long enough for the browser to observe PROCESSING / EVALUATING
@@ -58,11 +59,17 @@ def _should_fail(key: str, times: int) -> bool:
         return _failures[key] <= times
 
 
+def _hidden(pixels: bytes) -> bytes:
+    return bytes(sum((p & 1) << (7 - i) for i, p in enumerate(pixels[at:at + 8])) for at in range(0, len(pixels), 8))
+
+
 class ScriptedOCR:
-    """Returns the text the test stored in the PNG's `snaptix-e2e` text chunk (see frontend/e2e/support.ts)."""
+    """Returns the text the test stored in the last bit of each pixel (whitePixels in frontend/e2e/support.ts)."""
 
     def extract(self, image_bytes: bytes):
-        script = json.loads(Image.open(io.BytesIO(image_bytes)).text["snaptix-e2e"])
+        pixels = Image.open(io.BytesIO(image_bytes)).convert("L").tobytes()
+        length = _hidden(pixels[:32])
+        script = json.loads(_hidden(pixels[32:32 + 8 * int.from_bytes(length, "big")]))
         time.sleep(STEP_SECONDS)
         if _should_fail(f"ocr:{script['id']}", script["failures"]):
             raise ocr_service.OCRUnavailableError("OCR engine unavailable (simulated).")
@@ -71,9 +78,13 @@ class ScriptedOCR:
         return ocr_service.OCRResult(text="\n".join(script["lines"]), lines=lines, mean_confidence=conf, engine="e2e-fake")
 
 
-def scripted_gemini(_model: str, prompt: str):
+def scripted_gemini(_model: str, contents, rules=None):
     """A criterion is SATISFIED when its last word appears in the answer, else MISSING: correcting the OCR text
-    therefore changes the marks. `[gemini-fails:N]` in an answer makes its first N calls fail."""
+    therefore changes the marks. `[gemini-fails:N]` in an answer makes its first N calls fail. `[readings-differ]` makes
+    every second reading of that answer find the first criterion MISSING."""
+    if not isinstance(contents, str):
+        return _scripted_look(contents)
+    prompt = contents
     answer = re.search(r"<student_answer_data>\n(.*)\n</student_answer_data>", prompt, re.S).group(1)
     time.sleep(STEP_SECONDS)
     fails = re.search(r"\[gemini-fails:(\d+)\]", answer)
@@ -90,7 +101,29 @@ def scripted_gemini(_model: str, prompt: str):
                     "evidence": key if met else "",  # an exact quote, as the prompt asks
                     "rationale": f"The answer uses '{key}'." if met else f"The answer does not mention '{key}'.",
                     "confidence": 0.95, "source_refs": refs[:1]})
+    if "[readings-differ]" in answer:
+        with _lock:
+            _failures[f"reading:{answer}"] += 1
+            second = _failures[f"reading:{answer}"] % 2 == 0
+        if second:
+            out[0].update(status="MISSING", evidence="", rationale="The second reading does not find it.")
     return SimpleNamespace(text=json.dumps({"criteria": out}))
+
+
+def _scripted_look(contents):
+    """A drawing: the fake says it sees every criterion, and names the pictures it was given."""
+    time.sleep(STEP_SECONDS)
+    criteria = json.loads(re.search(r"<rubric_criteria>\n(.*)\n</rubric_criteria>", contents[0].text, re.S).group(1))
+    pictures = sum(1 for part in contents if part.inline_data)
+    return SimpleNamespace(text=json.dumps({"criteria": [
+        {"code": c["code"], "status": "SATISFIED", "evidence": f"{pictures} picture(s): an arrow labelled {c['description'].split()[-1]}",
+         "ocr_quote": "", "rationale": "The arrow is there.", "confidence": 0.95, "source_refs": []} for c in criteria]}))
+
+
+def _only_if_named_so(real):
+    """Drawings are switched on for the whole server, but tests of both ways share one: here only for assessments with
+    "drawings on" in the title."""
+    return lambda run: real(run) if "drawings on" in run.db.get(m.Assessment, run.sub.assessment_id).title else []
 
 
 def _crash_on_request(real):
@@ -118,6 +151,7 @@ def main() -> None:
     _seed_admin()
     ocr_service.set_ocr_backend(ScriptedOCR())
     evaluation_service._call_gemini = scripted_gemini
+    orchestrator._pictures = _only_if_named_so(orchestrator._pictures)
     materials_service.create_assessment = _crash_on_request(materials_service.create_assessment)
     rag_service.set_rag(rag_service.RAG(client=QdrantClient(":memory:"), embedder=HashEmbedder(), collection="e2e"))
     # Playwright stops the server with SIGTERM, which uvicorn re-raises after its own shutdown: turn it into a

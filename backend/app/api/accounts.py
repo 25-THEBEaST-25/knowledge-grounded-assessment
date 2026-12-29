@@ -10,13 +10,14 @@ import os
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy.orm import Session
 
 from backend.app import origins
 from backend.app.api import login_throttle
 from backend.app.db import models as m
 from backend.app.db.session import get_db
+from backend.app.schemas.request_body import RequestBody
 from backend.app.services import audit, invitations, mailer, passwords, sessions
 
 logger = logging.getLogger(__name__)
@@ -90,12 +91,12 @@ def _view(db: Session, cur: sessions.Current) -> dict:
             "csrf_token": cur.csrf, "session_expires_at": sessions.expires_at(cur.session).isoformat()}
 
 
-class LoginIn(BaseModel):
+class LoginIn(RequestBody):
     email: str = Field(min_length=1, max_length=320)
     password: str = Field(min_length=1, max_length=4 * passwords.MAX_LENGTH)
 
 
-class PasswordChangeIn(BaseModel):
+class PasswordChangeIn(RequestBody):
     current_password: str = Field(min_length=1, max_length=4 * passwords.MAX_LENGTH)
     new_password: str = Field(min_length=1, max_length=4 * passwords.MAX_LENGTH)
 
@@ -246,19 +247,19 @@ REFUSED = (invitations.InvalidCode, invitations.AccountError, passwords.Password
            invitations.Conflict, LookupError)
 
 
-class RegisterIn(BaseModel):
+class RegisterIn(RequestBody):
     code: str = Field(min_length=1, max_length=200)
     email: str = Field(min_length=1, max_length=320)
     name: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=1, max_length=4 * passwords.MAX_LENGTH)
 
 
-class ResetIn(BaseModel):
+class ResetIn(RequestBody):
     code: str = Field(min_length=1, max_length=200)
     new_password: str = Field(min_length=1, max_length=4 * passwords.MAX_LENGTH)
 
 
-class InviteIn(BaseModel):
+class InviteIn(RequestBody):
     role: str = Field(min_length=1, max_length=20)
     roll_no: str | None = Field(default=None, max_length=200)
     email: str | None = Field(default=None, max_length=320)

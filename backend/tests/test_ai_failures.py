@@ -52,7 +52,7 @@ class FakeGemini:
         self.answer, self.calls = answer, 0
         self.models = self
 
-    def generate_content(self, model, contents):
+    def generate_content(self, model, contents, config=None):
         self.calls += 1
         out = self.answer(contents)
         if isinstance(out, Exception):
@@ -145,7 +145,7 @@ def test_success_proposes_marks_that_can_be_accepted(env, gemini):
     good = fake_llm_factory()
     fake = gemini(lambda contents: good(contents))
     d = run(env, submit(env, setup_assessment(env)))
-    assert fake.calls == 2 and d["result"]["ai_total"] == 6
+    assert fake.calls == 4 and d["result"]["ai_total"] == 6  # two answers, each read twice
     assert all(r["plan"]["status"] == "DONE" and r["ai_marks"] is not None for r in d["responses"])
     for r in d["responses"]:
         assert _review(env, r["id"], action="ACCEPT").status_code == 200
@@ -168,7 +168,7 @@ def test_one_bad_answer_leaves_no_partial_ai_total(env, gemini):
     fake = gemini(lambda contents: "not json" if "Q1(b)" in str(contents) or "sliding" in str(contents) else good(contents))
     d = run(env, submit(env, setup_assessment(env)))
     statuses = sorted(r["plan"]["status"] for r in d["responses"])
-    assert statuses == ["DONE", "FAILED"] and fake.calls == 2
+    assert statuses == ["DONE", "FAILED"] and fake.calls == 3  # the good answer is read twice, the bad one fails at once
     assert d["result"]["ai_total"] is None  # never the sum of only the answers that worked
 
 

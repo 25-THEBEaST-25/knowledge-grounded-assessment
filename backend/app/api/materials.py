@@ -28,6 +28,7 @@ from backend.app.services.retrieval_service import (
     register_approved_question_material,
     register_approved_reference_material,
 )
+from backend.app.services.visible_text import empty_model_answers
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +122,7 @@ def ingest(
         document_type=result.document_type,
         rubric_criteria=rubric_out,
         sections_preview=result.sections_preview,
+        problems=result.problems,
         status="awaiting_review",
         filename=filename,
         size_bytes=len(content),
@@ -140,6 +142,9 @@ def approve_material(request: MaterialApprovalRequest, db: Session = Depends(get
             detail=f'Invalid document_type. Must be one of: {", ".join(sorted(SUPPORTED_KINDS))}.',
         )
     request.assessment_id = access.named_assessment(db, who, request.assessment_id, MANAGE)
+    if request.document_type == "model_answer":  # question papers and rubrics come without one
+        if problem := empty_model_answers((q.question_id, q.model_answer) for q in request.questions or ()):
+            raise HTTPException(status_code=422, detail=problem)
 
     repo = get_knowledge_repository()
     indexed_count = 0

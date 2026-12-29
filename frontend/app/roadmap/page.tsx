@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, Circle } from "lucide-react";
+import { PageTitle } from "../components/PageTitle";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 
 const IMPLEMENTED = [
@@ -17,7 +18,7 @@ const IMPLEMENTED = [
   },
   {
     title: "Handwritten OCR and question mapping",
-    detail: "PaddleOCR extracts answer sheets (PDF, PNG, JPEG). Answers are mapped to questions with OCR and mapping confidence and page/region references; low confidence is flagged for review.",
+    detail: "PaddleOCR extracts answer sheets (PDF, Word, PNG, JPEG). Answers are mapped to questions with OCR and mapping confidence and page/region references; low confidence is flagged for review.",
   },
   {
     title: "Faculty OCR confirmation",
@@ -28,12 +29,32 @@ const IMPLEMENTED = [
     detail: "Gemini reports, for each rubric criterion, whether it is satisfied and quotes the evidence. It does not assign marks. Student text is treated as untrusted data.",
   },
   {
+    title: "Two AI readings and a consensus judge",
+    detail: "Gemini reads each answer twice, separately, and fixed rules compare the readings. If any criterion differs, no marks are proposed and faculty decide with both readings side by side. Two readings by one model are not two independent examiners: agreement does not prove that a judgement is right.",
+  },
+  {
+    title: "LangGraph evaluation workflow",
+    detail: "Each answer is evaluated by a graph of steps with a validated state. Missing evidence, a failed or differing reading and low confidence each take their own path, and every run records its steps. No step decides or publishes: a person does.",
+  },
+  {
+    title: "Drawings, if the college switches it on",
+    detail: "Off by default, because it sends pictures of answers to Gemini. The AI says what it sees for each criterion, and such an answer always goes to a person. How well it judges drawings has not been measured.",
+  },
+  {
     title: "Deterministic rubric scoring and confidence policy",
     detail: "Marks are calculated in Python from the approved rubric, with maxima and partial-credit rules enforced. Low confidence, missing rubrics and evaluator failures force faculty review.",
   },
   {
     title: "Faculty review, publishing and student access",
     detail: "Faculty accept, modify or reject every answer before results can be published. Students see only published, faculty-final marks. Every action is recorded in an audit trail.",
+  },
+  {
+    title: "Course plans and CO attainment",
+    detail: "For each subject, faculty enter course outcomes, the CO-PO/PSO matrix, the CO each question assesses and their college's attainment rule. Each CO then has a level with its student counts, calculated from published results only. No rule values are suggested.",
+  },
+  {
+    title: "PO and PSO attainment and class results",
+    detail: "Calculated from the CO levels by one of two formulas that faculty choose; none is preset. For one course, and over a faculty member's own courses of a programme. Distribution of results, students of a course, courses side by side, and CSV reports.",
   },
   {
     title: "Individual accounts and safe failure handling",
@@ -55,20 +76,16 @@ const IMPLEMENTED = [
 
 const ROADMAP = [
   {
-    title: "Advanced OBE analytics",
-    detail: "Course-outcome and programme-outcome attainment computed from published results. Planned for a later semester; not built.",
+    title: "Attainment across faculty members, and surveys",
+    detail: "Not built. Faculty see only their own courses; a view of a whole programme needs a role that is not decided. Only direct attainment, from assessments, is calculated.",
   },
   {
-    title: "LangGraph orchestration",
-    detail: "Evaluation planning today is a deterministic Python orchestrator. A LangGraph-based workflow is planned; it is not implemented.",
+    title: "Evaluators for mathematics, code and MCQs",
+    detail: "Not built. These answers go to faculty, with no marks simulated.",
   },
   {
-    title: "Multimodal assessment",
-    detail: "Diagram, mathematical, code and MCQ evaluators, and image-aware evaluation. These answer types are currently routed to faculty as not implemented, with no marks simulated.",
-  },
-  {
-    title: "Single sign-on and email delivery",
-    detail: "Accounts are invite-only, and invitation and reset codes are handed over by the person who creates them. College single sign-on and sending codes by email are not built yet.",
+    title: "Single sign-on",
+    detail: "Accounts are invite-only, and codes are handed over by the person who creates them, or emailed where a mail server is configured. College single sign-on is not built yet.",
   },
   {
     title: "Validation on genuine handwriting",
@@ -79,14 +96,15 @@ const ROADMAP = [
 export default function RoadmapPage() {
   return (
     <div className="min-h-screen bg-slate-50 px-6 py-10">
+      <PageTitle of="Roadmap and status" />
       <div className="mx-auto max-w-4xl">
         <Link href="/" className="mb-6 flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-700">
           <ArrowLeft size={15} /> Back to SNAPTIX
         </Link>
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Implemented vs. Planned</h1>
         <p className="mt-2 max-w-2xl text-sm text-slate-600">
-          SNAPTIX&apos;s long-term design includes Advanced OBE analytics, LangGraph orchestration and multimodal
-          assessment. This page exists so that distinction is never blurred in a demo: what follows is graded
+          SNAPTIX&apos;s long-term design includes attainment across a whole programme and evaluators for every kind of
+          answer. This page exists so that distinction is never blurred in a demo: what follows is graded
           honestly against what actually runs today.
         </p>
 

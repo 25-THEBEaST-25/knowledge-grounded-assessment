@@ -1,21 +1,26 @@
 import logging
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from typing import List, Optional
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
-from pydantic import BaseModel, Field
-from sqlalchemy.exc import IntegrityError
+from pydantic import Field, field_validator
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from backend.app.api import access, accounts
 from backend.app.api.access import GRADE, MANAGE, PUBLISH, VIEW, Caller
 from backend.app.db import models as m
-from backend.app.db.session import get_db, new_session
+from backend.app.db.session import get_db, is_busy, new_session
+from backend.app.schemas.request_body import RequestBody
 from backend.app.services import materials_service as mat
-from backend.app.services import audit, document_sandbox, read_models, review_service, storage, submission_service as subs
+from backend.app.services import audit, content_lock, document_sandbox, instructions, photo_metadata, read_models, replacements, review_service, storage, submission_service as subs, terms, upload_pause
+from backend.app.services import student_notices as notices
 from backend.app.services import student_portal as portal
+from backend.app.services.answer_sheet import extension
 from backend.app.services.pdf_utils import render_pdf_pages
 
 logger = logging.getLogger(__name__)
@@ -63,41 +68,47 @@ def _response(db: Session, who: Caller, response_id: str, action: str) -> m.Stud
 def _wrap(fn, *a, **kw):
     try:
         return fn(*a, **kw)
-    except (mat.RubricInUseError, subs.ReviewedSubmissionError, subs.SubmissionBusyError,
-            review_service.ReviewConflictError) as exc:
+    except (mat.RubricInUseError, mat.MaxMarksInUseError, subs.ReviewedSubmissionError, subs.SubmissionBusyError,
+            subs.QuestionsChangedError, review_service.ReviewConflictError, content_lock.PublishedContentLockedError,
+            replacements.ReplacementConflict) as exc:
         raise HTTPException(409, str(exc))
-    except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError) as exc:
+    except (mat.MaterialError, subs.SubmissionError, review_service.ReviewError, notices.ReasonError) as exc:
         raise HTTPException(422, str(exc))
 
 
-class AssessmentIn(BaseModel):
+class AssessmentIn(RequestBody):
     subject_code: str = Field(min_length=1, max_length=50)
     subject_name: str = Field(min_length=1, max_length=200)
     title: str = Field(min_length=1, max_length=300)
 
 
-class CriterionIn(BaseModel):
+class CriterionIn(RequestBody):
     code: Optional[str] = Field(default=None, max_length=20)
     description: str = Field(min_length=3)
     max_marks: float = Field(gt=0, allow_inf_nan=False)
     partial_credit: bool = False
 
 
-class SubQuestionPatch(BaseModel):
+class SubQuestionPatch(RequestBody):
     text: Optional[str] = None
     max_marks: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    # Needed when max_marks changes on a question whose answers are already marked.
+    marks_reason: Optional[str] = Field(default=None, max_length=review_service.MARKS_REASON_MAX)
     model_answer: Optional[str] = None
     criteria: Optional[List[CriterionIn]] = None
 
 
-class TextPatch(BaseModel):
+class TextPatch(RequestBody):
     text: str
 
 
-class ReviewIn(BaseModel):
+class ReviewIn(RequestBody):
     action: str
     final_marks: Optional[float] = None
     comment: str = ""
+    max_marks: Optional[float] = None  # the maximum shown to the reviewer: marks decided out of another are refused
+    ai_marks: Optional[float] = None  # the AI marks shown to the reviewer: ACCEPT is refused if they are others now
+    texts_version: Optional[str] = None  # names the texts shown to the reviewer: 409 if one was changed since
 
 
 # ---------- faculty: setup ----------
@@ -126,7 +137,7 @@ def list_assessments(db: Session = Depends(get_db), who: Caller = Depends(access
         q = q.filter(m.Assessment.id.in_(list(roles)))
     out = []
     for a in q:
-        item = {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name}
+        item = {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name, **terms.of(a)}
         if a.id in roles:
             item["my_role"] = roles[a.id].role
             item["can_publish"] = access.allows(roles[a.id], PUBLISH)
@@ -138,27 +149,68 @@ def list_assessments(db: Session = Depends(get_db), who: Caller = Depends(access
 def get_assessment(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     a = _a(db, who, assessment_id, VIEW)
     member = access.membership(db, who, a.id)
-    return {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name,
+    lock = content_lock.current(db, a.id)
+    return {"id": str(a.id), "title": a.title, "status": a.status, "is_demo": a.is_demo, "subject": a.subject.name, **terms.of(a),
             # what this caller may do, so the page can hide what the server would refuse (the server still checks)
             "my_role": member.role if member else None,
             "can_publish": access.allows(member, PUBLISH),
             "can_manage": access.allows(member, MANAGE),
+            # why question content is locked, if it is (services/content_lock.py)
+            "content_lock": {"questions_shown": lock.questions_shown, "results_published": lock.results_published,
+                             "answered": lock.answered},
+            # students have submitted under the instructions: only a correction with a reason changes them
+            "instructions_answered": instructions.answered(db, a.id),
+            # an answer sheet then needs the uploader's confirmation (upload_submission)
+            "questions_changed_since_shown": content_lock.changed_since_shown(db, a.id),
+            # "open": saving material now pauses the students' uploads (services/upload_pause.py)
+            "student_uploads": upload_pause.state(a),
             "items": mat.review_status(db, a.id),
             "documents": [{"id": str(d.id), "kind": d.kind, "filename": d.filename, "approved": d.approved,
                            "version": d.version, "index_status": d.index_status}
                           for d in db.query(m.Document).filter_by(assessment_id=a.id)]}
 
 
-# Uploads run in worker threads, so reading a slow document does not block other requests. One at a time: two identical
-# uploads at once would otherwise both miss the duplicate check and one would fail.
-_upload_lock = threading.Lock()
+class TermIn(RequestBody):
+    """Both are required; null: none."""
+    academic_year: Optional[str]
+    semester: Optional[str]
+
+
+@router.patch("/assessments/{assessment_id}/term")
+def set_term(assessment_id: str, body: TermIn, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    """The owner's; it decides which course plans cover the assessment."""
+    try:
+        a = terms.set_of_assessment(db, _a(db, who, assessment_id, MANAGE), who.actor, body.academic_year, body.semester)
+    except terms.TermError as exc:
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return terms.of(a)
+
+
+# Uploads run in worker threads, so reading a slow document does not block other requests. Uploads of one kind to one
+# assessment go one at a time: two identical ones at once would otherwise both miss the duplicate check and one would
+# fail. Never wider than that: a material upload may wait here for the assessment row while an approval indexes
+# (content_lock.hold), and a student's sheet must wait for neither that nor another assessment.
+_upload_locks: WeakValueDictionary = WeakValueDictionary()  # (kind, assessment id) -> lock, gone when nobody uses it
+_upload_locks_guard = threading.Lock()  # only for the lookup, never while waiting
+
+
+@contextmanager
+def _upload_lock(kind: str, assessment_id):
+    """`kind`: "material" or "sheet", which share no duplicate check, so neither waits for the other; or "share", for
+    copying approved material to the one-sheet tool."""
+    key = (kind, _u(assessment_id))
+    with _upload_locks_guard:
+        lock = _upload_locks.setdefault(key, threading.Lock())
+    with lock:
+        yield
 
 
 @router.post("/assessments/{assessment_id}/documents", status_code=201)
 def upload_document(assessment_id: str, kind: str = Form(...), file: UploadFile = File(...),
                           db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     content = file.file.read()
-    with _upload_lock:
+    with _upload_lock("material", assessment_id):
         out = _wrap(mat.add_document, db, _a(db, who, assessment_id, MANAGE), kind, file.filename or "upload", content, who.actor)
         db.commit()
     return out
@@ -171,39 +223,58 @@ def edit_subquestion(assessment_id: str, subquestion_id: str, body: SubQuestionP
     sq = db.get(m.SubQuestion, _u(subquestion_id))
     if sq is None or sq.question.assessment_id != a.id:
         raise HTTPException(404, "Subquestion not found")
-    _wrap(mat.edit_subquestion, db, sq, text=body.text, max_marks=body.max_marks, model_answer=body.model_answer,
-          criteria=[c.model_dump() for c in body.criteria] if body.criteria is not None else None, actor=who.actor)
-    a.status = "DRAFT"
+    changed = _wrap(mat.edit_subquestion, db, sq, text=body.text, max_marks=body.max_marks, model_answer=body.model_answer,
+                    criteria=[c.model_dump() for c in body.criteria] if body.criteria is not None else None, actor=who.actor,
+                    marks_reason=body.marks_reason)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "changed": changed}  # an unchanged save keeps the approval, and students' access with it
 
 
 @router.post("/assessments/{assessment_id}/approve")
 def approve(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
-    out = _wrap(mat.approve_assessment, db, _a(db, who, assessment_id, MANAGE), who.actor)
-    db.commit()
+    """Safe to repeat. 503: the database was busy, nothing was approved."""
+    a = _a(db, who, assessment_id, MANAGE)
+    try:
+        out, ref_texts = _wrap(mat.approve_assessment, db, a, who.actor)
+        db.commit()
+    except OperationalError as exc:
+        db.rollback()
+        if not is_busy(exc):
+            raise
+        logger.warning("Approval of %s gave up waiting for the database", assessment_id)
+        raise HTTPException(503, "Another change is being saved and took too long. Nothing was approved: approve again in a "
+                                 "moment.", headers={"Retry-After": "5"}) from None
+    try:
+        with _upload_lock("share", assessment_id):
+            mat.share_approved_material(db, a.id, ref_texts)
+    except Exception:  # the approval stands: only the older one-sheet tool lacks the newest text until the next one
+        logger.exception("Approved material of %s could not be shared with the one-sheet tool", assessment_id)
     return out
 
 
 # ---------- submissions ----------
 @router.post("/assessments/{assessment_id}/submissions", status_code=201)
 def upload_submission(assessment_id: str, roll_no: str = Form(...), student_name: str = Form(""),
-                            file: UploadFile = File(...), db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+                            file: UploadFile = File(...), answers_current_questions: bool = Form(False),
+                            db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    """`answers_current_questions`: confirms that the sheet was written for the questions as they are now. Without it,
+    409 if they were changed after students had seen them."""
     content = file.file.read()
-    with _upload_lock:
+    with _upload_lock("sheet", assessment_id):
         out = _wrap(subs.upload_submission, db, _a(db, who, assessment_id, MANAGE), roll_no=roll_no, student_name=student_name,
-                    filename=file.filename or "upload", content=content, actor=who.actor, submitted_by=who.user.id)
+                    filename=file.filename or "upload", content=content, actor=who.actor, submitted_by=who.user.id,
+                    answers_current_questions=answers_current_questions)
         db.commit()
     return out
 
 
 
-def _bg_process_and_evaluate(submission_id, actor, do_eval: bool) -> None:
-    """Process a submission already claimed with claim_processing(); on an unexpected error, release the claim
-    as FAILED so faculty can retry."""
+def _bg_process_and_evaluate(submission_id, actor, do_eval: bool, mode: str = subs.ADD) -> None:
+    """Process a submission already claimed with claim_reading(), which gave `mode`; on an unexpected error, release
+    the claim as FAILED so faculty can retry."""
     try:
         with new_session() as db:
-            subs.run_claimed_processing(db, submission_id, actor=actor)
+            subs.run_claimed_processing(db, submission_id, actor=actor, mode=mode)
             db.commit()
             status = db.get(m.Submission, submission_id).status
 
@@ -233,24 +304,24 @@ def _bg_process_and_evaluate(submission_id, actor, do_eval: bool) -> None:
 def process(submission_id: str, bg: BackgroundTasks, evaluate: bool = Query(True), force: bool = Query(False),
             sync: bool = Query(False), db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     sub = _sub(db, who, submission_id, GRADE)
-    # Claim now (atomically) and commit before scheduling: a refusal (409 being evaluated / already being
-    # processed / already reviewed) reaches the client, and no background task exists for a refused request.
+    # Claim now (atomically) and commit before scheduling: a refusal (409 being evaluated / already being processed /
+    # already reviewed / waiting for approval) reaches the client, and no background task exists for a refused request.
     try:
-        claimed = _wrap(subs.claim_processing, db, sub.id, force=force)
+        mode = _wrap(subs.claim_reading, db, sub.id, force=force)
     except HTTPException:
         db.rollback()  # a claim refused after its update (a review was found) must not be committed
         raise
-    if claimed:
+    if mode:
         db.commit()
     if sync:
-        if claimed:
-            _bg_process_and_evaluate(sub.id, who.actor, evaluate)
+        if mode:
+            _bg_process_and_evaluate(sub.id, who.actor, evaluate, mode)
         db.expire_all()
         return read_models.submission_view(db, _sub(db, who, submission_id, VIEW), include_responses=False)
-    if not claimed:
+    if not mode:
         return {"status": sub.status, "skipped": True,
                 "note": "Already extracted; nothing was scheduled. Use force=true to extract the sheet again."}
-    bg.add_task(_bg_process_and_evaluate, sub.id, who.actor, evaluate)
+    bg.add_task(_bg_process_and_evaluate, sub.id, who.actor, evaluate, mode)
     return {"status": "ACCEPTED", "note": "poll GET /submissions/{id} for status"}
 
 @router.post("/submissions/{submission_id}/confirm-ocr")
@@ -282,26 +353,46 @@ def get_submission(submission_id: str, db: Session = Depends(get_db), who: Calle
     return read_models.submission_view(db, _sub(db, who, submission_id, VIEW))
 
 
-@router.get("/submissions/{submission_id}/page/{page}")
-def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
-    sub = _sub(db, who, submission_id, VIEW)
+def _stored_sheet(sub: m.Submission) -> bytes:
     try:
-        content = storage.read(sub.storage_path)
+        return photo_metadata.clean(storage.read(sub.storage_path))  # sheets from before December 2026 still have it
     except FileNotFoundError:
         raise HTTPException(404, subs.MISSING_FILE_ERROR)
     except ValueError:
         raise HTTPException(422, "Answer sheet storage path is invalid.")
-    if sub.filename.lower().endswith(".pdf"):
-        try:
-            pages = render_pdf_pages(content, scale=1.5, timeout=document_sandbox.PAGE_VIEW_TIMEOUT_SECONDS)
+
+
+@router.get("/submissions/{submission_id}/page/{page}")
+def get_page(submission_id: str, page: int, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    sub = _sub(db, who, submission_id, VIEW)
+    content = _stored_sheet(sub)
+    ext = extension(sub.filename)
+    if ext == ".docx":
+        raise HTTPException(404, "A Word document has no page pictures. Download the original instead.")
+    if page < 1 or (page > 1 and ext != ".pdf"):
+        raise HTTPException(404, "Page not found")
+    if ext == ".pdf":
+        try:  # this page only: a sheet of 30 pages is looked at page by page
+            pages = render_pdf_pages(content, scale=1.5, timeout=document_sandbox.PAGE_VIEW_TIMEOUT_SECONDS, only=(page,))
         except ValueError as exc:
             raise HTTPException(422, str(exc))
-        if not 1 <= page <= len(pages):
+        if not pages:
             raise HTTPException(404, "Page not found")
-        return Response(pages[page - 1], media_type="image/png")
-    if page != 1:
-        raise HTTPException(404, "Page not found")
-    return Response(content, media_type="image/png" if sub.filename.lower().endswith(".png") else "image/jpeg")
+        if not pages[0]:
+            raise HTTPException(422, f"Page {page} of this PDF is damaged and cannot be shown. Download the original instead.")
+        return Response(pages[0], media_type="image/png")
+    return Response(content, media_type=subs.ALLOWED.get(ext, "image/jpeg"))
+
+
+@router.get("/submissions/{submission_id}/file")
+def get_original(submission_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
+    """The answer sheet as it was uploaded, without the camera's metadata (place, time, device), always as a download: never opened as a page of this site."""
+    sub = _sub(db, who, submission_id, VIEW)
+    content = _stored_sheet(sub)
+    ext = extension(sub.filename)
+    return Response(content, media_type=subs.ALLOWED.get(ext, "application/octet-stream"),
+                    headers={"Content-Disposition": f'attachment; filename="answer-sheet-{sub.id}{ext if ext in subs.ALLOWED else ""}"',
+                             "X-Content-Type-Options": "nosniff"})
 
 
 @router.patch("/responses/{response_id}/text")
@@ -315,7 +406,8 @@ def correct_text(response_id: str, body: TextPatch, db: Session = Depends(get_db
 def review(response_id: str, body: ReviewIn, db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     rid = _response(db, who, response_id, GRADE).id
     _wrap(review_service.record_review, db, rid, reviewer=who.actor, action=body.action,
-          final_marks=body.final_marks, comment=body.comment)
+          final_marks=body.final_marks, comment=body.comment, max_marks=body.max_marks, ai_marks=body.ai_marks,
+          shown_texts=body.texts_version)
     db.commit()
     return read_models.response_view(db, db.get(m.StudentResponse, rid))
 
@@ -328,17 +420,18 @@ def publish(submission_id: str, db: Session = Depends(get_db), who: Caller = Dep
     return {"published": True}
 
 
-class UnpublishIn(BaseModel):
-    reason: str = Field(min_length=1, max_length=review_service.UNPUBLISH_REASON_MAX)
+class UnpublishIn(RequestBody):
+    reason: str = Field(min_length=1, max_length=review_service.UNPUBLISH_REASON_MAX)  # internal: the audit log
+    message: str  # the student reads it
 
 
 @router.post("/submissions/{submission_id}/unpublish")
 def unpublish(submission_id: str, body: UnpublishIn, db: Session = Depends(get_db),
               who: Caller = Depends(access.staff)):
-    """Withdraw a published result for a correction. Same permission as publishing (the owner, or a grader allowed to
-    publish). The student sees no result until it is published again; reviews and marks are kept."""
-    _wrap(review_service.unpublish_result, db, _sub(db, who, submission_id, PUBLISH).id, reviewer=who.actor,
-          reason=body.reason)
+    """Withdraw a published result for a correction. Owners only, not graders who may publish. The student gets a notice
+    with the message and sees no result until it is published again; reviews and marks are kept."""
+    _wrap(review_service.unpublish_result, db, _sub(db, who, submission_id, MANAGE).id, reviewer=who.actor,
+          reason=body.reason, message=body.message)
     db.commit()
     return {"published": False}
 
@@ -351,12 +444,12 @@ def get_dashboard(assessment_id: str, db: Session = Depends(get_db), who: Caller
 @router.get("/assessments/{assessment_id}/audit")
 def get_audit(assessment_id: str, limit: int = Query(200, le=1000), db: Session = Depends(get_db), who: Caller = Depends(access.staff)):
     rows = audit.for_assessment(db, _a(db, who, assessment_id, VIEW).id, limit)
-    return [{"at": r.created_at, "actor": r.actor, "actor_user_id": str(r.actor_user_id) if r.actor_user_id else None,
+    return [{"at": upload_pause.aware(r.created_at), "actor": r.actor, "actor_user_id": str(r.actor_user_id) if r.actor_user_id else None,
              "action": r.action, "entity": r.entity, "entity_id": r.entity_id, "payload": r.payload} for r in rows]
 
 
 # ---------- members ----------
-class MemberIn(BaseModel):
+class MemberIn(RequestBody):
     email: str = Field(min_length=3, max_length=320)
     role: str = Field(pattern="^(owner|grader)$")
     can_publish: bool = False
@@ -378,26 +471,40 @@ def _for_members(db: Session, who: Caller, assessment_id: str, action: str) -> m
 
 
 # ---------- students: roster and what they see (services/student_portal.py) ----------
-class RosterEntry(BaseModel):
+class RosterEntry(RequestBody):
     roll_no: str = Field(min_length=1, max_length=50)
     name: str = Field(default="", max_length=200)
 
 
-class RosterIn(BaseModel):
+class RosterIn(RequestBody):
     students: List[RosterEntry] = Field(min_length=1, max_length=portal.ROSTER_BATCH_LIMIT)
 
 
-class StudentAccessIn(BaseModel):
+class StudentAccessIn(RequestBody):
     instructions: Optional[str] = Field(default=None, max_length=portal.INSTRUCTIONS_LIMIT)
     questions_visible: Optional[bool] = None
     student_uploads_open: Optional[bool] = None
-    uploads_close_at: Optional[datetime] = None
+    uploads_close_at: Optional[datetime] = None  # null clears the deadline
+    hide_reason: Optional[str] = None  # needed to hide questions that students see; they read it
+
+    @field_validator("questions_visible", "student_uploads_open")
+    @classmethod
+    def _on_or_off(cls, value):  # called only for a field that was sent: null used to turn the setting off
+        if value is None:
+            raise ValueError("must be true or false")
+        return value
+
+
+class RemovalIn(RequestBody):
+    reason: str = ""  # the student reads it
 
 
 def _portal(fn, *a, **kw):
     try:
         return fn(*a, **kw)
-    except portal.StudentPortalError as exc:
+    except (content_lock.PublishedContentLockedError, replacements.ReplacementConflict) as exc:
+        raise HTTPException(409, str(exc))
+    except (portal.StudentPortalError, notices.ReasonError, instructions.InstructionsError, replacements.ReplacementError) as exc:
         raise HTTPException(422, str(exc))
     except LookupError as exc:
         raise HTTPException(404, str(exc))
@@ -419,10 +526,11 @@ def add_roster(assessment_id: str, body: RosterIn, db: Session = Depends(get_db)
 
 
 @router.delete("/assessments/{assessment_id}/students/{roll_no}")
-def remove_roster(assessment_id: str, roll_no: str, db: Session = Depends(get_db),
+def remove_roster(assessment_id: str, roll_no: str, body: Optional[RemovalIn] = None, db: Session = Depends(get_db),
                   who: Caller = Depends(access.faculty)):
+    """Owners only, with a reason the student reads. An answer sheet, its marks and its result stay."""
     a = _a(db, who, assessment_id, MANAGE)
-    _portal(portal.remove_from_roster, db, a, who.actor, roll_no)
+    _portal(portal.remove_from_roster, db, a, who.actor, roll_no, body.reason if body else None)
     db.commit()
     return {"removed": True}
 
@@ -440,6 +548,59 @@ def set_student_access(assessment_id: str, body: StudentAccessIn, db: Session = 
     out = _portal(portal.update_access, db, a, who.actor, body.model_dump(exclude_unset=True))
     db.commit()
     return out
+
+
+class InstructionCorrectionIn(RequestBody):
+    instructions: str = Field(max_length=portal.INSTRUCTIONS_LIMIT)
+    reason: str = ""  # students read it
+    # Required, so that the owner decides: may students who have answered send a new sheet, and until when? null: no.
+    replacements_until: Optional[datetime]
+
+
+@router.get("/assessments/{assessment_id}/instructions")
+def instruction_history(assessment_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """Every version of the instructions, oldest first, for the members."""
+    return instructions.history(db, _a(db, who, assessment_id, VIEW))
+
+
+@router.post("/assessments/{assessment_id}/instructions/corrections")
+def correct_instructions(assessment_id: str, body: InstructionCorrectionIn, db: Session = Depends(get_db),
+                         who: Caller = Depends(access.faculty)):
+    """Owners only: change instructions that are locked, for a reason. Every assigned student is told, with both texts."""
+    a = _a(db, who, assessment_id, MANAGE)
+    out = _portal(instructions.correct, db, a, who.actor, body.instructions, body.reason, body.replacements_until)
+    db.commit()
+    return {"versions": instructions.history(db, a), "replacements": out}
+
+
+class ReplacementIn(RequestBody):
+    reason: str = ""  # the student reads it
+    closes_at: datetime
+    requested: bool = False  # faculty ask for a new sheet, rather than allow one
+
+
+class ReplacementWithdrawalIn(RequestBody):
+    reason: str = ""
+
+
+@router.post("/assessments/{assessment_id}/students/{roll_no}/replacement", status_code=201)
+def permit_replacement(assessment_id: str, roll_no: str, body: ReplacementIn, db: Session = Depends(get_db),
+                       who: Caller = Depends(access.faculty)):
+    """Owners only: one new answer sheet for a student who already has one, until `closes_at`. The first sheet is kept."""
+    a = _a(db, who, assessment_id, MANAGE)
+    _portal(replacements.permit, db, a, who.actor, roll_no, reason=body.reason, closes_at=body.closes_at, requested=body.requested)
+    db.commit()
+    return portal.roster_view(db, a)
+
+
+@router.delete("/assessments/{assessment_id}/students/{roll_no}/replacement")
+def withdraw_replacement(assessment_id: str, roll_no: str, body: Optional[ReplacementWithdrawalIn] = None,
+                         db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """Owners only: end a permission that was not used."""
+    a = _a(db, who, assessment_id, MANAGE)
+    _portal(replacements.withdraw, db, a, who.actor, roll_no, body.reason if body else "")
+    db.commit()
+    return portal.roster_view(db, a)
 
 
 @router.get("/assessments/{assessment_id}/members")
@@ -520,11 +681,12 @@ def my_results(db: Session = Depends(get_db), who: Caller = Depends(access.stude
         if not res or not res.published:
             continue
         a = db.get(m.Assessment, s.assessment_id)
-        qs = []
+        qs, maxima = [], review_service.published_maxima(db, res)
         for r in db.query(m.StudentResponse).filter_by(submission_id=s.id):
             v = read_models.response_view(db, r)
-            qs.append({"subquestion": v["subquestion"], "question_text": v["question_text"], "final_marks": v["final_marks"],
-                       "max_marks": v["max_marks"], "comment": (v["reviews"][-1]["comment"] if v["reviews"] else ""),
+            review = review_service.latest_review(db, r.id)  # as published, even if a check now finds it outdated
+            qs.append({"subquestion": v["subquestion"], "question_text": v["question_text"], "final_marks": review.final_marks if review else None,
+                       "max_marks": maxima[r.id], "comment": (v["reviews"][-1]["comment"] if v["reviews"] else ""),
                        "criteria": [{"description": c["description"], "max_marks": c["max_marks"]} for c in v["criteria"]]})
         out.append({"assessment": a.title, "final_total": res.final_total, "max_total": res.max_total, "questions": sorted(qs, key=lambda x: x["subquestion"])})
     return out

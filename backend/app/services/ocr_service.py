@@ -19,6 +19,8 @@ from typing import List, Optional, Protocol, Sequence
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 
+from backend.app.services import page_quality
+
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +107,37 @@ def _exif_orientation(img: Image.Image) -> int:
     return value if isinstance(value, int) and value in _ORIENTATION_TRANSPOSE else 1
 
 
+def _check_size(img: Image.Image) -> None:
+    width, height = img.size
+    if width <= 0 or height <= 0:
+        raise InvalidImageError("Image has invalid zero dimensions.")
+    if width > MAX_IMAGE_DIMENSION or height > MAX_IMAGE_DIMENSION:
+        raise InvalidImageError(f"Image dimension ({width}x{height}) exceeds maximum limit ({MAX_IMAGE_DIMENSION}px).")
+    if width * height > MAX_IMAGE_PIXELS:
+        raise InvalidImageError(f"Image total pixels ({width * height}) exceed maximum limit ({MAX_IMAGE_PIXELS}).")
+
+
+def check_image(image_bytes: bytes) -> None:
+    """Raises InvalidImageError for an image that decode_image would refuse for its kind or size. Reads its header only."""
+    try:
+        with Image.open(io.BytesIO(image_bytes), formats=IMAGE_FORMATS) as img:
+            _check_size(img)
+    except InvalidImageError:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise InvalidImageError("Uploaded file is not a valid image.") from exc
+
+
+def _on_white(img: Image.Image) -> Image.Image:
+    """RGB. What is transparent becomes white paper: dropping the transparency would leave black writing on black."""
+    if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
+        img = img.convert("RGBA")
+        paper = Image.new("RGBA", img.size, "white")
+        paper.alpha_composite(img)
+        return paper.convert("RGB")
+    return img.convert("RGB")
+
+
 def decode_image(image_bytes: bytes) -> np.ndarray:
     """Decode uploaded bytes into an upright RGB ``numpy`` array (H, W, 3) safely.
 
@@ -115,18 +148,8 @@ def decode_image(image_bytes: bytes) -> np.ndarray:
         raise InvalidImageError("Uploaded image data is empty.")
     try:
         with Image.open(io.BytesIO(image_bytes), formats=IMAGE_FORMATS) as img:
-            width, height = img.size
-            if width <= 0 or height <= 0:
-                raise InvalidImageError("Image has invalid zero dimensions.")
-            if width > MAX_IMAGE_DIMENSION or height > MAX_IMAGE_DIMENSION:
-                raise InvalidImageError(
-                    f"Image dimension ({width}x{height}) exceeds maximum limit ({MAX_IMAGE_DIMENSION}px)."
-                )
-            if width * height > MAX_IMAGE_PIXELS:
-                raise InvalidImageError(
-                    f"Image total pixels ({width * height}) exceed maximum limit ({MAX_IMAGE_PIXELS})."
-                )
-            rgb = img.convert("RGB")
+            _check_size(img)
+            rgb = _on_white(img)
             transpose = _ORIENTATION_TRANSPOSE.get(_exif_orientation(img))
             return np.asarray(rgb.transpose(transpose) if transpose is not None else rgb)
     except InvalidImageError:
@@ -153,7 +176,8 @@ def preprocess_for_ocr(image: np.ndarray) -> np.ndarray:
       while preserving aspect ratio gives the detector more pixels to work
       with. Never downscales.
     - **Autocontrast** (``OCR_AUTOCONTRAST``, default on): stretches the
-      pixel value histogram (1% cutoff at each end) so faint pencil or a
+      pixel value histogram (1% cutoff at each end, less on a page with
+      only a few words: ``page_quality.stretch_cutoff``) so faint pencil or a
       washed-out phone photo gets real black/white separation. Cheap and,
       unlike a fixed threshold, self-adjusting per image.
     - **Median denoise** (``OCR_DENOISE``, default OFF): can help with
@@ -171,7 +195,9 @@ def preprocess_for_ocr(image: np.ndarray) -> np.ndarray:
     img = Image.fromarray(image)
 
     if _env_bool("OCR_AUTOCONTRAST", True):
-        img = ImageOps.autocontrast(img, cutoff=1)
+        cutoff = page_quality.stretch_cutoff(np.asarray(img.convert("L")))
+        if cutoff:
+            img = ImageOps.autocontrast(img, cutoff=cutoff)
 
     if _env_bool("OCR_DENOISE", False):
         img = img.filter(ImageFilter.MedianFilter(size=3))

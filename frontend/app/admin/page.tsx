@@ -6,15 +6,17 @@ import Link from "next/link";
 import { AppShell } from "../components/AppShell";
 import { MembersPanel } from "../components/MembersPanel";
 import { OneTimeCode } from "../components/OneTimeCode";
+import { PageTitle } from "../components/PageTitle";
+import { NoAnswer } from "../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { accounts, useAccount, type AssessmentRow, type Delivery, type Invite, type UserRow } from "../lib/session";
 
-const input = "mt-1 block rounded-md border border-slate-300 px-2 py-1.5 text-sm";
+const input = "mt-1 block rounded-md border border-slate-400 px-2 py-1.5 text-sm";
 const small = "rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50";
 
 /** Accounts, invitations and assessment members. Admins see no answer sheet or mark: they are members of nothing. */
 export default function AdminPage() {
-  const { me, loading } = useAccount();
+  const { me, loading, unreachable } = useAccount();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [assessments, setAssessments] = useState<AssessmentRow[]>([]);
@@ -49,9 +51,11 @@ export default function AdminPage() {
   }
 
   if (loading) return null;
+  if (unreachable) return <main className="p-10"><PageTitle of="Administration" /><NoAnswer /></main>;
   if (me?.role !== "admin") {
     return (
       <main className="p-10 text-sm text-slate-700">
+        <PageTitle of="Administration" />
         <p role="alert">This page is for administrators. {me ? "Your account is not one." : "Sign in first."}</p>
         <Link href="/login" className="font-medium text-indigo-600 hover:underline">Sign in</Link>
       </main>
@@ -62,7 +66,7 @@ export default function AdminPage() {
     <AppShell role="admin" title="Administration" subtitle="Accounts, invitations and who works on which assessment. Every change is in the audit log.">
       <div className="mx-auto max-w-6xl space-y-6">
         {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
-        {shown && <OneTimeCode code={shown.code} page={shown.page} label={shown.label} delivery={shown.delivery} />}
+        {shown && <OneTimeCode key={shown.code} focus code={shown.code} page={shown.page} label={shown.label} delivery={shown.delivery} />}
 
         <Card>
           <CardHeader title="Invite someone" subtitle="Nobody can register without an invitation. Students are invited for one roll number." />
@@ -97,7 +101,7 @@ export default function AdminPage() {
                 </label>
               )}
               <label className="text-xs text-slate-500">Only for this email (recommended)
-                <input aria-label="Invitation email" className={`${input} w-64`} type="email" value={form.email}
+                <input aria-label="Invitation email" className={`${input} w-64 max-w-full`} type="email" value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })} />
               </label>
               <label className="text-xs text-slate-500">Valid for (hours)
@@ -112,28 +116,31 @@ export default function AdminPage() {
         <Card>
           <CardHeader title="Invitations" />
           <CardBody>
-            <table className="w-full text-left text-sm">
-              <thead className="text-xs text-slate-500"><tr><th>For</th><th>Role</th><th>State</th><th>Expires</th><th /></tr></thead>
+            <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Invitations, can be scrolled sideways">
+            <table className="w-full min-w-lg text-left text-sm">
+              <thead className="text-xs text-slate-500"><tr><th>For</th><th>Role</th><th>State</th><th>Expires</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {invites.map((i) => (
                   <tr key={i.id}>
                     <td className="py-1.5">{i.email ?? "anyone with the code"}{i.roll_no ? ` · ${i.roll_no}` : ""}</td>
                     <td>{i.role}</td><td>{i.state}</td><td className="text-xs">{new Date(i.expires_at).toLocaleString()}</td>
                     <td className="text-right">{i.state === "open" && (
-                      <button type="button" className={small} onClick={() => run(() => accounts.revokeInvite(i.id))}>Revoke</button>)}</td>
+                      <button type="button" className={small} aria-label={`Revoke the invitation for ${i.email ?? i.roll_no ?? i.role}`} onClick={() => run(() => accounts.revokeInvite(i.id))}>Revoke</button>)}</td>
                   </tr>
                 ))}
                 {invites.length === 0 && <tr><td colSpan={5} className="py-2 text-xs text-slate-500">None yet.</td></tr>}
               </tbody>
             </table>
+            </div>
           </CardBody>
         </Card>
 
         <Card>
           <CardHeader title="Accounts" subtitle="Deactivation ends every session at once. Accounts are never deleted." />
           <CardBody>
-            <table className="w-full text-left text-sm">
-              <thead className="text-xs text-slate-500"><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th /></tr></thead>
+            <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Accounts, can be scrolled sideways">
+            <table className="w-full min-w-2xl text-left text-sm">
+              <thead className="text-xs text-slate-500"><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {users.map((u) => (
                   <tr key={u.id} data-testid={`user-${u.email}`}>
@@ -156,6 +163,7 @@ export default function AdminPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </CardBody>
         </Card>
 

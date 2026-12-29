@@ -12,13 +12,16 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 
 from backend.app import origins
 from backend.app.api.accounts import router as accounts_router
+from backend.app.api.analytics import router as analytics_router
 from backend.app.api.assessments import router as assessments_router
 from backend.app.api.evaluation import router as evaluation_router
 from backend.app.api.handwritten import router as handwritten_router
 from backend.app.api.materials import router as materials_router
+from backend.app.api.programmes import router as programmes_router
 from backend.app.api.students import router as students_router
 from backend.app.db.session import new_session
 from backend.app.http_limits import BodySizeLimitMiddleware, AuthBeforeBodyMiddleware, SecurityHeadersMiddleware
@@ -88,9 +91,15 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+# The interactive API documentation describes every route to anyone who can reach the server, so it is asked for.
+API_DOCS = os.getenv("API_DOCS", "").strip().lower() in {"1", "true", "yes", "on"}
+
 app = FastAPI(
     title="Knowledge Grounded Assessment API",
     version="1.0.0",
+    docs_url="/docs" if API_DOCS else None,
+    redoc_url="/redoc" if API_DOCS else None,
+    openapi_url="/openapi.json" if API_DOCS else None,
     lifespan=lifespan,
 )
 
@@ -99,6 +108,14 @@ app = FastAPI(
 async def validation_error(_request, exc: RequestValidationError):
     """FastAPI's default 422 without the submitted values: echoing Infinity or NaN back is itself a server error."""
     return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]}, status_code=422)
+
+
+@app.exception_handler(DataError)
+async def unstorable_value(_request, exc: DataError):
+    """PostgreSQL refused a value: too long, out of range, or with a NUL. It came with the request (request bodies refuse a
+    NUL earlier, schemas/request_body.py; this also covers addresses and forms). The transaction was rolled back."""
+    logger.warning("The database refused a value: %s", type(exc.orig).__name__)
+    return JSONResponse({"detail": "A value in this request cannot be stored. Nothing was saved."}, status_code=422)
 
 
 class UnhandledErrorMiddleware:
@@ -138,6 +155,7 @@ app.add_middleware(  # added last, so it wraps the middleware above
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-CSRF-Token"],
+    expose_headers=["Content-Disposition"],  # the name of an exported report
 )
 
 app.include_router(evaluation_router)
@@ -146,6 +164,8 @@ app.include_router(materials_router)
 app.include_router(assessments_router)
 app.include_router(accounts_router)
 app.include_router(students_router)
+app.include_router(analytics_router)
+app.include_router(programmes_router)
 
 
 @app.get("/")

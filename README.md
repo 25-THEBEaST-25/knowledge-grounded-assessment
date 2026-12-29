@@ -42,11 +42,13 @@ SNAPTIX is an AI-assisted academic assessment and learning-analytics platform. T
 1. Faculty set up an assessment from a question paper, model answers, a rubric and reference material.
 2. Students' handwritten answer sheets are scanned and uploaded.
 3. The system extracts each answer with OCR and maps it to its question. Faculty confirm the extracted text.
-4. Gemini then judges each rubric criterion against the approved material and quotes its evidence.
+4. Gemini then judges each rubric criterion against the approved material and quotes its evidence. It does this twice,
+   separately; if the two readings differ, SNAPTIX proposes no marks for that answer.
 5. A deterministic engine calculates the marks.
 6. Faculty review every answer before results are published to students.
 
-The learning-analytics part of the platform (Advanced OBE analytics) is planned for a later phase.
+The first learning-analytics part is built too: faculty keep a course plan per subject and see the attainment of each
+course outcome (CO) from published results, and of the programme outcomes (PO/PSO) by the method they choose.
 
 ## Problem statement
 
@@ -87,7 +89,7 @@ every mark explainable, traceable and faculty-approved.
 - **RAG retrieval:** approved material is embedded with Gemini and stored in Qdrant. Retrieval is filtered to
   the same assessment and question, and sources are cited as `[S1]`, `[S2]`, ... If Qdrant is unavailable,
   this is reported as `UNAVAILABLE`, never hidden.
-- **Answer-sheet processing:** PDF/PNG/JPEG upload with content validation, PaddleOCR extraction, and
+- **Answer-sheet processing:** PDF/DOCX/PNG/JPEG upload with content validation, PaddleOCR extraction, and
   question-wise mapping. OCR and mapping confidence, and page and bounding-box references, are stored per answer.
 - **Faculty OCR confirmation:** evaluation cannot start until faculty have reviewed (and, if needed, corrected)
   the extracted text.
@@ -95,6 +97,14 @@ every mark explainable, traceable and faculty-approved.
   evaluator runs and why.
 - **Gemini evaluation (text answers):** Gemini returns a status (`SATISFIED`, `PARTIAL`, `MISSING`, `INCORRECT`,
   `UNCERTAIN`) and quoted evidence for each rubric criterion. Student text is treated as untrusted data.
+- **Two readings and a consensus judge:** Gemini reads each answer twice, separately, and fixed rules compare the readings.
+  If any criterion differs there are no AI marks (never 0 and never an average): faculty see both readings side by side and
+  decide. Two readings by one model are not two independent examiners. Can be switched off (`SECOND_READING_ENABLED`).
+- **LangGraph workflow:** the evaluation of one answer is a graph with a validated state and conditional steps for missing
+  evidence, failed or differing readings and low confidence. Each run records its steps, and faculty see them. No step decides
+  or publishes. See [docs/ai-workflow.md](docs/ai-workflow.md).
+- **Drawings (off unless switched on):** Gemini looks at the pictures of the one answer and says what it sees for each
+  criterion. Such an answer always goes to a person. See [docs/multimodal-ingestion.md](docs/multimodal-ingestion.md).
 - **Deterministic rubric scoring:** Python calculates marks from the statuses and the approved rubric. Maxima
   are enforced, partial credit is applied only where the rubric allows it, and double-awarding is blocked.
 - **Confidence policy:** OCR, mapping and evaluator confidence are combined conservatively. Low confidence and
@@ -110,6 +120,13 @@ every mark explainable, traceable and faculty-approved.
 - **Failure handling:** Gemini, OCR, Qdrant and storage failures are recorded and recoverable, never faked. A failed
   AI evaluation (timeout, quota, 429/503, malformed output) gives **no marks**, cannot be accepted, and must be
   evaluated again or marked by a person before results can be published.
+- **Course plans and CO attainment:** per subject, faculty enter their course outcomes, the CO-PO/PSO matrix, the CO each
+  question assesses, and their college's attainment rule (a target and three cut-offs; SNAPTIX suggests no values). Each CO
+  then has a level from 0 to 3 with the student counts behind it, from published results only. Without a rule, a mapped
+  question or a published result the page says so instead of showing a level.
+- **PO and PSO attainment and class results:** calculated from the CO levels by one of two formulas that faculty choose (none is
+  preset), with every sum shown; for one course, and over a faculty member's own courses of a programme. Distribution of
+  results, students of a course, courses side by side, and CSV reports. See [docs/obe-attainment.md](docs/obe-attainment.md).
 - **Individual accounts:** invite-only accounts for admins, faculty and students, with database-backed sessions.
   Each assessment has owners and graders; students see only their own published results.
 
@@ -123,11 +140,9 @@ every mark explainable, traceable and faculty-approved.
 
 ### B. Planned (not implemented)
 
-- **Advanced OBE analytics:** course-outcome (CO) and programme-outcome (PO) attainment computed from published
-  results. The current CO/PO views are demo illustrations only.
-- **LangGraph orchestration:** the current orchestrator is a deterministic Python function, not LangGraph.
-- **Multimodal assessment:** evaluation of diagrams, mathematical working, code and MCQs, and sending answer
-  images to a multimodal model. These answer types are currently routed to faculty as `NOT_IMPLEMENTED`.
+- **Attainment across faculty members:** each faculty member sees only their own courses; a programme-wide view needs a role
+  that is not decided. Surveys (indirect attainment) are not covered.
+- **Evaluators for mathematical working, code and MCQs.** These answers go to faculty as `NOT_IMPLEMENTED`, without AI marks.
 - Per-user accounts and institutional single sign-on.
 - Validation on a large set of genuine handwriting, and calibrated confidence thresholds.
 
@@ -159,8 +174,8 @@ flowchart LR
 ```
 
 The backend is organised as API routers → services → SQLAlchemy models. The key services are material
-ingestion, submission processing (OCR and mapping), the orchestrator (planning), RAG, the Gemini text evaluator,
-the deterministic assessment engine, review and audit.
+ingestion, submission processing (OCR and mapping), the LangGraph evaluation workflow, RAG, the Gemini evaluators,
+the consensus judge, the deterministic assessment engine, review and audit.
 
 See **[docs/architecture.md](docs/architecture.md)** for the full architecture, with diagrams of components,
 the database, request flow and status lifecycles.
@@ -174,14 +189,15 @@ the database, request flow and status lifecycles.
 5. OCR extraction and question mapping
 6. Faculty OCR confirmation
 7. RAG-based reference retrieval
-8. Gemini evaluation (criterion evidence only)
+8. Gemini evaluation (criterion evidence only, two readings compared by rules)
 9. Rubric-based deterministic scoring
 10. Faculty review
 11. Result publishing
 12. Student result access
 
-If Gemini fails, the affected answer is given zero *proposed* marks and flagged `EVALUATOR_FAILED`. It cannot
-be published until faculty re-run the evaluation or mark it manually.
+If Gemini fails, the affected answer gets **no** AI marks and is flagged `EVALUATOR_FAILED`. It cannot be published until
+faculty re-run the evaluation or mark it manually. If the two readings differ, it gets no AI marks either
+(`READINGS_DIFFER`), and faculty mark it.
 
 See **[docs/assessment-workflow.md](docs/assessment-workflow.md)** for each step, confidence handling,
 evidence tracking and failure recovery.
@@ -207,7 +223,7 @@ cd knowledge-grounded-assessment
 
 python3 -m venv backend/.venv
 source backend/.venv/bin/activate              # Windows: backend\.venv\Scripts\activate
-pip install -r backend/requirements.txt        # includes PaddleOCR (about 1 GB)
+pip install -r backend/requirements.txt -c backend/requirements.lock        # includes PaddleOCR (about 1 GB)
 pip install -r backend/requirements-dev.txt    # pytest and httpx for tests
 
 docker compose up -d                           # PostgreSQL on 5432, Qdrant on 6333
@@ -272,7 +288,7 @@ npm run dev
 ```
 
 - API health: http://localhost:8000/health
-- API documentation: http://localhost:8000/docs
+- API documentation: http://localhost:8000/docs (only with `API_DOCS=true` in `.env`), or [docs/api.md](docs/api.md)
 - Application: http://localhost:3000. Sign in at `/login`.
 
 ### First run: the first account
@@ -327,18 +343,21 @@ on every push and pull request to `main`.
 ## Known limitations
 
 - **Not production-ready.** SNAPTIX is a prototype for academic evaluation and demonstration.
-- **Text answers only.** Only the TEXT evaluator exists. Diagram, mathematical, code and MCQ answers are routed to
-  faculty as `NOT_IMPLEMENTED`; no marks are simulated for them.
+- **Text answers, and drawings if switched on.** Mathematical, code and MCQ answers are routed to faculty as
+  `NOT_IMPLEMENTED`; no marks are simulated for them. How well the AI judges drawings has not been measured.
 - **Handwriting accuracy is unvalidated.** No genuine handwriting set has been evaluated. The demo sheet is
   synthetic printed text.
+- **Two readings, one model.** The consensus judge finds answers on which Gemini disagrees with itself. A mistake made in
+  both readings passes it, and its effect has not been measured.
 - **Provisional thresholds.** Confidence thresholds are engineering defaults, not calibrated values.
-- **No email or single sign-on.** Accounts are invite-only; invitation and reset codes are handed over by the
-  person who creates them. There is no college SSO and no multi-factor sign-in.
+- **No single sign-on.** Accounts are invite-only. The person who creates an invitation or reset code hands it over;
+  it is also emailed if a mail server is configured, which has not been tried with a real one. There is no college SSO
+  and no multi-factor sign-in.
 - **Not security-hardened for deployment.** Known risks and recommendations are in [docs/security.md](docs/security.md).
-- **No live-service tests.** Automated tests use fakes for Gemini, Qdrant and PaddleOCR.
+- **Gemini is hardly tried for real.** CI uses a scripted AI. One run by hand with a small model is described in
+  [docs/testing.md](docs/testing.md#what-passing-tests-do-not-show). Qdrant and PaddleOCR (printed text) are tried for real in GitHub Actions.
 - **In-process background jobs and local file storage.** There is no durable job queue or object storage.
-- **Demo-data dashboards.** Faculty and student dashboards, analytics and learning-gap pages use a sample
-  dataset and are labelled as such.
+- **Direct attainment only.** From assessments, for one faculty member's own courses; no surveys.
 - **Rubrics are not versioned.** A rubric already used for grading cannot be replaced.
 
 The complete list, including technical debt, is in
@@ -346,12 +365,9 @@ The complete list, including technical debt, is in
 
 ## Future scope
 
-- **Advanced OBE analytics:** CO/PO mapping and attainment from published, faculty-final results; class and
-  student learning-gap analysis on real data.
-- **LangGraph orchestration:** graph-based evaluation workflows with explicit retry and human-in-the-loop steps,
-  while keeping deterministic scoring and faculty review.
-- **Multimodal assessment:** diagram, mathematical, code and MCQ evaluators, and image-aware evaluation of answer
-  regions.
+- **PO and PSO attainment across faculty members**, once the college has decided who may see it; class and student
+  learning-gap analysis on real data.
+- **More evaluators:** mathematical, code and MCQ answers; and measuring the drawing evaluator against faculty marks.
 - Per-user authentication with institutional single sign-on.
 - Validation and threshold calibration against faculty-labelled genuine handwriting.
 - Rubric versioning, assessment-scoped audit logs, a durable job queue and object storage.
@@ -366,10 +382,10 @@ backend/
   app/services/       Business logic (ingestion, OCR, RAG, orchestrator, evaluator, engine, review, audit)
   app/db/             SQLAlchemy models and session
   alembic/            Database migrations
-  scripts/            demo_seed.py, preflight.py (startup checks)
+  scripts/            demo_seed.py, preflight.py (startup checks), check_services.py (tries the real services)
   tests/              Backend test suite
 frontend/
-  app/faculty/        Faculty portal (workflow/ is the live assessment workflow)
+  app/faculty/        Faculty portal (workflow/ is the live assessment workflow, course-plans/ the course plans)
   app/student/        Student portal (workflow/ shows live published results)
   app/lib/            API clients and the session
   app/components/     Shared UI
@@ -383,11 +399,22 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | Document | Contents |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Technical architecture and diagrams |
+| [docs/ai-workflow.md](docs/ai-workflow.md) | The LangGraph workflow: steps, conditions, state, retries, what a person decides |
+| [docs/api.md](docs/api.md) | Every API request, who may send it and its fields (generated from the code) |
+| [docs/testing.md](docs/testing.md) | How to run every test suite, and what no test covers |
+| [docs/gemini-verification.md](docs/gemini-verification.md) | What to run before calling a Gemini model verified; the default one is not |
+| [docs/obe-attainment.md](docs/obe-attainment.md) | How CO, PO and PSO attainment is calculated, with a worked example and its limits |
 | [docs/assessment-workflow.md](docs/assessment-workflow.md) | The 12-step workflow, failure handling, technical debt |
+| [docs/proposed-system.md](docs/proposed-system.md) | Proposed system: workflow, who decides what, advantages and limitations |
+| [docs/literature-survey.md](docs/literature-survey.md) | Literature survey (draft; sources to be checked by the team): related research, comparison and the gap SNAPTIX addresses |
+| [docs/existing-systems.md](docs/existing-systems.md) | Existing system analysis: how answers are marked today, comparison with SNAPTIX (draft, sources to be checked) |
+| [docs/multimodal-ingestion.md](docs/multimodal-ingestion.md) | What is read from PDF, Word and image files, the flags faculty see, and the limits |
 | [docs/handwriting-validation.md](docs/handwriting-validation.md) | Handwriting OCR and answer-mapping benchmark: dataset format, metrics, validation plan |
 | [backend/README.md](backend/README.md) | Backend setup, configuration, API, curl walkthrough, tests |
 | [frontend/README.md](frontend/README.md) | Frontend setup and route overview |
-| [docs/DEMO.md](docs/DEMO.md) | Demonstration on a separate demo database, all ten steps |
+| [docs/DEMO.md](docs/DEMO.md) | The 20-minute demonstration for faculty, from question paper to PO attainment, on a separate demo database |
+| [docs/release-checklist.md](docs/release-checklist.md) | From pull requests to `main`: review, protection, merge order, upgrade, going back |
+| [docs/review-guide.md](docs/review-guide.md) | For the independent reviewer: what to read, what to try to break, how to decide |
 | [docs/deployment.md](docs/deployment.md) | Configuration, HTTPS, moving older data, backups and restores, production checklist |
 | [docs/security.md](docs/security.md) | Security measures, accounts, remaining risks |
 | [docs/accounts-roadmap.md](docs/accounts-roadmap.md) | How individual accounts were introduced, and remaining debt |

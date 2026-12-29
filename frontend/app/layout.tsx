@@ -13,7 +13,6 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SNAPTIX — AI Academic Assessment Platform",
   description:
     "SNAPTIX evaluates handwritten answer sheets with OCR and AI, giving faculty and students explainable, rubric-aware feedback.",
 };

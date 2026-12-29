@@ -21,7 +21,7 @@ export function StepProgress({ steps }: { steps: Step[] }) {
                   ? "bg-indigo-600 text-white"
                   : step.state === "error"
                     ? "bg-rose-500 text-white"
-                    : "bg-slate-100 text-slate-400"
+                    : "bg-slate-100 text-slate-500"
             }`}
           >
             {step.state === "done" ? (
@@ -34,7 +34,7 @@ export function StepProgress({ steps }: { steps: Step[] }) {
           </div>
           <span
             className={`text-sm ${
-              step.state === "pending" ? "text-slate-400" : "text-slate-700 font-medium"
+              step.state === "pending" ? "text-slate-500" : "text-slate-700 font-medium"
             }`}
           >
             {step.label}

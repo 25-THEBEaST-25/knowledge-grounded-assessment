@@ -22,7 +22,7 @@ For the design, see [docs/architecture.md](../docs/architecture.md); for the wor
 ```bash
 python3 -m venv backend/.venv
 source backend/.venv/bin/activate          # Windows: backend\.venv\Scripts\activate
-pip install -r backend/requirements.txt
+pip install -r backend/requirements.txt -c backend/requirements.lock
 pip install -r backend/requirements-dev.txt   # adds pytest and httpx for the test suite
 ```
 
@@ -67,6 +67,7 @@ Never commit `.env`; it is ignored by `.gitignore`. Run `chmod 600 .env` so that
 | `GEMINI_MODEL` | `gemini-3.6-flash` | Generation model; override if unavailable for your project |
 | `GEMINI_TIMEOUT_MS` | `60000` | Per-request timeout |
 | `GEMINI_MAX_RETRIES` | `2` | Extra attempts for transient 429/5xx/timeout errors only; clamped to 0–5 |
+| `SECOND_READING_ENABLED` | `true` | Assessment workflow: Gemini reads each answer twice and rules compare the readings; if they differ there are no AI marks. Twice the calls. `false`: one reading |
 | `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model for RAG |
 | `DATABASE_URL` | SQLite fallback | `postgresql+psycopg://user:pass@host:5432/db` |
 | `QDRANT_URL` | unset | Unset means retrieval is reported `UNAVAILABLE` |
@@ -102,8 +103,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0007 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0016 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans, 0015 programmes, terms and the PO/PSO method, 0016 indexes
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -125,6 +126,37 @@ migration's transaction. Its downgrade refuses, changing nothing, while any of t
 `0007` adds what students see and do: `assessments.instructions`, `questions_visible`, `student_uploads_open` (both
 false for every existing assessment) and `uploads_close_at`; the roster table `assessment_students`; and
 `submissions.submitted_by_user_id` (NULL for existing rows). No existing value changes.
+`0008` adds `human_reviews.max_marks` (NULL for existing reviews): the maximum a review was given out of. No existing
+value changes. After upgrading, run `python -m backend.app.cli check-marks` (read-only) to list results whose marks do
+not fit their questions.
+
+`0009` adds the table `student_notices` and the column `assessments.shown_questions`, filled for assessments whose approved
+questions students see now. It prints how many visible assessments wait for approval: their students see the questions again
+after it. No other value changes. Downgrading drops the notices.
+
+`0010` adds `assessments.uploads_interrupted_at` (NULL) and `interrupted_by_hiding` (false). No existing value changes. It
+prints how many assessments have student uploads switched on but wait for approval. `0013` then reads from the audit log since
+when they wait and fills it in, so their students get the lost time back with the approval; no other value changes, and it
+prints how many it could not fill: their owners must check the deadline themselves. Its downgrade changes nothing.
+
+`0011` adds `submissions.task` (NULL): the questions and instructions each new sheet was uploaded for. Existing sheets stay
+NULL. Downgrading drops these records.
+
+`0012` adds the empty table `replacement_permissions`. Existing sheets are not linked to each other. Downgrading drops the
+table; which sheet replaced which is then only in the audit log.
+
+`0014` adds five empty tables for course plans (outcomes, their mappings and the attainment rule). No existing value changes.
+Downgrading drops them, with everything faculty entered in their plans.
+
+`0015` adds the empty table `programmes`, the term of plans and assessments (none for existing ones, so every plan covers what
+it covered), and a plan's programme and PO/PSO method (NULL). No existing value changes; on SQLite `course_plans` is rebuilt in
+the migration's transaction. Its downgrade refuses, changing nothing, while somebody has plans for two terms of one subject.
+
+`0016` adds indexes on the audit log and on the rubric criteria that evidence and scores refer to. No value changes.
+
+After upgrading, run `python -m backend.app.cli check-results` (read-only) too. It lists students with more than one published
+result in an assessment, which earlier versions allowed (the owner unpublishes the ones that do not count, with a reason), and
+final marks that came from accepting an evaluation that had judged nothing (a person reviews them again).
 
 ## 6. Start the backend
 
@@ -139,7 +171,7 @@ them (see the root README).
 | URL | Purpose |
 | --- | --- |
 | http://localhost:8000/health | Liveness check: `{"status": "healthy"}` |
-| http://localhost:8000/docs | Swagger UI (interactive API documentation) |
+| http://localhost:8000/docs | Swagger UI (interactive API documentation), only with `API_DOCS=true` |
 | http://localhost:8000/redoc | ReDoc |
 | http://localhost:8000/openapi.json | OpenAPI schema |
 
@@ -162,6 +194,8 @@ All Gemini calls go through `backend/app/services/evaluation_service.py` (`googl
 - Transient errors (429, 500, 502, 503, 504, timeouts) are retried up to `GEMINI_MAX_RETRIES` times (clamped to 0–5)
   with 1 s, 2 s, ... backoff. Permanent errors (bad key, malformed request, invalid model) are never retried. Once the
   provider has failed in an evaluation run, the run's remaining answers are not sent to it ("Not attempted").
+- Each answer is read twice, so an evaluation needs two calls per answer. `SECOND_READING_ENABLED=false` returns to one. See
+  [Two readings and the consensus judge](../docs/assessment-workflow.md#two-readings-and-the-consensus-judge).
 - Raw provider errors and stack traces are never returned to clients.
 - Embeddings for RAG use the same client with `EMBEDDING_MODEL`.
 
@@ -208,6 +242,9 @@ roll number linked to it at registration; nothing in the request (a roll number,
 The older `/handwritten`, `/evaluation` and `/materials` routes need an `assessment_id` of an assessment the account
 belongs to (see below).
 
+A course plan belongs to one faculty member and nobody else can open it: not the graders or other owners of the same
+assessments, not an admin (see [Course plans and analytics](#course-plans-and-analytics)).
+
 ### The first admin, and invitations
 
 ```bash
@@ -244,34 +281,67 @@ Codes are single-use, expire (72 hours by default, at most 30 days) and are stor
 | POST | `/assessments` | Create an assessment (`subject_code`, `subject_name`, `title`) |
 | GET | `/assessments` | List assessments |
 | GET | `/assessments/{id}` | Items (questions, model answers, rubrics, issues) and documents |
-| POST | `/assessments/{id}/documents` | Upload material: form fields `kind`, `file` |
-| PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria |
+| POST | `/assessments/{id}/documents` | Upload material: form fields `kind`, `file`. 409 for a question paper (or `pyq`) once the assessment is published, and for a rubric once a result is |
+| PATCH | `/assessments/{id}/subquestions/{sqid}` | Edit text, max marks, model answer or criteria. 409 for a change to [locked content](../docs/assessment-workflow.md#published-content-is-locked) of a published assessment. A marked question needs `marks_reason` to change its maximum. Returns `changed`: an unchanged save is not an edit and keeps the approval |
 | POST | `/assessments/{id}/approve` | Approve materials and index them for RAG |
-| POST | `/assessments/{id}/submissions` | Upload an answer sheet: `roll_no`, `student_name`, `file` |
+| POST | `/assessments/{id}/submissions` | Upload an answer sheet: `roll_no`, `student_name`, `file`. If the questions were changed after students had seen them (`questions_changed_since_shown` on the assessment), also `answers_current_questions=true`, else 409 |
 | POST | `/submissions/{id}/process` | OCR and question mapping (`?force=`, `?sync=`); 409 if being evaluated, already processing, or (with `force`) already reviewed |
 | POST | `/submissions/{id}/confirm-ocr` | Faculty confirms the extracted text |
 | POST | `/submissions/{id}/evaluate` | Plan, retrieve, evaluate, score (`?force=`, `?sync=`); 422 if not extracted or OCR not confirmed; 409 if already being evaluated or processed |
 | GET | `/submissions/{id}` | Full review view |
-| GET | `/submissions/{id}/page/{n}` | Answer-sheet page image |
+| GET | `/submissions/{id}/page/{n}` | Answer-sheet page image (not for Word documents) |
+| GET | `/submissions/{id}/file` | The answer sheet as it was uploaded, as a download |
 | PATCH | `/responses/{rid}/text` | Correct OCR text (resets OCR confirmation) |
-| POST | `/responses/{rid}/review` | `ACCEPT` / `MODIFY` / `REJECT` with `final_marks` and `comment` |
+| POST | `/responses/{rid}/review` | `ACCEPT` / `MODIFY` / `REJECT` with `final_marks` and `comment`; `max_marks`, `ai_marks` and `texts_version` as shown to the reviewer: 409 if they are others now |
 | POST | `/submissions/{id}/publish` | Publish a fully reviewed result (again after an unpublish: `result.republished`). A published result is locked: changes get 409 |
-| POST | `/submissions/{id}/unpublish` | `{"reason"}`: withdraw a published result for a correction (owner, or a grader allowed to publish); audited |
+| POST | `/submissions/{id}/unpublish` | `{"reason", "message"}`: withdraw a published result for a correction (owner only); the reason is audited, the student gets the message |
 | GET | `/assessments/{id}/dashboard` | Per-assessment summary |
 | GET | `/assessments/{id}/audit` | Audit trail (`?limit=`, max 1000) |
 | GET | `/students/me/results` | Student: published results only |
+| GET | `/students/me/notices` | Student: what faculty changed in their assessments, with the reason |
 | GET | `/students/me/assessments` | Student: assigned assessments (roster or a submission), upload state, own submissions in plain words |
 | GET | `/students/me/assessments/{id}` | Student: instructions, and the approved questions with maximum marks when the owner shows them; 404 if not assigned |
-| POST | `/students/me/assessments/{id}/submissions` | Student: upload their own sheet (`file`), once, while uploads are open; OCR then runs in the background |
+| POST | `/students/me/assessments/{id}/submissions` | Student: upload their own sheet (`file`), once, while uploads are open; OCR then runs in the background. `questions_version`: as returned by the assignment (empty if it showed no questions); 409 if the questions have changed since. `instructions_version`: the same for the instructions (empty if there were none) |
 | GET | `/assessments/{id}/students` | Roster: roll number, name, account?, sheet? (faculty members) |
 | POST | `/assessments/{id}/students` | `{"students": [{"roll_no", "name"?}]}`: add to the roster (owners; up to 500) |
-| DELETE | `/assessments/{id}/students/{roll_no}` | Remove from the roster; a submitted sheet stays (owners) |
-| GET / PATCH | `/assessments/{id}/student-access` | `instructions`, `questions_visible`, `student_uploads_open`, `uploads_close_at` (ISO time with zone, or null); PATCH for owners |
+| DELETE | `/assessments/{id}/students/{roll_no}` | Remove from the roster (owners). `{"reason"}` is required and the student reads it; a submitted sheet stays |
+| GET / PATCH | `/assessments/{id}/student-access` | `instructions`, `questions_visible`, `student_uploads_open`, `uploads_close_at` (ISO time with zone, or null), `hide_reason` (required to hide questions students see); PATCH for owners. 409 for new `instructions` once they are locked |
+| GET | `/assessments/{id}/instructions` | Every version of the instructions, oldest first |
+| POST | `/assessments/{id}/instructions/corrections` | Owner: `instructions`, `reason` and `replacements_until` (time or null), only once they are locked; students are told. 409 while a result is published |
+| POST / DELETE | `/assessments/{id}/students/{roll_no}/replacement` | Owner: permit one new answer sheet (`reason`, `closes_at`, `requested`), or withdraw it (`reason`). 409 while the result is published |
 | GET | `/assessments/{id}/members` | Members, roles and publishing rights (members and admins) |
 | POST | `/assessments/{id}/members` | `{"email", "role": "owner" \| "grader", "can_publish"?}`: add or change (owner: graders, including publishing; admin: anyone, but cannot grant publishing) |
 | DELETE | `/assessments/{id}/members/{user_id}` | Remove a member (owner: graders; admin: anyone) |
 
 `kind` is one of `question_paper`, `model_answer`, `rubric`, `reference`, `notes`, `lecture_notes`, `pyq`.
+
+### Course plans and analytics
+
+A faculty member has one course plan per subject and term. It covers the assessments of that subject and term which they **own
+at this moment**; being a grader is not enough. Only its owner can open a plan: everyone else gets 404 (admins and students 403).
+Every write answers with the plan (for a question: with the list of questions) as it is afterwards.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/course-plans` | The caller's plans, and the subjects they own an assessment in that have none yet |
+| POST | `/course-plans` | `{"subject_id", "academic_year"?, "semester"?}`: create. 409 if there is one already for this term |
+| GET / DELETE | `/course-plans/{id}` | Outcomes, CO-PO/PSO matrix and rule; delete with everything in it |
+| PATCH / DELETE | `/course-plans/{id}/rule` | The attainment rule: `target_percent`, `level1_percent`, `level2_percent`, `level3_percent`, all four together; DELETE clears it. There are no default values |
+| POST | `/course-plans/{id}/outcomes` | `{"code", "description"}`: add a course outcome. 409 if the code is in use, whatever its case |
+| PATCH / DELETE | `/course-plans/{id}/outcomes/{oid}` | Change it, or remove it with its mappings; its questions become unmapped |
+| POST | `/course-plans/{id}/programme-outcomes` | `{"kind": "PO" \| "PSO", "code", "description"}` |
+| PATCH / DELETE | `/course-plans/{id}/programme-outcomes/{oid}` | Change or remove it |
+| PATCH | `/course-plans/{id}/mappings` | `{"course_outcome_id", "programme_outcome_id", "strength": 1 \| 2 \| 3 \| null}`: one cell of the matrix; null empties it |
+| GET | `/course-plans/{id}/questions` | The covered assessments with their questions and the CO of each, or null |
+| PATCH | `/course-plans/{id}/questions/{sqid}` | `{"course_outcome_id"}`: map a question to one CO; null unmaps it |
+| GET | `/course-plans/{id}/attainment` | CO attainment, for the plan and per assessment, with the number of students behind each level. `status` is `calculated`, `rule_not_set`, `no_questions` or `no_data`; the last three have no figures (null, never 0) |
+| GET | `/faculty/overview` | Over the assessments the caller is a member of: how many, sheets waiting for a person, results published, their mean percentage (null if none) |
+| GET | `/students/me/progress` | Student: percentages of their own published results, per assessment and per question, oldest first |
+
+Attainment is calculated from **published results of current answer sheets** when it is asked for, and not stored. How:
+[architecture.md](../docs/architecture.md#course-outcome-attainment). The routes for terms, programmes, PO and PSO
+attainment, distributions, students and reports are listed
+[there](../docs/architecture.md#programme-outcome-attainment-distribution-and-reports).
 
 ### Standalone tools (earlier milestones, nothing stored in the database)
 
@@ -373,7 +443,7 @@ python -m pytest backend/tests/test_assessment_workflow.py -q
   assumed: a real 3-question evaluation was only about 7% faster at concurrency 3 than sequentially, because the
   Gemini API appeared to serialise concurrent requests from one key. See `pipeline_service._max_evaluation_concurrency`.
 - The standalone `/handwritten/evaluate` pipeline flags uncertain OCR evidence (`OCR_UNCERTAINTY_*`) and, when
-  `VISUAL_FALLBACK_ENABLED=true`, sends the cropped answer region to Gemini. The assessment workflow does not
-  send images to Gemini.
+  `VISUAL_FALLBACK_ENABLED=true` and `VISUAL_EVALUATION_ENABLED=true` (off by default), sends the cropped answer region to
+  Gemini. The second setting alone decides for the whole application whether pictures of answers leave the computer.
 - `/materials/*` uses the in-memory knowledge repository (`knowledge_repository.InMemoryKnowledgeRepository`),
   which is lost on restart. The assessment workflow uses PostgreSQL and Qdrant instead.

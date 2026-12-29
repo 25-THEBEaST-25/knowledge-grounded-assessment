@@ -9,29 +9,25 @@ Pipeline:
        handwritten OCR text -- a second parser is not needed)
     -> best-effort marks extraction -> structured, faculty-reviewable result
 
-This is a stateless transform, not a persistence layer. The faculty-approved
-result is stored via the existing frontend local-assessment mechanism for
-this milestone (see knowledge_repository.py for the documented future
-integration point, per B5/B6 -- there is no live database or vector store
-behind this).
+This is a stateless transform, not a persistence layer: materials_service stores
+what the assessment workflow uses, and the older /materials endpoints keep
+theirs in knowledge_repository.
 """
 
 from __future__ import annotations
 
-import io
 import logging
 import re
-import zipfile
+import threading
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from backend.app.services import document_sandbox
+from backend.app.services import document_sandbox, docx_utils, pdf_utils
 from backend.app.services.segmentation_service import segment_answers
 
 logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
-MAX_DOCX_UNPACKED_BYTES = 100 * 1024 * 1024
 SUPPORTED_EXTENSIONS = {".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg"}
 SUPPORTED_KINDS = {
     "question_paper",
@@ -67,6 +63,55 @@ class IngestionResult:
     rubric_criteria: Optional[Dict[str, List[Dict[str, Any]]]] = None
     document_type: str = "question_paper"
     sections_preview: Optional[List[str]] = None
+    problems: List[str] = field(default_factory=list)  # what could not be read
+
+
+class ExtractedText(str):
+    """The text of a document, and in `problems` what faculty must know about how it was read: every page, picture or
+    passage that is not in the text is named there."""
+    problems: Tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, text: str, problems: Sequence[str] = ()) -> "ExtractedText":
+        out = cls(text)
+        out.problems = tuple(problems)
+        return out
+
+
+_DOCX_NOTES = {
+    "HIDDEN_TEXT": "Hidden or invisible text was left out.",
+    "DELETED_TEXT": "Text deleted with tracked changes was left out.",
+    "COMMENTS": "Comments were left out.",
+    "AUTO_NUMBERS": "Automatic list numbers are not part of the text. Type question numbers by hand if any are missing.",
+    "PARTS_NOT_READ": "Equations, shapes, charts, symbols or footnotes were not read.",
+    "STRUCK_TEXT": "Crossed-out text was left out.",
+    "HEADER": "Page headers and footers were not read, and one of them holds more than a name.",
+    "TOO_MANY_PICTURES": f"Only the first {docx_utils.MAX_PICTURES} pictures were read.",
+}
+# Scanned material is read one file at a time, whatever its assessment: PaddleOCR gives no promise about parallel use.
+# Nobody waits here with a database lock: uploads and approvals read their files before they take the assessment row.
+_scan_lock = threading.Lock()
+
+
+def read_scans(images: Dict[int, Optional[bytes]], what: str) -> Tuple[Dict[int, str], List[str]]:
+    """OCR of the numbered pages or pictures ("Page"/"Picture"): their texts, and a sentence for each one without text. One
+    that fails does not stop the others. Raises OCRUnavailableError if there is no OCR engine."""
+    from backend.app.services.ocr_service import OCRUnavailableError, extract_text
+    texts, problems = {}, []
+    with _scan_lock:
+        for number, image in images.items():
+            try:
+                texts[number] = extract_text(image).text if image else None
+            except OCRUnavailableError:
+                raise
+            except Exception:  # may contain server paths: only logged
+                logger.exception("OCR failed on %s %s of a document", what.lower(), number)
+                texts[number] = None
+            if texts[number] is None:
+                problems.append(f"{what} {number} could not be read.")
+            elif not texts[number].strip():
+                problems.append(f"{what} {number} has no readable text.")
+    return {number: text or "" for number, text in texts.items()}, problems
 
 
 def _extract_txt(content: bytes) -> str:
@@ -75,23 +120,21 @@ def _extract_txt(content: bytes) -> str:
 
 def _extract_pdf(content: bytes) -> str:
     try:
-        text = document_sandbox.run("pdf-text", content, timeout=document_sandbox.TEXT_TIMEOUT_SECONDS).decode()
-        if text.strip():
-            return text
+        layers = pdf_utils.pdf_text_layers(content)
     except document_sandbox.DocumentTooComplexError as exc:
         raise UnsupportedDocumentError(str(exc)) from exc
     except Exception:
-        pass
+        layers = []
+    if any(text.strip() for text in layers):
+        return _with_scanned_pages(content, layers)
 
     # Fallback to OCR for scanned / image-only PDFs
     try:
-        from backend.app.services.ocr_service import extract_text
-        from backend.app.services.pdf_utils import render_pdf_pages
-
-        pdf_pages = render_pdf_pages(content)
-        ocr_text = "\n".join(extract_text(p).text for p in pdf_pages)
+        pages = pdf_utils.render_pdf_pages(content)
+        texts, problems = read_scans(dict(enumerate(pages, start=1)), "Page")
+        ocr_text = "\n".join(texts.values())
         if ocr_text.strip():
-            return ocr_text
+            return ExtractedText.of(ocr_text, problems)
     except document_sandbox.DocumentTooComplexError as exc:
         raise UnsupportedDocumentError(str(exc)) from exc
     except Exception as exc:
@@ -106,19 +149,42 @@ def _extract_pdf(content: bytes) -> str:
     )
 
 
+def _with_scanned_pages(content: bytes, layers: List[str]) -> ExtractedText:
+    """A PDF of which some pages have a text layer: OCR reads the others. Nothing that fails here loses the typed pages, and
+    every page without text is named."""
+    from backend.app.services.ocr_service import OCRUnavailableError
+    empty = [number for number, text in enumerate(layers, start=1) if not text.strip()]
+    wanted, problems = empty[:pdf_utils.MAX_PAGES], []
+    if len(empty) > len(wanted):
+        problems.append(f"Only the first {len(wanted)} of {len(empty)} pages without a text layer were read.")
+    texts: Dict[int, str] = {}
+    if wanted:
+        try:
+            texts, unread = read_scans(dict(zip(wanted, pdf_utils.render_pdf_pages(content, only=wanted))), "Page")
+        except (ValueError, OCRUnavailableError) as exc:
+            unread = [f"Not read, because they have no text layer: page {', '.join(map(str, wanted))}. {exc}"]
+        problems = unread + problems
+    return ExtractedText.of("\n".join(texts.get(number, text) for number, text in enumerate(layers, start=1)), problems)
+
+
 def _extract_docx(content: bytes) -> str:
+    from backend.app.services.ocr_service import OCRUnavailableError
     try:
-        with zipfile.ZipFile(io.BytesIO(content)) as archive:  # zipfile never unpacks more than the declared size
-            unpacked = sum(entry.file_size for entry in archive.infolist())
-        if unpacked > MAX_DOCX_UNPACKED_BYTES:
-            raise UnsupportedDocumentError("This DOCX file is too large when unpacked.")
-        return document_sandbox.run("docx-text", content, timeout=document_sandbox.TEXT_TIMEOUT_SECONDS).decode()
-    except UnsupportedDocumentError:
-        raise
-    except document_sandbox.DocumentTooComplexError as exc:
+        document = docx_utils.read(content)
+    except ValueError as exc:  # its messages are written for the user
         raise UnsupportedDocumentError(str(exc)) from exc
-    except Exception as exc:
-        raise UnsupportedDocumentError("Could not read this DOCX file -- it may be corrupt.") from exc
+    pictures = {part.picture: part.image for part in document.parts if part.picture}
+    problems = [_DOCX_NOTES[note] for note in document.notes]
+    texts: Dict[int, str] = {}
+    try:
+        texts, unread = read_scans(pictures, "Picture")
+        problems = unread + problems
+    except OCRUnavailableError as exc:
+        if not any(part.text.strip() for part in document.parts):
+            raise UnsupportedDocumentError(f"Could not read the pictures of this DOCX file: {exc}") from exc
+        problems.insert(0, f"The pictures ({len(pictures)}) were not read. {exc}")
+    return ExtractedText.of("\n".join(texts.get(part.picture, "") if part.picture else part.text for part in document.parts),
+                            problems)
 
 
 def _extract_image(content: bytes) -> str:
@@ -151,7 +217,7 @@ def _extension(filename: str) -> str:
     return filename[idx:].lower() if idx >= 0 else ""
 
 
-def extract_text_from_document(filename: str, content: bytes) -> str:
+def extract_text_from_document(filename: str, content: bytes) -> ExtractedText:
     if not content:
         raise UnsupportedDocumentError("Uploaded file is empty.")
     if len(content) > MAX_UPLOAD_BYTES:
@@ -163,10 +229,11 @@ def extract_text_from_document(filename: str, content: bytes) -> str:
             f"Unsupported file type '{ext or filename}'. Supported: "
             f"{', '.join(sorted(SUPPORTED_EXTENSIONS))}."
         )
-    text = extractor(content).replace("\x00", "")  # PostgreSQL text cannot contain NUL
+    extracted = extractor(content)
+    text = extracted.replace("\x00", "")  # PostgreSQL text cannot contain NUL
     if not text.strip():
         raise UnsupportedDocumentError("No extractable text was found in this document.")
-    return text
+    return ExtractedText.of(text, getattr(extracted, "problems", ()))
 
 
 _MARKS_RE = re.compile(
@@ -176,7 +243,7 @@ _MARKS_RE = re.compile(
 )
 
 _CRIT_MARKS = re.compile(
-    r"[\[\(]\s*(\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*[\]\)]|(\d+(?:\.\d+)?)\s*(?:marks?|m)\b|[-–:]\s*(\d+(?:\.\d+)?)\s*$",
+    r"[\[\(]\s*(\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*[\]\)]|(?<!\d)(\d+(?:\.\d+)?)\s*(?:marks?|m)\b|[-–:]\s*(\d+(?:\.\d+)?)\s*$",
     re.I,
 )
 
@@ -201,7 +268,7 @@ def parse_rubric_text(text: str) -> Dict[str, List[Dict[str, Any]]]:
         for line in seg.text.splitlines():
             clean = line.strip(" \t•*-–")
             partial = bool(re.search(r"(?i)\(partial credit\)", clean))
-            clean = re.sub(r"(?i)\s*\(partial credit\)", "", clean)
+            clean = re.sub(r"(?i)(?<!\s)\s*\(partial credit\)", "", clean)
             mt = _CRIT_MARKS.search(clean)
             if not mt or not clean:
                 continue
@@ -298,5 +365,6 @@ def ingest_document(filename: str, content: bytes, kind: str) -> IngestionResult
         rubric_criteria=rubric_criteria,
         document_type=kind,
         sections_preview=sections_preview,
+        problems=list(getattr(text, "problems", ())),
     )
 

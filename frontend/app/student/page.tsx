@@ -9,7 +9,9 @@ import { SessionBar } from "../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { EmptyState } from "../components/ui/EmptyState";
 import { StatTile } from "../components/ui/StatTile";
-import { wf, type MyAssessment, type StudentResult } from "../lib/workflowApi";
+import { StudentNotices } from "../components/StudentNotices";
+import { StudentProgress } from "../components/StudentProgress";
+import { wf, type MyAssessment, type StudentNotice, type StudentResult } from "../lib/workflowApi";
 import { uploadsLabel } from "../lib/studentUploads";
 import { useAccount } from "../lib/session";
 
@@ -18,11 +20,12 @@ export default function StudentDashboard() {
   const { me, loading } = useAccount();
   const [rows, setRows] = useState<StudentResult[] | null>(null);
   const [assigned, setAssigned] = useState<MyAssessment[] | null>(null);
+  const [notices, setNotices] = useState<StudentNotice[]>([]);
   const [err, setErr] = useState("");
   const load = useCallback(async () => {
     try {
-      const [results, mine] = await Promise.all([wf.myResults(), wf.myAssessments()]);
-      setRows(results); setAssigned(mine); setErr("");
+      const [results, mine, told] = await Promise.all([wf.myResults(), wf.myAssessments(), wf.myNotices()]);
+      setRows(results); setAssigned(mine); setNotices(told); setErr("");
     } catch (e) { setRows(null); setErr(e instanceof Error ? e.message : "Failed to load your dashboard."); }
   }, []);
   useEffect(() => { if (me?.role === "student") void load(); }, [load, me]);
@@ -42,6 +45,7 @@ export default function StudentDashboard() {
             <StatTile label="Published results" value={rows.length} icon={GraduationCap} tone="indigo" />
             <StatTile label="Marks across them" value={totals && totals.max ? `${totals.got}/${totals.max}` : "—"} icon={BookOpen} tone="emerald" />
           </div>
+          <StudentNotices notices={notices} />
           <Card className="mb-6">
             <CardHeader title="My assessments" subtitle="Assessments your faculty has assigned you." />
             <CardBody>
@@ -78,6 +82,7 @@ export default function StudentDashboard() {
               )}
             </CardBody>
           </Card>
+          <StudentProgress />
         </>
       )}
     </AppShell>

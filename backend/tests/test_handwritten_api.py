@@ -102,7 +102,7 @@ def test_health_endpoint():
 
 
 def test_existing_evaluation_route_preserved():
-    paths = client.get("/openapi.json").json()["paths"]
+    paths = client.app.openapi()["paths"]
     assert "/evaluation/evaluate" in paths
     body = paths["/evaluation/evaluate"]["post"]["requestBody"]["content"]["application/json"]["schema"]
     assert body["$ref"].endswith("EvaluationRequest")

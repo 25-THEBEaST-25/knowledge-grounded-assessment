@@ -2,6 +2,8 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
+from backend.app.schemas.request_body import RequestBody
+
 
 class IngestedQuestionOut(BaseModel):
     question_id: str
@@ -27,12 +29,13 @@ class MaterialIngestionResponse(BaseModel):
     document_type: str = "question_paper"
     rubric_criteria: Optional[Dict[str, List[RubricCriterionOut]]] = None
     sections_preview: Optional[List[str]] = None
+    problems: List[str] = Field(default_factory=list)  # what could not be read, one sentence each
     status: str = "extracted"
     filename: Optional[str] = None
     size_bytes: Optional[int] = None
 
 
-class MaterialApprovalRequest(BaseModel):
+class MaterialApprovalRequest(RequestBody):
     assessment_id: str
     document_type: str = Field(description='"question_paper", "model_answer", "rubric", "notes", "lecture_notes", "reference", or "pyq"')
     filename: str

@@ -63,11 +63,19 @@ Every page reads the database through the API. The prototype pages built on a sa
 | `/` | Sign in, or go to the signed-in account's portal | **Live backend** (`/auth/me`) |
 | `/faculty` | Redirects to `/faculty/workflow` | — |
 | `/faculty/workflow`, `/faculty/workflow/[id]`, `/faculty/workflow/[id]/review/[sid]` | **Live backend**: the 12-step assessment workflow |
+| `/faculty/workflow` (cards) | **Live backend** (`/faculty/overview`): assessments, answer sheets waiting for a person, published results and their average. Counted again when the page opens, when its tab is shown again and after creating an assessment; if they cannot be loaded, the rest of the page still works |
+| `/faculty/course-plans` | **Live backend**: the account's course plans, and creating one for a subject |
+| `/faculty/course-plans/[id]` | **Live backend**: one course plan: CO, PO and PSO attainment, term and programme, course outcomes, the CO of each question, the attainment rule, POs/PSOs and the matrix, distribution, students and CSV reports. Only its owner can open it |
+| `/faculty/analytics` | **Live backend**: the account's programmes and courses side by side |
 | `/faculty/evaluate` | Standalone `POST /handwritten/evaluate` tool (on an assessment you own) |
-| `/student` | **Live backend**: the student's dashboard of published results |
+| `/student` | **Live backend**: the student's dashboard: assessments, published results, and the percentage of each published result and of its questions |
 | `/student/workflow` | **Live backend**: published results only, question by question |
 | `/login`, `/register`, `/reset-password`, `/account`, `/admin` | **Live backend**: accounts and administration |
 | `/roadmap` | What is implemented vs. planned |
+
+The course plan page never fills in or suggests a value for the attainment rule, and shows a level only when the server
+calculated one: "Rule not set", "No question is mapped" and "No data yet" are different from level 0. PO and PSO attainment is
+calculated only after faculty chose a method; neither is preselected.
 
 The menu comes from the signed-in account's role: faculty, student or admin. Below the `md` breakpoint it opens as a
 drawer.
@@ -79,10 +87,12 @@ app/
   faculty/          Faculty portal pages
   student/          Student portal pages
   roadmap/          Implemented vs. planned
-  components/       AppShell, sidebar, session bar, account and admin panels, ui/ kit
+  components/       AppShell, sidebar, session bar, account and admin panels, course-plan/ cards, ui/ kit
   lib/
     session.ts      Sign-in, the session's CSRF token, /auth calls
     workflowApi.ts  Client for the live workflow API (/assessments, /submissions, /responses, /students)
+    coursePlans.ts  Client for course plans, attainment and reports (/course-plans)
+    analytics.ts    Client for programmes and the comparison of courses
     api.ts          Client for the standalone /handwritten endpoint
 ```
 

@@ -6,11 +6,13 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ClipboardList, Loader2, Plus } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
+import { FacultyOverview } from "../../components/FacultyOverview";
 import { SessionBar } from "../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../components/ui/Card";
 import { Badge, LiveBadge } from "../../components/ui/Badge";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { wf, type AssessmentRow } from "../../lib/workflowApi";
+import { useAccount } from "../../lib/session";
 
 export default function WorkflowHome() {
   const [rows, setRows] = useState<AssessmentRow[] | null>(null);
@@ -21,6 +23,8 @@ export default function WorkflowHome() {
     title: "",
   });
   const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState(0);
+  const { me } = useAccount();
 
   const load = useCallback(async () => {
     try {
@@ -57,6 +61,7 @@ export default function WorkflowHome() {
       });
 
       setForm({ subject_code: "", subject_name: "", title: "" });
+      setCreated((n) => n + 1);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create assessment");
@@ -66,7 +71,7 @@ export default function WorkflowHome() {
   }
 
   const input =
-    "w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-700 shadow-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-100 disabled:text-slate-700";
+    "w-full min-w-0 rounded-lg border border-slate-400 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-700 shadow-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-100 disabled:text-slate-700";
   const canCreate =
     !busy &&
     !!form.subject_code.trim() &&
@@ -90,6 +95,8 @@ export default function WorkflowHome() {
         </div>
       )}
 
+      {me?.role === "faculty" && <FacultyOverview changes={created} />}
+
       <Card className="mb-6">
         <CardHeader
           title="New assessment"
@@ -98,6 +105,7 @@ export default function WorkflowHome() {
 
         <CardBody>
           <form
+            aria-describedby="choice-papers"
             className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[180px_220px_minmax(240px,1fr)_auto]"
             onSubmit={(e) => {
               e.preventDefault();
@@ -156,6 +164,10 @@ export default function WorkflowHome() {
               {busy ? "Creating…" : "Create"}
             </button>
           </form>
+          <p id="choice-papers" className="mt-3 text-sm leading-6 text-slate-700">
+            Papers with a choice, such as &ldquo;answer any two&rdquo;, are not supported yet: every question counts towards
+            the total, and one a student leaves out counts as not answered.
+          </p>
         </CardBody>
       </Card>
 

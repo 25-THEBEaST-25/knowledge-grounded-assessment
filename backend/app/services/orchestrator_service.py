@@ -25,6 +25,7 @@ from backend.app.services.evaluators.base import BaseEvaluator
 from backend.app.services.evaluators.code_evaluator import CodeEvaluator
 from backend.app.services.evaluators.concept_evaluator import ConceptEvaluator
 from backend.app.services.evaluators.diagram_visual_evaluator import DiagramVisualEvaluator, is_diagram_question
+from backend.app.services.prompt_data import tries_to_instruct
 from backend.app.services.retrieval_service import retrieve_grounding_sources
 from backend.app.services.rubric_scoring_service import score_rubric_deterministically
 from backend.app.services.segmentation_service import normalize_question_id
@@ -198,6 +199,7 @@ def detect_contradictions(evaluator_outputs: Dict[str, EvaluatorOutput]) -> List
 
 # In-memory evaluation trace store for audit trail. Each trace remembers who created it and for which assessment, so
 # that GET /evaluation/trace shows it only to them (api/evaluation.py); a trace id alone grants nothing.
+MAX_TRACES = 1000
 NO_OWNER = "none"  # stored by code that names no account: shown to nobody
 _trace_store: Dict[str, EvaluationTrace] = {}
 _trace_owner: Dict[str, Tuple[str, Optional[str]]] = {}
@@ -210,6 +212,10 @@ def user_owner(user_id) -> str:
 def store_trace(trace: EvaluationTrace, owner: str = NO_OWNER, assessment_id: Optional[str] = None) -> None:
     _trace_owner[trace.trace_id] = (owner, assessment_id)
     _trace_store[trace.trace_id] = trace
+    while len(_trace_store) > MAX_TRACES:  # they hold parts of answers: the oldest go first
+        oldest = next(iter(_trace_store))
+        _trace_store.pop(oldest, None)
+        _trace_owner.pop(oldest, None)
 
 
 def get_trace(trace_id: str) -> Optional[EvaluationTrace]:
@@ -279,6 +285,9 @@ def evaluate_with_orchestrator(
         review_flags.append("no_answer_detected")
     elif len(student_answer.strip()) < 15:
         review_flags.append("short_answer")
+
+    if tries_to_instruct(student_answer):
+        review_flags.append("answer_instructs_ai")
 
     if ocr_confidence < 0.55:
         review_flags.append("low_ocr_confidence")

@@ -9,12 +9,14 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, false, true,
+    JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text,
+    UniqueConstraint, Uuid, false, true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
 
 JsonType = JSON().with_variant(JSONB(), "postgresql")
+NullableJson = JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")  # None is NULL, not 'null'
 
 
 def _now() -> datetime:
@@ -126,7 +128,26 @@ class Subject(_Row, Base):
     name: Mapped[str] = mapped_column(String(200))
 
 
-class Assessment(_Row, Base):
+def term_key(academic_year: str | None, semester: str | None) -> str:
+    """Terms compare as roll numbers do, and without regard to repeated spaces. No term is "", so that a unique constraint
+    treats it as one value (it would let any number of NULLs through)."""
+    parts = [" ".join(roll_key(part or "").split()) for part in (academic_year, semester)]
+    return "\n".join(parts) if any(parts) else ""
+
+
+class _Term:
+    """The academic year and semester as faculty entered them (0015), both NULL until they do."""
+    academic_year: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    semester: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    term_key: Mapped[str] = mapped_column(String(200), default="", server_default="")  # set from the two
+
+    @validates("academic_year", "semester")
+    def _keep_term_key(self, field, value):
+        self.term_key = term_key(**{"academic_year": self.academic_year, "semester": self.semester, field: value})
+        return value
+
+
+class Assessment(_Term, _Row, Base):
     __tablename__ = "assessments"
     subject_id: Mapped[uuid.UUID] = fk("subjects.id", ondelete="RESTRICT", index=True)
     title: Mapped[str] = mapped_column(String(300))
@@ -138,6 +159,11 @@ class Assessment(_Row, Base):
     questions_visible: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     student_uploads_open: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     uploads_close_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The questions students see now ({id, text, max_marks}), NULL if none (0009): content_lock.show_questions.
+    shown_questions: Mapped[list | None] = mapped_column(NullableJson, nullable=True)
+    # Since when open uploads do not work, and whether hidden questions are a cause (0010): services/upload_pause.py.
+    uploads_interrupted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    interrupted_by_hiding: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     subject = relationship("Subject")
 
 
@@ -150,6 +176,16 @@ class AssessmentStudent(_Row, Base):
     assessment_id: Mapped[uuid.UUID] = fk("assessments.id", index=True)
     student_id: Mapped[uuid.UUID] = fk("students.id", ondelete="RESTRICT", index=True)
     added_by: Mapped[uuid.UUID | None] = fk("users.id", ondelete="RESTRICT", nullable=True)
+
+
+class StudentNotice(_Row, Base):
+    """What a student was told about a change by faculty (0009). Only ever added: services/student_notices.py."""
+    __tablename__ = "student_notices"
+    student_id: Mapped[uuid.UUID] = fk("students.id", ondelete="RESTRICT", index=True)
+    assessment_id: Mapped[uuid.UUID] = fk("assessments.id", ondelete="RESTRICT", index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)  # as faculty wrote it, shown as plain text
+    details: Mapped[dict] = mapped_column(JsonType, default=dict)
 
 
 class Document(_Row, Base):
@@ -238,6 +274,25 @@ class Submission(_Row, Base):
     ocr_review_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # The account that uploaded the sheet (0007); NULL for older rows. NO ACTION, as in 0005: see its docstring.
     submitted_by_user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)
+    # The questions and instructions it was uploaded for (0011), never changed; NULL for older rows: instructions.task_now.
+    task: Mapped[dict | None] = mapped_column(NullableJson, nullable=True)
+
+
+class ReplacementPermission(_Row, Base):
+    """The owner's permission for one student to replace `submission_id` with one new sheet (0012). Never deleted; used once
+    `new_submission_id` is set: services/replacements.py."""
+    __tablename__ = "replacement_permissions"
+    assessment_id: Mapped[uuid.UUID] = fk("assessments.id", ondelete="RESTRICT", index=True)
+    student_id: Mapped[uuid.UUID] = fk("students.id", ondelete="RESTRICT", index=True)
+    submission_id: Mapped[uuid.UUID] = fk("submissions.id", ondelete="RESTRICT", index=True)
+    new_submission_id: Mapped[uuid.UUID | None] = fk("submissions.id", ondelete="RESTRICT", nullable=True, unique=True)
+    reason: Mapped[str] = mapped_column(Text)  # the student reads it
+    requested: Mapped[bool] = mapped_column(Boolean, default=False)  # faculty asked for the new sheet
+    closes_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    interrupted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # as on assessments
+    interrupted_by_hiding: Mapped[bool] = mapped_column(Boolean, default=False)
+    permitted_by: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)
 
 
 class StudentResponse(_Row, Base):
@@ -291,7 +346,7 @@ class EvaluationResult(_Row, Base):
 class Evidence(_Row, Base):
     __tablename__ = "evidence"
     result_id: Mapped[uuid.UUID] = fk("evaluation_results.id", index=True)
-    criterion_id: Mapped[uuid.UUID] = fk("rubric_criteria.id", ondelete="RESTRICT")
+    criterion_id: Mapped[uuid.UUID] = fk("rubric_criteria.id", ondelete="RESTRICT", index=True)
     status: Mapped[str] = mapped_column(String(20))  # SATISFIED|PARTIAL|MISSING|INCORRECT|UNCERTAIN
     evidence_text: Mapped[str] = mapped_column(Text, default="")
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
@@ -303,7 +358,7 @@ class CriterionScore(_Row, Base):
     __tablename__ = "criterion_scores"
     __table_args__ = (UniqueConstraint("response_id", "criterion_id"),)  # blocks double-awarding
     response_id: Mapped[uuid.UUID] = fk("student_responses.id", index=True)
-    criterion_id: Mapped[uuid.UUID] = fk("rubric_criteria.id", ondelete="RESTRICT")
+    criterion_id: Mapped[uuid.UUID] = fk("rubric_criteria.id", ondelete="RESTRICT", index=True)
     evidence_id: Mapped[uuid.UUID | None] = fk("evidence.id", ondelete="SET NULL", nullable=True)
     awarded: Mapped[float] = mapped_column(Float)
     max_marks: Mapped[float] = mapped_column(Float)
@@ -321,13 +376,15 @@ class HumanReview(_Row, Base):
     action: Mapped[str] = mapped_column(String(10))  # ACCEPT|MODIFY|REJECT
     ai_marks: Mapped[float | None] = mapped_column(Float, nullable=True)  # None: the AI proposed no marks
     final_marks: Mapped[float] = mapped_column(Float)
+    # The question's maximum these marks were given out of (0008). NULL for a review from before it was recorded.
+    max_marks: Mapped[float | None] = mapped_column(Float, nullable=True)
     comment: Mapped[str] = mapped_column(Text, default="")
 
 
 class AssessmentResult(_Row, Base):
     __tablename__ = "assessment_results"
     submission_id: Mapped[uuid.UUID] = fk("submissions.id", unique=True)
-    ai_total: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)  # None: an answer has no AI proposal
+    ai_total: Mapped[float | None] = mapped_column(Float, nullable=True)  # None: an answer has no AI proposal
     final_total: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_total: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String(20), default="AI_PROPOSED")  # AI_PROPOSED|UNDER_REVIEW|FINAL
@@ -337,8 +394,107 @@ class AssessmentResult(_Row, Base):
     published: Mapped[bool] = mapped_column(Boolean, default=False)  # visible to student only after faculty finalize
 
 
+PO_METHODS = ("weighted_mean", "scaled_strength")
+
+
+class Programme(_Row, Base):
+    """A degree programme as one faculty member entered it, to see their own course plans of it together (0015)."""
+    __tablename__ = "programmes"
+    __table_args__ = (UniqueConstraint("owner_user_id", "match_key"),
+                      UniqueConstraint("id", "owner_user_id"))  # so that course_plans can refer to both together
+    owner_user_id: Mapped[uuid.UUID] = fk("users.id", ondelete="RESTRICT")
+    institution: Mapped[str] = mapped_column(String(200))
+    department: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(200))
+    match_key: Mapped[str] = mapped_column(String(640))  # set from the three, compared as terms are
+
+    @validates("institution", "department", "name")
+    def _keep_match_key(self, field, value: str) -> str:
+        parts = {f: getattr(self, f) for f in ("institution", "department", "name")} | {field: value}
+        self.match_key = "\n".join(" ".join(roll_key(p or "").split()) for p in parts.values())
+        return value
+
+
+class CoursePlan(_Term, _Row, Base):
+    """One faculty member's outcomes, mappings and attainment rule for one subject in one term (0014, 0015). It belongs to a person because
+    subjects are shared by code between faculty who must not see or change each other's work. Attainment is calculated
+    from it when asked for and stored nowhere."""
+    __tablename__ = "course_plans"
+    __table_args__ = (
+        UniqueConstraint("subject_id", "owner_user_id", "term_key"),
+        ForeignKeyConstraint(["programme_id", "owner_user_id"], ["programmes.id", "programmes.owner_user_id"],
+                             ondelete="RESTRICT"),  # the owner's own programme
+        CheckConstraint("po_method IN ('weighted_mean', 'scaled_strength')", name="ck_course_plans_po_method"),
+        CheckConstraint(  # all or none, and in order; each IS NOT NULL is needed: a CHECK accepts NULL as an answer
+            "(target_percent IS NULL AND level1_percent IS NULL AND level2_percent IS NULL AND level3_percent IS NULL) OR "
+            "(target_percent IS NOT NULL AND level1_percent IS NOT NULL AND level2_percent IS NOT NULL "
+            "AND level3_percent IS NOT NULL AND target_percent > 0 AND target_percent <= 100 AND level1_percent > 0 "
+            "AND level1_percent < level2_percent AND level2_percent < level3_percent AND level3_percent <= 100)",
+            name="ck_course_plans_rule"),
+    )
+    subject_id: Mapped[uuid.UUID] = fk("subjects.id", ondelete="RESTRICT")
+    owner_user_id: Mapped[uuid.UUID] = fk("users.id", ondelete="RESTRICT", index=True)
+    # The attainment rule. All NULL until faculty enter it: SNAPTIX suggests no values.
+    target_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    level1_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    level2_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    level3_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    programme_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
+    po_method: Mapped[str | None] = mapped_column(String(30), nullable=True)  # PO_METHODS; NULL until faculty choose
+
+
+class _Coded:
+    """An outcome's code, used once in a plan. Codes compare as roll numbers do; code keeps the value as entered."""
+    code: Mapped[str] = mapped_column(String(20))
+    code_key: Mapped[str] = mapped_column(String(100))  # set from code
+
+    @validates("code")
+    def _keep_code_key(self, _field, value: str) -> str:
+        self.code_key = roll_key(value)
+        return value
+
+
+class CourseOutcome(_Coded, _Row, Base):
+    __tablename__ = "course_outcomes"
+    __table_args__ = (UniqueConstraint("plan_id", "code_key"),
+                      UniqueConstraint("id", "plan_id"))  # so that question_outcomes can refer to both together
+    plan_id: Mapped[uuid.UUID] = fk("course_plans.id")
+    description: Mapped[str] = mapped_column(Text)
+
+
+class ProgrammeOutcome(_Coded, _Row, Base):
+    __tablename__ = "programme_outcomes"
+    __table_args__ = (UniqueConstraint("plan_id", "code_key"),
+                      CheckConstraint("kind IN ('PO', 'PSO')", name="ck_programme_outcomes_kind"))
+    plan_id: Mapped[uuid.UUID] = fk("course_plans.id")
+    kind: Mapped[str] = mapped_column(String(10))  # PO | PSO
+    description: Mapped[str] = mapped_column(Text)
+
+
+class OutcomeMapping(_Row, Base):
+    """How strongly a course outcome supports a programme outcome, as entered by faculty."""
+    __tablename__ = "outcome_mappings"
+    __table_args__ = (UniqueConstraint("course_outcome_id", "programme_outcome_id"),
+                      CheckConstraint("strength IN (1, 2, 3)", name="ck_outcome_mappings_strength"))
+    course_outcome_id: Mapped[uuid.UUID] = fk("course_outcomes.id")
+    programme_outcome_id: Mapped[uuid.UUID] = fk("programme_outcomes.id", index=True)
+    strength: Mapped[int] = mapped_column(Integer)  # 1 | 2 | 3
+
+
+class QuestionOutcome(_Row, Base):
+    """The one course outcome a question assesses in a plan. It goes with its question."""
+    __tablename__ = "question_outcomes"
+    __table_args__ = (UniqueConstraint("subquestion_id", "plan_id"),
+                      ForeignKeyConstraint(["course_outcome_id", "plan_id"], ["course_outcomes.id", "course_outcomes.plan_id"],
+                                           ondelete="CASCADE"))  # an outcome of this plan, never of another
+    subquestion_id: Mapped[uuid.UUID] = fk("subquestions.id")
+    plan_id: Mapped[uuid.UUID] = fk("course_plans.id", index=True)
+    course_outcome_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+
+
 class AuditLog(_Row, Base):
     __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_logs_entity_id_created_at", "entity_id", "created_at"),)  # the history of one thing
     actor: Mapped[str] = mapped_column(String(200))  # the name at the time: a snapshot, never updated
     # The account that acted. NULL for the command line, the system, and rows from before accounts existed.
     actor_user_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete=None, nullable=True, index=True)  # NO ACTION

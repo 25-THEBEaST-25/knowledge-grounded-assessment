@@ -100,12 +100,12 @@ export default function HandwrittenEvaluation() {
             <div className="flex items-center gap-2 text-sm text-slate-700">
               <FileUp size={16} className="text-indigo-500" />
               <span className="font-medium">{image.name}</span>
-              <span className="text-xs text-slate-400">({(image.size / 1024).toFixed(0)} KB)</span>
+              <span className="text-xs text-slate-600">({(image.size / 1024).toFixed(0)} KB)</span>
             </div>
             <div className="flex items-center gap-3">
-              <label className="cursor-pointer text-xs font-medium text-indigo-600 hover:underline">
+              <label className="cursor-pointer text-xs font-medium text-indigo-700 hover:underline has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-indigo-700">
                 Replace
-                <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                <input type="file" accept="image/*" className="sr-only" onChange={(e) => {
                   // Only replace the current selection with an actual new
                   // file. If the picker was cancelled, `files` is empty --
                   // the existing image (and its results) must stay intact,
@@ -114,15 +114,15 @@ export default function HandwrittenEvaluation() {
                   if (file) setImage(file);
                 }} />
               </label>
-              <button onClick={() => setImage(null)} className="text-slate-400 hover:text-slate-600">
+              <button type="button" aria-label="Remove the answer sheet image" onClick={() => setImage(null)} className="text-slate-600 hover:text-slate-900">
                 <X size={15} />
               </button>
             </div>
           </div>
         ) : (
-          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 px-4 py-8 text-sm font-medium text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/40">
+          <label className="has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-indigo-700 flex cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 px-4 py-8 text-sm font-medium text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/40">
             <FileUp size={18} />+ Add Answer Sheet Image
-            <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+            <input type="file" accept="image/*" className="sr-only" onChange={(e) => {
                   // Only replace the current selection with an actual new
                   // file. If the picker was cancelled, `files` is empty --
                   // the existing image (and its results) must stay intact,
@@ -139,7 +139,8 @@ export default function HandwrittenEvaluation() {
               <input
                 value={q.question_id}
                 onChange={(e) => updateQuestion(i, { question_id: e.target.value })}
-                className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900 placeholder:text-slate-400"
+                aria-label={`Number of question ${i + 1}`}
+                className="w-20 rounded border border-slate-400 bg-white px-2 py-1 text-sm text-slate-900 placeholder:text-slate-500"
                 placeholder="Q1"
               />
               <input
@@ -147,14 +148,16 @@ export default function HandwrittenEvaluation() {
                 min={1}
                 value={q.max_score}
                 onChange={(e) => updateQuestion(i, { max_score: Number(e.target.value) || 1 })}
-                className="w-24 rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900 placeholder:text-slate-400"
+                aria-label={`Maximum marks of question ${i + 1}`}
+                className="w-24 rounded border border-slate-400 bg-white px-2 py-1 text-sm text-slate-900 placeholder:text-slate-500"
                 placeholder="Marks"
               />
               {questions.length > 1 && (
                 <button
                   type="button"
                   onClick={() => setQuestions((prev) => prev.filter((_, j) => j !== i))}
-                  className="ml-auto text-sm text-rose-500 hover:underline"
+                  aria-label={`Remove question ${i + 1}`}
+                  className="ml-auto text-sm text-rose-700 hover:underline"
                 >
                   Remove
                 </button>
@@ -163,14 +166,16 @@ export default function HandwrittenEvaluation() {
             <textarea
               value={q.question}
               onChange={(e) => updateQuestion(i, { question: e.target.value })}
-              className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400"
+              aria-label={`Text of question ${i + 1}`}
+              className="w-full rounded border border-slate-400 bg-white px-2 py-1.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-500"
               rows={2}
               placeholder="Question text"
             />
             <textarea
               value={q.model_answer}
               onChange={(e) => updateQuestion(i, { model_answer: e.target.value })}
-              className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-sm font-medium leading-relaxed text-slate-900 placeholder:font-normal placeholder:text-slate-400"
+              aria-label={`Model answer of question ${i + 1}`}
+              className="w-full rounded border border-slate-400 bg-white px-2 py-1.5 text-sm font-medium leading-relaxed text-slate-900 placeholder:font-normal placeholder:text-slate-500"
               rows={3}
               placeholder="Model answer"
             />
@@ -203,11 +208,11 @@ export default function HandwrittenEvaluation() {
         )}
 
         {error && (
-          <div className="flex items-start gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3">
-            <AlertTriangle size={16} className="mt-0.5 shrink-0 text-rose-500" />
+          <div role="alert" className="flex items-start gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0 text-rose-700" />
             <div className="flex-1">
               <p className="text-sm font-medium text-rose-800">{error}</p>
-              <p className="mt-0.5 text-xs text-rose-600">
+              <p className="mt-0.5 text-xs text-rose-700">
                 Your uploaded image and question details are unchanged — retrying will re-run the same evaluation,
                 no need to upload again.
               </p>
@@ -377,7 +382,7 @@ export default function HandwrittenEvaluation() {
                         {r.evaluation_trace.review_flags.length > 0 && (
                           <div>
                             <span className="font-semibold text-amber-800">Audit & Review Flags: </span>
-                            <span className="text-amber-700">{r.evaluation_trace.review_flags.join(", ")}</span>
+                            <span className="text-amber-800">{r.evaluation_trace.review_flags.join(", ")}</span>
                           </div>
                         )}
                       </div>
@@ -400,7 +405,7 @@ export default function HandwrittenEvaluation() {
             })}
           </div>
         ) : (
-          <div className="flex h-full min-h-[16rem] items-center justify-center rounded-xl border-2 border-dashed border-slate-200 text-sm text-slate-400">
+          <div className="flex h-full min-h-[16rem] items-center justify-center rounded-xl border-2 border-dashed border-slate-200 text-sm text-slate-500">
             Results will appear here
           </div>
         )}

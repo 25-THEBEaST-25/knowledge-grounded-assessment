@@ -16,3 +16,5 @@ def fresh_auth_throttle():
     """Every test client has the same address: wrong passwords or codes in one test must not limit the next one."""
     from backend.app.api import login_throttle
     login_throttle.reset()
+    from backend.app import usage_limits
+    usage_limits.reset()

@@ -8,32 +8,38 @@ import { AppShell } from "../../../components/AppShell";
 import { SessionBar } from "../../../components/SessionBar";
 import { Card, CardBody, CardHeader } from "../../../components/ui/Card";
 import { Badge } from "../../../components/ui/Badge";
-import { wf, type MyAssessment } from "../../../lib/workflowApi";
-import { uploadsLabel } from "../../../lib/studentUploads";
+import { StudentNotices } from "../../../components/StudentNotices";
+import { wf, type MyAssessment, type StudentNotice } from "../../../lib/workflowApi";
+import { pauseText, uploadsLabel } from "../../../lib/studentUploads";
 
-const ACCEPT = ".pdf,.png,.jpg,.jpeg";
+const ACCEPT = ".pdf,.docx,.png,.jpg,.jpeg";
 
 /** One assigned assessment: instructions, the questions when the owner shows them, and the student's own upload. */
 export default function StudentAssessment({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const [a, setA] = useState<MyAssessment | null>(null);
+  const [notices, setNotices] = useState<StudentNotice[]>([]);
   const [error, setError] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const lastSheet = a?.submissions[a.submissions.length - 1]?.id;
 
   const load = useCallback(async () => {
-    try { setA(await wf.myAssessment(id)); setError(""); }
+    try {
+      const [mine, told] = await Promise.all([wf.myAssessment(id), wf.myNotices()]);
+      setA(mine); setNotices(told.filter((n) => n.assessment_id === id)); setError("");
+    }
     catch (e) { setError(e instanceof Error ? e.message : "Could not load the assessment."); }
   }, [id]);
   useEffect(() => { void load(); }, [load]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!file) return;
+    if (!file || !a) return;
     setBusy(true); setError(""); setDone(false);
     try {
-      await wf.uploadMine(id, file);
+      await wf.uploadMine(id, file, a);
       setDone(true);
       setFile(null);
       await load();
@@ -56,6 +62,7 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
       {!a ? (!error && <p className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={16} className="animate-spin" /> Loading…</p>) : (
         <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
           <div className="space-y-6">
+            <StudentNotices notices={notices} withTitle={false} />
             <Card>
               <CardHeader title="Instructions" />
               <CardBody>
@@ -86,7 +93,9 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
               <CardBody>
                 {a.can_upload ? (
                   <form onSubmit={submit} className="space-y-3">
-                    <label className="block text-sm text-slate-700">PDF, PNG or JPEG. You can upload once.
+                    {a.replacement && <p className="text-sm text-slate-700" data-testid="replacement">
+                      This sheet will count <b>instead of</b> your earlier one, which is kept. If you send none, the earlier one counts.</p>}
+                    <label className="block text-sm text-slate-700">PDF, Word (.docx), PNG or JPEG. You can upload once.
                       <input aria-label="Answer sheet file" className="mt-2 block w-full text-sm" type="file" accept={ACCEPT} required
                         onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={busy} />
                     </label>
@@ -95,18 +104,19 @@ export default function StudentAssessment({ params }: { params: Promise<{ id: st
                       {busy ? <Loader2 size={15} className="animate-spin" /> : <FileUp size={15} />} {busy ? "Uploading…" : "Submit answer sheet"}
                     </button>
                   </form>
-                ) : a.submissions.length === 0 ? (
-                  <p className="text-sm text-slate-500">You cannot upload here at the moment.</p>
+                ) : a.submissions.length === 0 || a.replacement ? (
+                  <p className="text-sm text-slate-500" data-testid="no-upload">{a.uploads === "paused" || a.replacement ? pauseText(a) : "You cannot upload here at the moment."}</p>
                 ) : null}
                 {a.submissions.length > 0 && (
                   <ul className="mt-2 divide-y divide-slate-100 text-sm" data-testid="my-submissions">
                     {a.submissions.map((s) => (
                       <li key={s.id} className="py-2">
-                        <p className="font-medium text-slate-800">{s.filename}</p>
+                        <p className="break-words font-medium text-slate-800">{s.filename}</p>
                         <p className="text-xs text-slate-500">
                           {new Date(s.submitted_at).toLocaleString()} · {s.by_you ? "uploaded by you" : "uploaded by your faculty"}
                         </p>
                         <Badge variant={s.published ? "live" : "neutral"} className="mt-1">{s.status}</Badge>
+                        {a.submissions.length > 1 && s.id === lastSheet && <Badge variant="live" className="ml-2 mt-1">Current sheet</Badge>}
                         {s.published && <Link href="/student/workflow" className="ml-2 text-xs font-medium text-indigo-600 hover:underline">See your marks →</Link>}
                       </li>
                     ))}

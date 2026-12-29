@@ -46,10 +46,26 @@ function chunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([length, body, crc]);
 }
 
+/** The bytes of `script`, one bit to a pixel: white (255) or a white nobody can see is not one (254). Not in a text field of the
+ * file: SNAPTIX removes those from a student's picture before it stores it. */
+function whitePixels(script: string, width: number, height: number): Buffer {
+  const text = Buffer.from(script);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(text.length);
+  const bits = [...Buffer.concat([length, text])].flatMap((byte) => [7, 6, 5, 4, 3, 2, 1, 0].map((i) => (byte >> i) & 1));
+  expect(bits.length).toBeLessThanOrEqual(width * height);
+  const rows = Buffer.alloc((width + 1) * height, 0xff);
+  for (let y = 0; y < height; y++) rows[y * (width + 1)] = 0; // each row starts with its filter: none
+  bits.forEach((bit, i) => { rows[Math.floor(i / width) * (width + 1) + 1 + (i % width)] = 254 + bit; });
+  return rows;
+}
+
 /** A valid blank PNG telling the fake OCR engine what to "read", and how many times to fail first. */
 export function answerSheet(lines: string[], { confidence = 0.95, failures = 0 } = {}) {
-  const [width, height] = [80, 60];
-  const header = Buffer.from([0, 0, 0, width, 0, 0, 0, height, 8, 0, 0, 0, 0]); // 8-bit greyscale
+  const [width, height] = [800, 600]; // large enough not to be flagged as too small
+  const header = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0]); // 8-bit greyscale
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
   const script = JSON.stringify({ id: unique("sheet"), lines, confidence, failures });
   return {
     name: "answers.png",
@@ -57,8 +73,7 @@ export function answerSheet(lines: string[], { confidence = 0.95, failures = 0 }
     buffer: Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       chunk("IHDR", header),
-      chunk("tEXt", Buffer.from(`snaptix-e2e\0${script}`, "latin1")),
-      chunk("IDAT", deflateSync(Buffer.alloc((width + 1) * height, 0xff).map((v, i) => (i % (width + 1) ? v : 0)))),
+      chunk("IDAT", deflateSync(whitePixels(script, width, height))),
       chunk("IEND", Buffer.alloc(0)),
     ]),
   };
@@ -134,18 +149,27 @@ export async function createAssessment(request: APIRequestContext, title = uniqu
   return { id, title };
 }
 
-/** Setup through the real API, for tests whose subject starts after material approval. */
-export async function approvedAssessment(request: APIRequestContext, title?: string) {
-  const assessment = await createAssessment(request, title);
-  for (const [kind, text] of [["question_paper", QUESTION_PAPER], ["model_answer", MODEL_ANSWERS], ["rubric", RUBRIC]]) {
+/** Upload text documents by kind. Any new material withdraws the assessment's approval. */
+export async function addDocuments(request: APIRequestContext, assessmentId: string, documents: Record<string, string>) {
+  for (const [kind, text] of Object.entries(documents)) {
     await ok(
-      await request.post(`${API_URL}/assessments/${assessment.id}/documents`, {
+      await request.post(`${API_URL}/assessments/${assessmentId}/documents`, {
         headers: await csrf(request),
         multipart: { kind, file: textFile(`${kind}.txt`, text) },
       }),
     );
   }
-  await ok(await request.post(`${API_URL}/assessments/${assessment.id}/approve`, { headers: await csrf(request) }));
+}
+
+export async function approveMaterials(request: APIRequestContext, assessmentId: string) {
+  await ok(await request.post(`${API_URL}/assessments/${assessmentId}/approve`, { headers: await csrf(request) }));
+}
+
+/** Setup through the real API, for tests whose subject starts after material approval. */
+export async function approvedAssessment(request: APIRequestContext, title?: string, questionPaper = QUESTION_PAPER) {
+  const assessment = await createAssessment(request, title);
+  await addDocuments(request, assessment.id, { question_paper: questionPaper, model_answer: MODEL_ANSWERS, rubric: RUBRIC });
+  await approveMaterials(request, assessment.id);
   return assessment;
 }
 
@@ -178,7 +202,7 @@ export interface SubmissionJson {
   status: string;
   ocr_review_confirmed: boolean;
   result: { ai_total: number; final_total: number | null; published: boolean } | null;
-  responses: { id: string; student_text: string; ai_marks: number; final_marks: number | null; reviews: { action: string }[] }[];
+  responses: { id: string; student_text: string; review_reasons: string[]; ai_marks: number; final_marks: number | null; reviews: { action: string }[] }[];
 }
 
 export async function getSubmission(request: APIRequestContext, sid: string) {
