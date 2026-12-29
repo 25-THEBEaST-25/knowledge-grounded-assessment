@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, "integration/**", "safety/**", "feat/**"]  # stacked pull requests too
+    branches: [main, "integration/**", "safety/**", "feat/**", "release/**"]  # stacked pull requests too
 
 permissions:
   contents: read
