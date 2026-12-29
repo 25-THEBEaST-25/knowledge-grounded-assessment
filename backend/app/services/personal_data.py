@@ -10,7 +10,7 @@ strong reduction and no guarantee: a nickname, a misread name or another person'
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Iterable, List, Set, Tuple
+from typing import Iterable, List, Sequence, Set, Tuple
 
 NAME, ROLL_NO, EMAIL, PHONE = "name", "roll number", "e-mail address", "phone number"
 PLACEHOLDER = re.compile(r"\[(?:%s) removed\]" % "|".join((NAME, ROLL_NO, EMAIL, PHONE)), re.I)
@@ -126,8 +126,9 @@ def _labelled_name_spans(text: str, name: str) -> Iterable[Tuple[int, int]]:
             yield found.span("value")
 
 
-def without_identifiers(text: str, *, name: str = "", roll_no: str = "", keep: str = "") -> Cleaned:
-    """`name` and `roll_no`: of the student who wrote the text, if known. `keep`: the question, model answer and rubric."""
+def without_identifiers(text: str, *, name: str = "", roll_no: str = "", account: Sequence[str] = (), keep: str = "") -> Cleaned:
+    """`name` and `roll_no`: of the student who wrote the text, if known. `account`: the name and e-mail address of their account,
+    which need not be those on the roster. `keep`: the question, model answer and rubric."""
     text = text or ""
     keep_words = _words(keep)
     spans: List[Tuple[int, int, str]] = []
@@ -136,15 +137,16 @@ def without_identifiers(text: str, *, name: str = "", roll_no: str = "", keep: s
         spans.extend((start, end, kind) for start, end in found if end > start)
 
     about_addresses = "@" in keep  # a question on e-mail: only the student's own address goes
-    own = [_fold(w) for w in re.findall(r"[^\W_]{3,}", f"{name} {roll_no}")]
+    own = [_fold(w) for w in re.findall(r"[^\W_]{3,}", f"{name} {roll_no}")] + [_fold(a) for a in account if "@" in a]
     add(EMAIL, (f.span() for f in _EMAIL.finditer(text)
                 if f[0] not in keep and (not about_addresses or any(p in _fold(f[0]) for p in own))))
     add(PHONE, (f.span("value") for f in _LABELLED_PHONE.finditer(text)))
     add(PHONE, (f.span() for f in _PHONE.finditer(text) if f[0].strip() not in keep))
     add(ROLL_NO, _roll_no_spans(text, roll_no, keep))
     add(ROLL_NO, (f.span("value") for f in _LABELLED_NUMBER.finditer(text) if _fold(f["value"]) not in keep_words))
-    add(NAME, _labelled_name_spans(text, name))
-    add(NAME, _name_spans(text, name, keep_words))
+    for known in {name, *(a for a in account if "@" not in a)}:
+        add(NAME, _labelled_name_spans(text, known))
+        add(NAME, _name_spans(text, known, keep_words))
     if not spans:
         return Cleaned(text)
     out, at, removed = [], 0, []

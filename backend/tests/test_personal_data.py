@@ -18,7 +18,7 @@ from backend.tests.account_helpers import client, db_engine, fast_hashing  # noq
 from backend.tests.assessment_helpers import FakeOCR
 from backend.tests.test_ai_proposals import evaluate
 from backend.tests.test_assessment_access import world  # noqa: F401 (fixture)
-from backend.tests.test_model_answers import aid, answer, approve
+from backend.tests.test_model_answers import aid, answer, approve, sid
 from backend.tests.test_visual_workflow import Provider, drawn, ocr_of  # noqa: F401 (fixture)
 
 WHO = {"name": "Asha K. Raghavan", "roll_no": "23CS041"}
@@ -149,6 +149,79 @@ def test_neither_the_evaluation_nor_the_search_sends_the_name_or_the_number(worl
     with new_session() as db:
         kinds = [t.input_ref["identifiers_removed"] for t in db.query(m.EvaluationTask) if (t.input_ref or {}).get("identifiers_removed")]
     assert kinds == [["e-mail address", "name", "roll number"]]
+
+
+def test_nothing_around_the_answer_that_names_a_person_is_sent(world, provider):
+    """File names, titles, accounts, and the contacts in the notes: none of it is needed to judge an answer."""
+    from qdrant_client import QdrantClient
+    notes = "Student name: Zoya Quill\nzoya.q@college.edu, Mobile: 98765 43210\nThe client sends SYN and the server SYN-ACK."
+    rag_service.set_rag(rag_service.RAG(QdrantClient(":memory:"), rag_service.GeminiEmbedder(), "c"))
+    try:
+        up = world["alice"].post(f"/assessments/{aid(world)}/documents", data={"kind": "notes"},
+                                 files={"file": ("Zoya_Quill_23CS077.txt", notes.encode())})
+        assert up.status_code == 201, up.text
+        write(world, "The client sends SYN, says Ziggy Stardust, ziggy@home.test")
+        with new_session() as db:
+            sub = db.get(m.Submission, m.uuid.UUID(sid(world)))
+            sub.filename = "Raghavan_answer_sheet.png"
+            db.get(m.User, world["ids"]["sam"]).name = "Ziggy Stardust"  # the account's name is not the one on the roster
+            db.get(m.User, world["ids"]["alice"]).name = "Prof. Hathaway"
+            db.get(m.Assessment, sub.assessment_id).title = "Hathaway's quiz"
+            db.commit()
+        assert approve(world).status_code == 200
+        assert evaluate(world, force="true").status_code == 202
+    finally:
+        rag_service.set_rag(None)
+    everything = "\n".join(provider.sent)
+    assert "[S1] (" in everything and "(notes) " in everything  # the notes were found and given, by their kind
+    assert "the server SYN-ACK" in everything
+    assert not re.search(r"zoya|quill|23cs077|43210|college\.edu|ziggy|stardust|home\.test|raghavan|hathaway|alice", everything, re.I)
+
+
+def test_notes_keep_an_address_that_the_question_is_about():
+    text = "Mail goes from asha@a.test to ravi@b.test. Ask zoya@college.edu."
+    assert without_identifiers(text, keep="What does ravi@b.test receive?").text == text
+    assert "@" not in without_identifiers(text, keep="What does SMTP do?").text
+
+
+def png_parts(data: bytes) -> set:
+    kinds, at = set(), 8
+    while at < len(data):
+        size = int.from_bytes(data[at:at + 4], "big")
+        kinds.add(data[at + 4:at + 8])
+        at += size + 12
+    return kinds
+
+
+def photo() -> bytes:
+    """A made-up picture with everything a phone writes into one."""
+    exif = Image.Exif()
+    exif[0x010F], exif[0x013B] = "PhoneMaker", "Asha Raghavan"  # maker, artist
+    exif.get_ifd(0x8825).update({1: "N", 2: (1.0, 2.0, 3.0), 3: "E", 4: (4.0, 5.0, 6.0)})  # a place
+    out = io.BytesIO()
+    Image.new("RGB", (600, 800), "white").save(out, "JPEG", exif=exif, comment=b"Asha Raghavan")
+    assert b"PhoneMaker" in out.getvalue() and b"Asha" in out.getvalue()
+    return out.getvalue()
+
+
+def test_a_picture_is_sent_without_what_the_phone_wrote_into_it(drawn, monkeypatch):
+    monkeypatch.setattr("backend.tests.test_visual_workflow.sheet", photo)
+    fake = Provider()
+    drawn(fake, ocr_of(("Q1(a) SYN from client", 200, 240), ("Q1(b) It limits the data in flight", 600, 640)))
+    sent = [p.inline_data.data for c in fake.with_pictures for p in c if p.inline_data]
+    assert len(sent) == 2 and all(png_parts(data) == {b"IHDR", b"IDAT", b"IEND"} for data in sent)
+
+
+def test_the_strip_the_older_route_sends_has_no_metadata_either():
+    strip = ocr_service.crop_region(ocr_service.decode_image(photo()), [10, 10, 90, 60])
+    assert png_parts(strip) == {b"IHDR", b"IDAT", b"IEND"}
+
+
+def test_the_log_never_repeats_the_reply(provider, monkeypatch, caplog):
+    provider.models.generate_content = lambda **_: SimpleNamespace(text='{"score": 1, "confidence": 0.5, "feedback": "Asha wrote SYN"}')
+    with caplog.at_level("DEBUG"):
+        evaluation_service.evaluate_answer("Q?", "SYN", "SYN", {"max_score": 4})
+    assert "Asha wrote" not in caplog.text
 
 
 def test_an_answer_without_them_is_sent_as_it_is_and_not_flagged(world, provider):

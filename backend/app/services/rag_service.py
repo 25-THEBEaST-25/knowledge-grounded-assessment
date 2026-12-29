@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Protocol, Sequence
 
 from backend.app.db import models as m
+from backend.app.services.personal_data import without_identifiers
 
 logger = logging.getLogger(__name__)
 
@@ -184,17 +185,19 @@ def _question_chunks(sq: m.SubQuestion, *, approving: bool = False) -> List[Chun
 
 def collect_chunks(db, assessment: m.Assessment, read_text: Callable[[m.Document], str], *,
                    approving: bool = False) -> List[ChunkRecord]:
-    """Only APPROVED items become chunks. `approving`: those an approval now would approve."""
+    """Only APPROVED items become chunks. `approving`: those an approval now would approve. Contacts, and names and numbers with a
+    label, are taken out of the documents: the embedding service and the AI are given these texts."""
     out: List[ChunkRecord] = []
     for q in db.query(m.Question).filter_by(assessment_id=assessment.id):
         for sq in q.subquestions:
             out += _question_chunks(sq, approving=approving)
+    asked = "\n".join(c.text for c in out)
     for doc in db.query(m.Document).filter(
         m.Document.assessment_id == assessment.id,
         m.Document.kind.in_(["reference", "notes", "lecture_notes", "pyq"]),
         *(() if approving else (m.Document.approved.is_(True),)),
     ):
-        for c in chunk_text(read_text(doc)):
+        for c in chunk_text(without_identifiers(read_text(doc), keep=asked).text):
             out.append(ChunkRecord(c, doc.kind, GLOBAL_SCOPE, str(doc.id), doc.filename, doc.version))
     return out
 

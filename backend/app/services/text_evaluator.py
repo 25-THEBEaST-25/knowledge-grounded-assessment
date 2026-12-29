@@ -115,8 +115,8 @@ def _default_llm(prompt: Prompt) -> str:
 
 
 def context_as_data(context: Sequence[Dict]) -> str:
-    """One line for each passage, so that none can pose as another; file names are other people's words too."""
-    return "\n".join(f"[{c['ref']}] ({as_data(' '.join(str(c.get('source', '')).split()))}) {as_data(' '.join(c['text'].split()))}"
+    """One line for each passage, so that none can pose as another. With its kind and not its file name, which can name a person."""
+    return "\n".join(f"[{c['ref']}] ({as_data(' '.join(str(c.get('doc_type', '')).split()))}) {as_data(' '.join(c['text'].split()))}"
                      for c in context) or "(no retrieved context)"
 
 

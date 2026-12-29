@@ -162,10 +162,12 @@ def _check_material(_state: EvaluationState, run: Run) -> Dict:
 def _without_identifiers(run: Run) -> personal_data.Cleaned:
     """The answer without the student's name, roll number and the like. Only this leaves for the AI provider."""
     sq, student = run.sq, run.db.get(m.Student, run.sub.student_id)
+    account = run.db.get(m.User, student.user_id) if student.user_id else None
     keep = [sq.text, sq.model_answer.text if sq.model_answer else ""]
     for c in sq.rubric.criteria if sq.rubric else []:
         keep += [c.description, *(c.expected_concepts or [])]
-    return personal_data.without_identifiers(run.resp.text, name=student.name, roll_no=student.roll_no, keep="\n".join(map(str, keep)))
+    return personal_data.without_identifiers(run.resp.text, name=student.name, roll_no=student.roll_no,
+                                             account=(account.name, account.email) if account else (), keep="\n".join(map(str, keep)))
 
 
 def _pictures(run: Run) -> List[visual_evaluator.AnswerImage]:

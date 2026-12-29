@@ -376,7 +376,7 @@ Return ONLY valid JSON in this exact structure:
     response = _call_gemini(model_name, contents, rules=RULES)
 
     raw_text = response.text.strip() if response and response.text else ""
-    logger.debug("Gemini response text: %s", raw_text)
+    logger.debug("Gemini answered with %d characters.", len(raw_text))  # never the text: it can quote the student
 
     if not raw_text:
         raise GeminiUnavailableError("Gemini returned an empty response.")
