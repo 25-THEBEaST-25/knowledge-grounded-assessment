@@ -22,10 +22,31 @@ from PIL import Image
 logger = logging.getLogger(__name__)
 _ORIENTATION = 0x0112
 _EXIF = b"Exif\x00\x00"
+# This runs in the server's own process, on files anyone may have made. A photo has a few hundred blocks, a large PNG some
+# thousands; a file of millions of empty ones would take gigabytes.
+MAX_BLOCKS = 100_000
+MAX_UNPACKED_BYTES = 100 * 1024 * 1024  # of a Word file, as in docx_utils
 
 
 class _Unreadable(ValueError):
     pass
+
+
+class _Blocks:
+    """Counts the blocks of one upload, over all pictures in it."""
+
+    def __init__(self) -> None:
+        self.left = MAX_BLOCKS
+
+    def next(self) -> None:
+        self.left -= 1
+        if self.left < 0:
+            raise _Unreadable("too many blocks")
+
+    def orientation(self, exif: bytes) -> Optional[bytes]:
+        self.left -= 100  # reading EXIF is slow, and a file could repeat it
+        self.next()
+        return _orientation(exif)
 
 
 def _orientation(exif: bytes) -> Optional[bytes]:
@@ -54,9 +75,13 @@ def _jpeg_allowed(marker: int, body: bytes) -> bool:
     return not (0xE0 <= marker <= 0xEF or marker == 0xFE)  # other application blocks and comments
 
 
-def _jpeg(data: bytes) -> bytes:
+_NEXT_MARKER = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")  # not a stuffed byte, a restart or padding
+
+
+def _jpeg(data: bytes, blocks: _Blocks) -> bytes:
     out, at, rotation, size = [b"\xff\xd8"], 2, None, len(data)
     while True:
+        blocks.next()
         while at < size and data[at] == 0xFF and at + 1 < size and data[at + 1] == 0xFF:
             at += 1  # padding before a marker
         if at + 1 >= size or data[at] != 0xFF:
@@ -72,24 +97,17 @@ def _jpeg(data: bytes) -> bytes:
         if length < 2 or len(body) != length - 2:
             raise _Unreadable("cut off")
         if marker == 0xE1 and body.startswith(_EXIF) and rotation is None:
-            rotation = _orientation(body)
+            rotation = blocks.orientation(body)
         if _jpeg_allowed(marker, body):
             out.append(data[at:at + 2 + length])
         at += 2 + length
         if marker == 0xDA:  # the compressed picture follows, up to the next real marker
-            start = at
-            while True:
-                at = data.find(b"\xff", at)
-                if at < 0 or at + 1 >= size:  # a photo that was cut off: keep what there is of it
-                    out.append(data[start:])
-                    return _with_rotation(out, rotation)
-                if data[at + 1] == 0 or 0xD0 <= data[at + 1] <= 0xD7:
-                    at += 2
-                elif data[at + 1] == 0xFF:
-                    at += 1
-                else:
-                    break
-            out.append(data[start:at])
+            found = _NEXT_MARKER.search(data, at)
+            if not found:  # a photo that was cut off: keep what there is of it
+                out.append(data[at:])
+                return _with_rotation(out, rotation)
+            out.append(data[at:found.start()])
+            at = found.start()
     return _with_rotation(out, rotation)
 
 
@@ -106,14 +124,15 @@ _PNG_ALLOWED = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b
                 b"pHYs", b"acTL", b"fcTL", b"fdAT"}
 
 
-def _png(data: bytes) -> bytes:
+def _png(data: bytes, blocks: _Blocks) -> bytes:
     out, at, rotation = [], len(_PNG_START), None
     while at + 12 <= len(data):
+        blocks.next()
         length, kind = struct.unpack(">I4s", data[at:at + 8])
         if at + 12 + length > len(data):
             break
         if kind == b"eXIf":
-            rotation = _orientation(data[at + 8:at + 8 + length])
+            rotation = blocks.orientation(data[at + 8:at + 8 + length])
         elif kind in _PNG_ALLOWED:
             out.append(data[at:at + 12 + length])
         at += 12 + length
@@ -133,13 +152,14 @@ def _png(data: bytes) -> bytes:
 _WEBP_ALLOWED = {b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP"}
 
 
-def _webp(data: bytes) -> bytes:
+def _webp(data: bytes, blocks: _Blocks) -> bytes:
     out, at, rotation = [], 12, None
     while at + 8 <= len(data):
+        blocks.next()
         kind, length = data[at:at + 4], struct.unpack("<I", data[at + 4:at + 8])[0]
         end = at + 8 + length + (length & 1)
         if kind == b"EXIF":
-            rotation = _orientation(data[at + 8:at + 8 + length])
+            rotation = blocks.orientation(data[at + 8:at + 8 + length])
         elif kind in _WEBP_ALLOWED:
             out.append(bytearray(data[at:end]))
         at = end
@@ -158,23 +178,27 @@ def _webp(data: bytes) -> bytes:
 _PDF_PHOTO = re.compile(rb"\xff(?:\xe1(..)(?:Exif\x00\x00|http://ns\.adobe\.com/)|\xed(..)Photoshop 3\.0\x00)", re.S)
 
 
-def _pdf(data: bytes) -> bytes:
-    out = None
+def _overwritten(data: bytes) -> bytes:
+    out, done = None, 0
     for found in _PDF_PHOTO.finditer(data):
         length = struct.unpack(">H", found.group(1) or found.group(2))[0]
         out = out or bytearray(data)
-        start, end = found.start() + 4, min(len(data), found.start() + 2 + length)
-        out[start:end] = b"\x00" * (end - start)
+        start, end = max(done, found.start() + 4), min(len(data), found.start() + 2 + length)
+        if start < end:  # blocks that claim to overlap are overwritten once
+            out[start:end] = b"\x00" * (end - start)
+            done = end
     return bytes(out) if out else data
 
 
-def _docx(data: bytes) -> bytes:
+def _docx(data: bytes, blocks: _Blocks) -> bytes:
     with zipfile.ZipFile(io.BytesIO(data)) as old:
+        if sum(info.file_size for info in old.infolist()) > MAX_UNPACKED_BYTES:
+            raise _Unreadable("too large when unpacked")
         changed = {}
         for info in old.infolist():
             if info.filename.startswith("word/media/"):  # not the preview that comes with a template
                 picture = old.read(info)
-                cleaned = clean(picture)
+                cleaned = _picture(picture, blocks)  # a ZIP file among them is not opened: it could hold another, without end
                 if cleaned != picture:
                     changed[info.filename] = cleaned
         if not changed:
@@ -186,18 +210,29 @@ def _docx(data: bytes) -> bytes:
         return new.getvalue()
 
 
+_DAMAGED = (_Unreadable, struct.error, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError)
+
+
+def _picture(data: bytes, blocks: _Blocks) -> bytes:
+    try:
+        if data.startswith(b"\xff\xd8"):
+            return _jpeg(data, blocks)
+        if data.startswith(_PNG_START):
+            return _png(data, blocks)
+        if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            return _webp(data, blocks)
+    except _DAMAGED as exc:
+        logger.warning("Metadata of a damaged picture is overwritten in place: %s", type(exc).__name__)
+    return _overwritten(data)
+
+
 def clean(data: bytes) -> bytes:
     """The same file without the camera's metadata. A file of another kind, or a damaged one, comes back with the metadata
     that can be recognised overwritten; whether it can be read at all is checked elsewhere."""
-    try:
-        if data.startswith(b"\xff\xd8"):
-            return _jpeg(data)
-        if data.startswith(_PNG_START):
-            return _png(data)
-        if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-            return _webp(data)
-        if data.startswith(b"PK\x03\x04"):
-            return _docx(data)
-    except (_Unreadable, struct.error, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError) as exc:
-        logger.warning("Metadata of a damaged file is overwritten in place: %s", type(exc).__name__)
-    return _pdf(data)
+    if data.startswith(b"PK\x03\x04"):
+        try:
+            return _docx(data, _Blocks())
+        except _DAMAGED as exc:
+            logger.warning("Metadata in a damaged Word file is overwritten in place: %s", type(exc).__name__)
+            return _overwritten(data)
+    return _picture(data, _Blocks())

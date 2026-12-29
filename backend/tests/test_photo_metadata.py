@@ -2,6 +2,8 @@
 All pictures are generated here and the "place" in them is made up."""
 import io
 import struct
+import time
+import tracemalloc
 import uuid
 import zipfile
 
@@ -130,6 +132,51 @@ def test_photos_inside_a_word_file():
         assert z.read("word/document.xml") == b"<text/>"
         for name in z.namelist()[1:]:
             assert SECRET not in z.read(name)
+
+
+def zipped(name: str, content: bytes, stored: bytes = b"") -> bytes:
+    buf = io.BytesIO(stored)
+    with zipfile.ZipFile(buf, "a", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(name, content)
+    return buf.getvalue()
+
+
+def cost(data: bytes) -> tuple:
+    """The cleaned file, the most memory that took (MB) and the seconds."""
+    tracemalloc.start()
+    started = time.process_time()
+    try:
+        return photo_metadata.clean(data), tracemalloc.get_traced_memory()[1] / 2**20, time.process_time() - started
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_small_word_file_cannot_unpack_to_gigabytes():
+    """A "picture" that is a ZIP file passed the size check of the upload, which sees only the outer file, and was unpacked too."""
+    inner = zipped("word/media/image1.png", b"\x89PNG\r\n\x1a\n" + bytes(150 * 2**20))
+    for data in (zipped("word/media/image1.png", inner),
+                 zipped("word/media/image1.png", b"\x89PNG\r\n\x1a\n" + bytes(150 * 2**20))):
+        assert len(data) < 200_000
+        out, memory, _ = cost(data)
+        assert out == data and memory < 5
+
+
+SLOW = {
+    "empty JPEG blocks": b"\xff\xd8" + b"\xff\xdb\x00\x02" * 2**20,
+    "empty PNG blocks": b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sI", 0, b"IDAT", 0) * 2**19,
+    "empty WebP blocks": b"RIFF\x00\x00\x00\x00WEBP" + b"VP8 \x00\x00\x00\x00" * 2**19,
+    "a picture of stuffed bytes": b"\xff\xd8\xff\xda\x00\x02" + b"\xff\x00" * 2**21,
+    "a picture of padding": b"\xff\xd8\xff\xda\x00\x02" + b"\xff" * 2**22,
+    "blocks that claim to overlap": b"%PDF-1.7" + b"\xff\xe1\xff\xffExif\x00\x00" * 2**19,
+    "EXIF again and again": b"\xff\xd8" + (b"\xff\xe1\x00\x10Exif\x00\x00II*\x00\x08\x00\x00\x00") * 2**18,
+}
+
+
+@pytest.mark.parametrize("name", SLOW)  # not the bytes: pytest would print them
+def test_a_file_made_to_be_slow_is_not(name):
+    data = SLOW[name]
+    out, memory, seconds = cost(data)
+    assert len(out) <= len(data) and memory < 40 and seconds < 5
 
 
 def test_an_uploaded_photo_is_stored_and_downloaded_without_it(world):
