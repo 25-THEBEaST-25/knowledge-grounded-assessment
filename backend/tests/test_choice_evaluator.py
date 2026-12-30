@@ -64,6 +64,30 @@ def test_a_question_that_asks_for_more_is_left_to_a_person(question, key, criter
     assert verdict.right is None and not verdict.is_choice and says in verdict.reason
 
 
+LETTERS = "Which language was Unix rewritten in?\n(a) C\n(b) Java\n(c) Python\n(d) B"
+NUMBERS = "Solve it.\n(a) 1\n(b) -1\n(c) 0.5\n(d) 5"
+POWERS = "How many?\n(a) 102\n(b) 10^2\n(c) 12"
+
+
+@pytest.mark.parametrize("question, text, letter", [
+    # "C" is the words of option a and the letter of option c: nobody can tell which was meant.
+    (LETTERS, "C", None), (LETTERS, "Ans: B", None), (LETTERS, "(c)", "c"), (LETTERS, "c) Python", "c"), (LETTERS, "(a) C", "a"), (LETTERS, "a", "a"),
+    (LETTERS, "Java", "b"), (LETTERS, "c) C", None),
+    # A sign or a point is part of the number.
+    (NUMBERS, "a -1", None), (NUMBERS, "a)-1", None), (NUMBERS, "a) -1", None), (NUMBERS, "b -1", "b"), (NUMBERS, "b)-1", "b"), (NUMBERS, "-1", "b"),
+    (NUMBERS, "a - 1", None), (NUMBERS, "\u22121", "b"), (NUMBERS, ".5", "c"), (NUMBERS, "c) .5", "c"), (NUMBERS, "5.", "d"), (NUMBERS, "d. 5", "d"),
+    # A power is not two more digits.
+    (POWERS, "10\u00b2", "b"), (POWERS, "102", "a"), (POWERS, "a) 10\u00b2", None)])
+def test_an_option_that_could_be_another_one_is_left_to_a_person(question, text, letter):
+    assert chosen(text, options(question)) == letter
+
+
+def test_a_right_answer_is_not_called_wrong_because_two_options_look_alike():
+    assert judge(LETTERS, "(c) Python", "C", ONE).right is None
+    assert judge(LETTERS, "C", "(a)", ONE) == judge(LETTERS, "C", "(c)", ONE)  # the model answer itself is unclear
+    assert judge(NUMBERS, "(c) 0.5", ".5", ONE).right is True
+
+
 def test_a_long_text_does_not_keep_the_server_busy():
     for text in ("(a) x " * 30_000, "a" * 200_000, " " * 200_000, "(" * 200_000, "answer is " * 20_000):
         judge(text, text, text, ONE)

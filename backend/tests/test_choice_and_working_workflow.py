@@ -81,7 +81,7 @@ def test_a_choice_is_compared_by_fixed_rules_and_the_ai_is_not_asked(paper):
     assert wrong["plan"]["type"] == "MCQ"  # although its question says "calculate"
     assert steps(right) == ["load_answer", "check_material", "plan_evaluation", "compare_option", "store_proposal", "assess_confidence",
                             "offer_as_candidate", "record_outcome"]
-    assert right["provenance"]["model"] == "fixed rules" and right["provenance"]["prompt_version"] == "choice-rules-v1"
+    assert right["provenance"]["model"] == "fixed rules" and right["provenance"]["prompt_version"] == "choice-rules-v2"
     assert not any("opens a connection" in call or "in seconds" in call for call in paper.calls)
 
 

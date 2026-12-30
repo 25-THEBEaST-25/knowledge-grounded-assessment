@@ -245,7 +245,7 @@ timestamps and error.
 - **Choice questions** come first, whatever else the question says. If its options run a, b, c ... without a gap, the model answer is exactly
   one of them ("b", "(b) TCP", "TCP"), the rubric has one criterion and nobody asks for a reason, `choice_evaluator` compares the
   options by fixed rules: `SATISFIED` or `INCORRECT`, without the AI. An answer that is not clearly one option ("a or b", "b) UDP" where b
-  is TCP) gets no marks and the reason `OPTION_UNCLEAR`.
+  is TCP, "C" where option a is the language C) gets no marks and the reason `OPTION_UNCLEAR`.
 - **MATH and CODE** are read by the text evaluator with rules of their own if `WORKING_EVALUATION_ENABLED` is on (off by default). Every such
   answer is flagged `JUDGED_FROM_WORKING`.
 - **Sums** such as "10 + 5 = 16" are calculated again by `arithmetic` in every answer. One that differs is shown to faculty (`SUM_DIFFERS`)

@@ -9,14 +9,17 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Dict, Optional, Sequence
 
-VERSION = "choice-rules-v1"  # stored with every result; raise it when the same texts could get another verdict
+VERSION = "choice-rules-v2"  # stored with every result; raise it when the same texts could get another verdict
 
 MAX_QUESTION, MAX_ANSWER = 5000, 300  # characters; a longer text is no choice question, or no option
 _LETTER = r"[(\[]?\s*([A-Ha-h])\s*[).\]:]"
 _LINE = re.compile(rf"^[^\S\n]*{_LETTER}[^\S\n]*(\S.*)$", re.M)
 _IN_ROW = re.compile(rf"(?:^|(?<=\s)){_LETTER}\s*(\S.*?)(?=\s+[(\[]?\s*[A-Ha-h]\s*[).\]:]\s*\S|$)", re.M)
 _LABEL = re.compile(r"^(?:(?:the\s+)?(?:correct\s+|right\s+)?(?:ans(?:wer)?|option|choice)\b\s*(?:is\b|[:.=\-–—])?\s*)+", re.I)
-_CHOSEN = re.compile(r"^[(\[]?\s*([a-h])\s*(?:[)\].:,\-–—]+\s*|\s+|$)(.*)$", re.S)
+# What may stand between the letter and the words. A point or a dash right before a digit belongs to the number: ".5", "-1".
+_CHOSEN = re.compile(r"^[(\[]?\s*([a-h])\s*(?:(?:[)\]:,]|[.\-](?!\s*\d)|\.(?=\s+\d))+\s*|\s+|$)(.*)$", re.S)
+_SIGNS = str.maketrans({"−": "-", "–": "-", "—": "-", **{sup: f"^{n}" for n, sup in enumerate("⁰¹²³⁴⁵⁶⁷⁸⁹")}})
+_POINT = re.compile(r"(?<![\d.])\.(?=\d)")
 _ASKS_FOR_MORE = re.compile(r"\b(?:why|because|expla(?:in\w*|nations?)|justif\w+|reasons?|describe\w*|working|steps?|show how|"
                             r"all that apply|one or more|more than one|select all)\b", re.I)
 
@@ -36,7 +39,9 @@ class Verdict:
 
 
 def _plain(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", text or "").casefold().split()).strip(" .,;:")
+    """To compare two texts: without what makes no difference, but a sign, a decimal point and a power do. ".5" is "0.5"."""
+    text = unicodedata.normalize("NFKC", (text or "").translate(_SIGNS)).casefold()
+    return _POINT.sub("0.", " ".join(text.split())).strip(" .,;:")
 
 
 def options(question: str) -> Dict[str, str]:
@@ -54,20 +59,17 @@ def options(question: str) -> Dict[str, str]:
 
 
 def chosen(text: str, given: Dict[str, str]) -> Optional[str]:
-    """The one option a text names: "b", "(b)", "Ans: B", "b) TCP" or "TCP". None if there is anything else in it, or if the letter
-    and the words are of two options."""
+    """The one option a text names: "b", "(b)", "Ans: B", "b) TCP" or "TCP". None if there is anything else in it, if the letter
+    and the words are of two options, or if it can be read as either: "C" where option a is the language C."""
     text = " ".join((text or "").split())
     if len(text) > MAX_ANSWER:
         return None
     plain = _plain(_LABEL.sub("", text))
-    by_text = [letter for letter, words in given.items() if words == plain]
-    if by_text:
-        return by_text[0]
+    named = {letter for letter, words in given.items() if words == plain}
     found = _CHOSEN.match(plain)
-    if not found or found[1] not in given:
-        return None
-    rest = _plain(found[2])
-    return found[1] if not rest or rest == given[found[1]] else None
+    if found and found[1] in given and _plain(found[2]) in ("", given[found[1]]):
+        named.add(found[1])
+    return named.pop() if len(named) == 1 else None
 
 
 def judge(question: str, model_answer: str, answer: str, criteria: Sequence[Dict]) -> Verdict:
