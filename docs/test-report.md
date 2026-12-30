@@ -11,21 +11,21 @@ What was tested, on which commit, with which result, and what no test covers. Ho
 
 ## Results
 
-Commit (the last one with code; its number is entered when all checks have ended) on 30 December 2026. Later commits on the branch change only documents.
+Commit `e4c631d80170b88f46cf75a93ea88cff68f8fda0` on 30 December 2026. Later commits on the branch change only documents.
 
 | Suite | Passed | Failed | Skipped | Where |
 | --- | --- | --- | --- | --- |
-| Backend on SQLite | pending | 0 | pending | GitHub Actions, and the development computer |
-| Backend, PostgreSQL 16 cases | pending | 0 | pending | GitHub Actions |
+| Backend on SQLite | 2,722 | 0 | 1,259 | GitHub Actions, and the development computer |
+| Backend, PostgreSQL 16 cases | 1,217 (47 + 1,170) | 0 | 3 | GitHub Actions |
 | Migrations on PostgreSQL 16: up, down, up, `alembic check` | all | 0 | 0 | GitHub Actions |
-| Browser (Chromium, production build) | pending | 0 | 0 | GitHub Actions, and the development computer |
-| Real Qdrant 1.20.4 | pending | 0 | 0 | GitHub Actions |
-| Real PaddleOCR 3.7.0, printed text | pending | 0 | pending | GitHub Actions |
-| Real ClamAV 1.4.7 | pending | 0 | 0 | GitHub Actions |
+| Browser (Chromium, production build) | 136 | 0 | 0 | GitHub Actions, and the development computer |
+| Real Qdrant 1.20.4 | 6 | 0 | 0 | GitHub Actions |
+| Real PaddleOCR 3.7.0, printed text | 8 | 0 | 2 | GitHub Actions |
+| Real ClamAV 1.4.7 | 1 | 0 | 0 | GitHub Actions |
 | TypeScript, ESLint, `next build` | no error | – | – | GitHub Actions |
 | Known vulnerabilities (`pip-audit`, `npm audit`) | none open but one, below | – | – | GitHub Actions |
 
-Runs: pending.
+Runs: CI 52730815349, Real services 52730815292, Known vulnerabilities 52730815232.
 
 Skipped on SQLite are the cases for PostgreSQL and for real services. The next rows of the table run them. In the suites above the AI is scripted: they show
 what SNAPTIX does with a reply, not how well Gemini judges.
@@ -39,6 +39,7 @@ search index (in memory) and SQLite were real, the names and printed answers mad
 | --- | --- |
 | With `gemini-3.5-flash-lite` | Passed. 7 of 7 proposals equal the guide. For 2 answers the model was overloaded (503), and SNAPTIX proposed nothing. One answer is not on its sheet, so the AI was not asked |
 | Without the AI | Passed. A person enters the marks; choice questions are compared by rules. All attainment figures are the same |
+| A new copy of this commit, installed from nothing with the lock files, without the AI | Passed, all 11 steps |
 | A recorded rehearsal, opened again without a key for the AI | Sign-in, results, original sheets, attainment and reports were there |
 
 The marks, proposals and times are in [gemini-verification.md](gemini-verification.md). The **default model has not passed**: it judged two answers as the guide does and was overloaded for two.

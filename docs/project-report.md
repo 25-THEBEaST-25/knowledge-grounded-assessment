@@ -48,7 +48,26 @@ outcome-based education.
 
 ## 2. Problem, objectives and scope
 
-The [problem statement](../README.md#problem-statement) and the [objectives](../README.md#objectives) are in the README.
+### Problem statement
+
+Marking handwritten answer sheets by hand is slow, and marks can vary between examiners and over a long session. Students often receive a total with little
+explanation of where marks were lost. Fully automatic marking by an AI is not an acceptable replacement: OCR on handwriting is imperfect, language models can be
+inconsistent or manipulated, and the responsibility for marks must stay with faculty. The gap is a system that automates the repetitive parts and keeps every mark explained,
+traceable and approved by a person.
+
+### Objectives
+
+| | Objective | Reached? |
+| --- | --- | --- |
+| 1 | Reduce the effort of evaluating handwritten descriptive answers | **Not measured.** The workflow exists; nobody has compared the time |
+| 2 | Judge by material that faculty approved, not by the model's general knowledge | Built and tested. The AI is given only approved criteria and passages; whether it uses other knowledge cannot be seen |
+| 3 | Marks by fixed rules from a rubric: the AI supplies evidence, never marks | Reached |
+| 4 | Every mark leads back to the answer, the evidence, the sources and the reviewer's decision | Reached |
+| 5 | Faculty stay in control: they confirm the text, review and publish | Reached |
+| 6 | Fail honestly: no made-up text, sources or marks when a service is not available | Reached, and seen with an overloaded model |
+| 7 | Added during the project: attainment of course and programme outcomes from the same marks | Reached for direct attainment of one's own courses |
+
+### Scope
 
 | In scope | Out of scope |
 | --- | --- |
