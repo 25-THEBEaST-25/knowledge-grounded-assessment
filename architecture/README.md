@@ -10,7 +10,8 @@ explains it.
 | `system-architecture.svg` | The same without loss at any size |
 
 **Reading it.** Yellow with a thick border: a page where a person must decide (numbered). Grey: other browser pages. White:
-FastAPI routers and services. Purple: AI (Gemini, and PaddleOCR on the server). Blue: stores.
+FastAPI routers and services. Purple: AI (Gemini, and PaddleOCR on the server). Blue: stores. In brackets: `visual_evaluator` takes the
+place of `text_evaluator` for drawings, if it is switched on.
 
 ## Export again
 

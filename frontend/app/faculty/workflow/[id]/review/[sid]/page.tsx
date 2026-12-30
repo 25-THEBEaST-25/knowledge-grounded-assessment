@@ -32,6 +32,10 @@ const failureReason = (r: ResponseView) =>
   r.plan?.status === "FAILED"
     ? r.plan.tasks.find((t) => t.status === "FAILED" && t.error)?.error ?? "The AI evaluation failed."
     : null;
+// "Blocked: ANSWER_NOT_FOUND, ...": something needed was missing, so the AI was never asked (orchestrator._plan_evaluation).
+const BLOCKED = "Blocked: ";
+const inWords = (failure: string) =>
+  failure.startsWith(BLOCKED) ? `${failure.slice(BLOCKED.length).split(", ").map(reasonLabel).join(". ")}.` : failure;
 
 const RUNNING: Record<string, string> = {
   PROCESSING: "The answer sheet is being processed. This page updates when it finishes.",
@@ -192,6 +196,7 @@ function ResponsePanel({
 
   const canAccept = hasProposal(r) && !r.model_answer_empty && r.ai_outdated.length === 0;
   const failed = failureReason(r);
+  const notAsked = !!failed?.startsWith(BLOCKED);
 
   async function send(action: string) {
     if (action !== "ACCEPT" && !marks.trim()) {
@@ -426,7 +431,7 @@ function ResponsePanel({
                 </p>
               ) : (
                 <p className="text-base font-semibold text-slate-950" data-testid="no-ai-marks">
-                  No AI marks{failed ? ": the AI evaluation failed" : r.review_reasons.includes("OPTION_UNCLEAR") ? ": the chosen option could not be read with certainty" : r.no_evaluator ? ": there is no AI evaluator for this type of answer" : r.readings_differ.length > 0 ? ": the two AI readings differ" : " yet"} (out of {r.max_marks})
+                  No AI marks{notAsked ? ": the AI was not asked" : failed ? ": the AI evaluation failed" : r.review_reasons.includes("OPTION_UNCLEAR") ? ": the chosen option could not be read with certainty" : r.no_evaluator ? ": there is no AI evaluator for this type of answer" : r.readings_differ.length > 0 ? ": the two AI readings differ" : " yet"} (out of {r.max_marks})
                 </p>
               )}
               {r.ai_marks_before_limit !== null && (
@@ -469,7 +474,7 @@ function ResponsePanel({
               )}
               {failed && (
                 <p data-testid="ai-failure-reason" className="mt-1 text-sm leading-6 text-rose-900">
-                  {failed} Evaluate again, or decide the marks yourself with Modify or Reject and a comment.
+                  {inWords(failed)} {notAsked ? "Correct that and evaluate again" : "Evaluate again"}, or decide the marks yourself with Modify or Reject and a comment.
                 </p>
               )}
               {r.reviewed && (
@@ -536,7 +541,7 @@ function ResponsePanel({
                   {r.plan.tasks
                     .map(
                       (task) =>
-                        `${task.evaluator}: ${task.status}${task.error ? ` (${task.error})` : ""
+                        `${task.evaluator}: ${task.status}${task.error ? ` (${inWords(task.error)})` : ""
                         }`,
                     )
                     .join(", ")}
@@ -623,6 +628,8 @@ function ResponsePanel({
                   ? "These AI marks cannot be accepted: they were made before the change above."
                   : r.no_evaluator
                   ? "There are no AI marks to accept: decide the marks yourself with Modify or Reject and a comment."
+                  : notAsked
+                  ? "There are no AI marks to accept: the AI was not asked. That is never 0 marks."
                   : failed
                   ? "There are no AI marks to accept: the AI evaluation failed. A failure is never 0 marks."
                   : "There are no AI marks to accept until this answer\u2019s current text has been evaluated."}
@@ -656,7 +663,7 @@ function ResponsePanel({
                       <b>{h.status}</b>{h.current ? " (current)" : " (superseded)"} · {new Date(h.at).toLocaleString()}
                       {h.model && <> · {h.model}</>}{h.prompt_version && <> · {h.prompt_version}</>}
                       {h.readings_differ.length > 0 && <> · readings differed on {h.readings_differ.join(", ")}: no AI marks</>}
-                      {h.errors.map((e, i) => <p key={i} className="text-rose-800">{e}</p>)}
+                      {h.errors.map((e, i) => <p key={i} className="text-rose-800">{inWords(e)}</p>)}
                       {h.workflow && (
                         <details className="mt-1">
                           <summary className="cursor-pointer font-semibold">Steps of this run ({h.workflow.steps.length})</summary>

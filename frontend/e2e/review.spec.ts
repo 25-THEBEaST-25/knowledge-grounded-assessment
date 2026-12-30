@@ -107,6 +107,19 @@ test("a Gemini failure is visible, gives no AI marks, cannot be accepted, and ca
   await expect(page.getByRole("row").filter({ hasText: "6/6" })).toBeVisible();
 });
 
+test("an answer that is not on the sheet is not called a failure of the AI, which was never asked", async ({ page, request }) => {
+  const { id } = await approvedAssessment(request);
+  const sid = await extractedSubmission(request, id, unique("R"), answerSheet([GOOD_ANSWERS[0]]));
+  await page.goto(reviewUrl(id, sid));
+  await confirmButton(page).click();
+  await expect(alerts(page)).toContainText("1 answer(s) could not be evaluated automatically (Q1b)");
+  await tab(page, "Q1b").click();
+  await expect(page.getByTestId("no-ai-marks")).toHaveText("No AI marks: the AI was not asked (out of 2)");
+  await expect(page.getByTestId("ai-failure-reason")).toContainText("No answer was found on the sheet for this question.");
+  await expect(page.getByText(/ANSWER_NOT_FOUND|AI evaluation failed/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Accept AI marks" })).toBeDisabled();
+});
+
 test("a run that ends without evaluating anything is reported, not waited for (stubbed start)", async ({ page, request }) => {
   const { id } = await approvedAssessment(request);
   const sid = await extractedSubmission(request, id, unique("R"));

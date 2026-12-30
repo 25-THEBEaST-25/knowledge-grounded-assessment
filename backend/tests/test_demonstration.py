@@ -57,7 +57,29 @@ def test_the_demonstration_gives_the_figures_of_the_guide(world, tmp_path, ok):
         ok(alice.post(f"/assessments/{a}/documents", data={"kind": kind}, files={"file": (name, text.encode())}))
     assert ok(alice.post(f"/assessments/{a}/approve"))["rag"]["status"] == "INDEXED"
 
-    for roll_no, marks in demo_seed.FINAL_MARKS.items():
+    w = {"alice": alice}
+
+    def figures(method):
+        ok(change(w, "method", {"method": method}))
+        cos = {o["code"]: f"{o['reached']} of {o['students']} students, level {o['level']}"
+               for o in ok(alice.get(f"/course-plans/{w['plan']}/attainment"))["outcomes"]}
+        return {**cos, **{o["code"]: f"{o['value']:g}" for o in ok(alice.get(f"/course-plans/{w['plan']}/programme-attainment"))["outcomes"]}}
+
+    def course_plan():
+        plan = w["plan"] = new_plan(alice, "DEMO-CN")["id"]
+        questions = {q["question"]: q["id"] for of in ok(alice.get(f"/course-plans/{plan}/questions"))["assessments"] for q in of["questions"]}
+        cos = [add_outcome(alice, plan, "CO1"), add_outcome(alice, plan, "CO2")]
+        ok(map_question(alice, plan, questions["Q1a"], cos[0])), ok(map_question(alice, plan, questions["Q1b"], cos[1]))
+        set_rule(w, 50, 40, 60, 80)
+        po, pso = add_outcome(alice, plan, "PO1", "PO"), add_outcome(alice, plan, "PSO1", "PSO")
+        for co, outcome, value in ((cos[0], po, 3), (cos[1], po, 1), (cos[1], pso, 2)):
+            ok(strength(alice, plan, co, outcome, value))
+
+    course_plan()
+    # As the guide says: the four sheets that are prepared, and last the one that is handed in during the presentation.
+    for roll_no, marks in [*list(demo_seed.FINAL_MARKS.items())[1:], ("23CS001", demo_seed.FINAL_MARKS["23CS001"])]:
+        if roll_no == "23CS001":
+            before = figures("weighted_mean")
         content = (tmp_path / "class" / f"{roll_no}.png").read_bytes()
         sid = ok(alice.post(f"/assessments/{a}/submissions", data={"roll_no": roll_no, "student_name": "Made Up"},
                             files={"file": (f"{roll_no}.png", content)}))["submission_id"]
@@ -77,16 +99,11 @@ def test_the_demonstration_gives_the_figures_of_the_guide(world, tmp_path, ok):
             ok(alice.post(f"/responses/{answer['id']}/review", json=decision))
         ok(alice.post(f"/submissions/{sid}/publish"))
 
-    w = {"alice": alice, "plan": new_plan(alice, "DEMO-CN")["id"]}
-    plan = w["plan"]
-    questions = {q["question"]: q["id"] for of in ok(alice.get(f"/course-plans/{plan}/questions"))["assessments"] for q in of["questions"]}
-    cos = [add_outcome(alice, plan, "CO1"), add_outcome(alice, plan, "CO2")]
-    ok(map_question(alice, plan, questions["Q1a"], cos[0])), ok(map_question(alice, plan, questions["Q1b"], cos[1]))
-    set_rule(w, 50, 40, 60, 80)
-    po, pso = add_outcome(alice, plan, "PO1", "PO"), add_outcome(alice, plan, "PSO1", "PSO")
-    for co, outcome, value in ((cos[0], po, 3), (cos[1], po, 1), (cos[1], pso, 2)):
-        ok(strength(alice, plan, co, outcome, value))
+    changes = {r[0].split(",")[0]: (r[1], r[2]) for r in rows("(CO|PO|PSO)[12], before and after.*")}
+    after = figures("weighted_mean")
+    assert changes == {code: (before[code], after[code]) for code in ("CO1", "CO2", "PO1", "PSO1")}
 
+    plan = w["plan"]
     levels = {o["code"]: (o["share_percent"], o["level"]) for o in ok(alice.get(f"/course-plans/{plan}/attainment"))["outcomes"]}
     assert levels == {"CO1": (60, 2), "CO2": (40, 1)}
     promised = {r[0]: r[2:] for r in rows("(CO|PO|PSO)[12]")}

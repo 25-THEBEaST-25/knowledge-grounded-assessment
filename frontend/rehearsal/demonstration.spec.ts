@@ -1,9 +1,10 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-/** docs/DEMO.md from the first invitation to PO attainment, through the pages only, as the presenter does it. The marks are those of the
- * guide, whatever the AI proposes; what it proposed is written to rehearsal-results/report.md beside them. */
+/** docs/DEMO.md through the pages only, as the presenter does it: first what is prepared the day before, then the 11 steps in front of the
+ * audience, then the paper without the AI. The marks are those of the guide, whatever the AI proposes; what it proposed, and how long the
+ * computer took for each step, is written to rehearsal-results/report.md. */
 const DIR = process.env.REHEARSAL_DIR!;
 const PASSWORD = process.env.REHEARSAL_PASSWORD!;
 const WITH_AI = Boolean(process.env.GEMINI_API_KEY);
@@ -11,11 +12,14 @@ const file = (...names: string[]) => join(DIR, "files", ...names);
 
 /** Final marks of Q1(a) and Q1(b), as in docs/DEMO.md and FINAL_MARKS of demo_seed.py. */
 const MARKS: Record<string, [number, number]> = { "23CS001": [4, 2], "23CS002": [3, 0], "23CS003": [4, 0], "23CS004": [0, 0], "23CS005": [0, 2] };
-const lines: string[] = [];
+const PREPARED = Object.keys(MARKS).filter((roll) => roll !== "23CS001"); // the last sheet is the student's own, in front of the audience
+const lines: string[] = [], times: string[] = [];
+let index = "";
 
 let shots = 0;
 async function shot(page: Page, name: string) {
   mkdirSync(join(DIR, "screenshots"), { recursive: true });
+  await page.evaluate(() => window.scrollTo(0, 0)); // else the menu is in the middle of the picture
   await page.screenshot({ path: join(DIR, "screenshots", `${String(++shots).padStart(2, "0")}-${name}.png`), fullPage: true });
 }
 
@@ -57,6 +61,11 @@ async function addSheet(page: Page, roll: string, path: string) {
   await expect(row(page, roll)).toContainText("NEEDS_REVIEW", { timeout: 240_000 }); // read by the real OCR engine
 }
 
+async function openReview(page: Page, roll: string) {
+  await row(page, roll).getByRole("link", { name: "Open review" }).click();
+  await expect(page.getByLabel("Student answer text")).not.toHaveValue("");
+}
+
 async function evaluate(page: Page) {
   await page.getByRole("button", { name: "Confirm OCR & evaluate" }).click();
   // The answer that is open has its outcome, and then the whole sheet: the real AI can take a minute for each answer.
@@ -85,85 +94,99 @@ async function decide(page: Page, question: string, marks: number, outOf: number
   return proposed;
 }
 
+/** Decides both answers of the sheet that is open with the marks of the guide, and publishes. */
+async function decideAndPublish(page: Page, roll: string) {
+  const [q1a, q1b] = MARKS[roll];
+  const a = await decide(page, "Q1a", q1a, 4), b = await decide(page, "Q1b", q1b, 2);
+  for (const [q, proposed, final] of [["Q1a", a, q1a], ["Q1b", b, q1b]] as const)
+    lines.push(`| ${roll} | ${q} | ${proposed.marks ?? "none"} | ${final} | ${proposed.marks === null ? proposed.says : proposed.marks === final ? "as the guide" : "**differs**"} |`);
+  report();
+  await page.getByRole("button", { name: "Publish final marks" }).click();
+  await expect(page.getByText("Published: the student can now see final marks.")).toBeVisible();
+}
+
+/** The figures printed in docs/DEMO.md: students who reach the target and level of CO1 and CO2, then PO1 and PSO1 by each method. */
+async function figures(page: Page, co1: [string, number], co2: [string, number], weighted: [string, string], scaled: [string, string]) {
+  const table = page.getByRole("table", { name: "CO attainment: The whole plan" });
+  for (const [code, [students, level]] of [["CO1", co1], ["CO2", co2]] as const) {
+    const of = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: code }) });
+    await expect(of).toContainText(`${students} students`);
+    await expect(of).toContainText(`Level ${level}`);
+  }
+  for (const [method, [po, pso]] of [[/Weighted mean/, weighted], [/Scaled strength/, scaled]] as const) {
+    await page.getByRole("radio", { name: method }).check();
+    await expect(page.getByTestId("po-PO1")).toContainText(`${po} of 3`);
+    await expect(page.getByTestId("po-PSO1")).toContainText(`${pso} of 3`);
+  }
+}
+
+/** One step in front of the audience, with the time it took. */
+async function live(name: string, step: () => Promise<void>) {
+  await test.step(name, async () => {
+    const start = Date.now();
+    await step();
+    times.push(`| ${name} | ${((Date.now() - start) / 1000).toFixed(1)} |`);
+    report();
+  });
+}
+
 /** After each sheet, so that a rehearsal that stops leaves what it has. */
 function report() {
   writeFileSync(join(DIR, "report.md"), `# Rehearsal of ${new Date().toISOString().slice(0, 16)} UTC\n\nOCR: PaddleOCR, on printed text. AI: ${
     WITH_AI ? `Gemini, ${process.env.GEMINI_MODEL || "the default model"}` : "none: GEMINI_API_KEY was not set"}. Made-up answers only.\n\n`
-    + `| Sheet | Question | Proposed | Guide | |\n| --- | --- | --- | --- | --- |\n${lines.join("\n")}\n`);
+    + `Index of approved material when Quiz 1 was approved: ${index}\n\n`
+    + `| Sheet | Question | Proposed | Guide | |\n| --- | --- | --- | --- | --- |\n${lines.join("\n")}\n\n`
+    + `How long the computer took, without anybody speaking:\n\n| Step | Seconds |\n| --- | --- |\n${times.join("\n")}\n`);
 }
 
-test("the demonstration, from the first invitation to PO attainment", async ({ browser }) => {
+test("the demonstration: what is prepared, the 11 steps, and the paper without the AI", async ({ browser }) => {
   const admin = await newPerson(browser), faculty = await newPerson(browser), student = await newPerson(browser);
   const failures: string[] = [];
   for (const page of [admin, faculty, student]) {
     page.on("pageerror", (error) => failures.push(`${page.url()}: ${error.message}`));
     page.on("response", (r) => { if (r.status() >= 500) failures.push(`${r.status()} ${r.url()}`); });
   }
+  const invite = async (role: string, email: string) => {
+    await admin.getByLabel("Invitation role").selectOption(role);
+    await admin.getByLabel("Invitation email").fill(email);
+    await admin.getByRole("button", { name: "Create invitation" }).click();
+    return (await admin.getByTestId("code-link").textContent()) ?? "";
+  };
+  const material: [string, string][] = [["Question paper", file("demo_question_paper.txt")], ["Model answers", file("demo_model_answers.txt")],
+    ["Marking scheme / rubric", file("demo_rubric.txt")], ["Reference notes (optional)", file("demo_reference_notes.txt")]];
 
-  await test.step("1. The admin invites a faculty member", async () => {
+  await test.step("Before: the faculty account", async () => {
     await admin.goto("/login");
     await admin.getByLabel("Email", { exact: true }).fill("admin@demo.example");
     await admin.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await admin.getByRole("button", { name: "Sign in" }).click();
-    await admin.getByLabel("Invitation role").selectOption("faculty");
-    await admin.getByLabel("Invitation email").fill("faculty@demo.example");
-    await admin.getByRole("button", { name: "Create invitation" }).click();
-    await register(faculty, (await admin.getByTestId("code-link").textContent()) ?? "", "faculty@demo.example", "Dr. Demo");
+    await register(faculty, await invite("faculty", "faculty@demo.example"), "faculty@demo.example", "Dr. Demo");
     await expect(faculty).toHaveURL(/\/faculty\/workflow$/);
-    await shot(faculty, "faculty-home");
   });
 
-  await test.step("2. An assessment with its materials", async () => {
-    await createAssessment(faculty, "Computer Networks quiz");
-    await materials(faculty, [["Question paper", file("demo_question_paper.txt")], ["Model answers", file("demo_model_answers.txt")],
-      ["Marking scheme / rubric", file("demo_rubric.txt")], ["Reference notes (optional)", file("demo_reference_notes.txt")]]);
-    await shot(faculty, "materials-approved");
+  await test.step("Before: Quiz 1 with its materials", async () => {
+    await createAssessment(faculty, "Quiz 1");
+    await materials(faculty, material);
+    index = (await faculty.getByText(/Approved \d+ item\(s\)/).textContent()) ?? "";
   });
   const assessment = faculty.url();
 
-  await test.step("3. Five printed answer sheets are read", async () => {
-    for (const roll of Object.keys(MARKS)) await addSheet(faculty, roll, file("class", `${roll}.png`));
+  await test.step("Before: four printed sheets are read", async () => {
+    for (const roll of PREPARED) await addSheet(faculty, roll, file("class", `${roll}.png`));
     await expect(faculty.getByText("No evaluation results yet.")).toBeVisible(); // nothing is marked before a person confirmed the text
-    await shot(faculty, "sheets-read");
   });
-
-  await test.step("6a. The student signs up; no marks are shown and nothing says that any exist", async () => {
-    const card = faculty.getByTestId("students-card");
-    await card.getByRole("button", { name: "Invite 23CS001" }).click();
-    await register(student, (await card.getByTestId("code-link").textContent()) ?? "", "student@demo.example", "Made Up 1");
-    await expect(student).toHaveURL(/\/student$/);
-  });
-
-  for (const [roll, [q1a, q1b]] of Object.entries(MARKS)) {
-    await test.step(`4 and 5. ${roll} is evaluated, decided and published`, async () => {
+  for (const roll of PREPARED) {
+    await test.step(`Before: ${roll} is evaluated, decided and published`, async () => {
       await faculty.goto(assessment);
-      await row(faculty, roll).getByRole("link", { name: "Open review" }).click();
-      const read = await faculty.getByLabel("Student answer text").inputValue();
+      await openReview(faculty, roll);
       await evaluate(faculty);
-      await shot(faculty, `review-${roll}`);
       if (roll === "23CS005") await expect(faculty.getByText("looks like an attempt to instruct the AI")).toBeVisible();
-      if (roll === "23CS001") {
-        await student.goto("/student/workflow");
-        await expect(student.getByText("Final:")).toHaveCount(0);
-      }
-      const a = await decide(faculty, "Q1a", q1a, 4), b = await decide(faculty, "Q1b", q1b, 2);
-      for (const [q, proposed, final] of [["Q1a", a, q1a], ["Q1b", b, q1b]] as const)
-        lines.push(`| ${roll} | ${q} | ${proposed.marks ?? "none"} | ${final} | ${proposed.marks === null ? proposed.says : proposed.marks === final ? "as the guide" : "**differs**"} |`);
-      report();
-      expect(read.length).toBeGreaterThan(20);
-      await faculty.getByRole("button", { name: "Publish final marks" }).click();
-      await expect(faculty.getByText("Published: the student can now see final marks.")).toBeVisible();
+      await shot(faculty, `prepared-${roll}`);
+      await decideAndPublish(faculty, roll);
     });
   }
 
-  await test.step("6b. The student sees only the published result", async () => {
-    await student.goto("/student/workflow");
-    await expect(student.getByText("Final: 6/6")).toBeVisible();
-    await expect(student.getByText(/AI-proposed marks:|evidence|23CS002/i)).toHaveCount(0);
-    await shot(student, "student-result");
-  });
-
-  await test.step("7. The course plan: COs, rule, matrix, both methods", async () => {
+  await test.step("Before: the course plan, with the figures of four students", async () => {
     await faculty.goto("/faculty/course-plans");
     await faculty.getByRole("button", { name: "Create a course plan for DEMO-CN" }).click();
     for (const [form, kind, code, description] of [["Add a course outcome", "", "CO1", "Explain connection set-up"], ["Add a course outcome", "", "CO2", "Explain flow control"],
@@ -175,31 +198,106 @@ test("the demonstration, from the first invitation to PO attainment", async ({ b
       await of.getByRole("button", { name: "Add" }).click();
       await expect(faculty.getByRole("listitem").filter({ hasText: description }).first()).toBeVisible();
     }
-    await faculty.getByLabel("CO of Q1a in Computer Networks quiz").selectOption({ label: "CO1: Explain connection set-up" });
-    await faculty.getByLabel("CO of Q1b in Computer Networks quiz").selectOption({ label: "CO2: Explain flow control" });
+    await faculty.getByLabel("CO of Q1a in Quiz 1").selectOption({ label: "CO1: Explain connection set-up" });
+    await faculty.getByLabel("CO of Q1b in Quiz 1").selectOption({ label: "CO2: Explain flow control" });
     for (const [label, value] of [["Target mark", "50"], ["Level 1 cut-off", "40"], ["Level 2 cut-off", "60"], ["Level 3 cut-off", "80"]]) await faculty.getByLabel(label).fill(value);
     await faculty.getByRole("button", { name: "Save rule" }).click();
     const matrix = faculty.getByRole("table", { name: "CO to PO and PSO matrix" });
     for (const [cell, strength] of [["CO1 to PO1", "3"], ["CO2 to PO1", "1"], ["CO2 to PSO1", "2"]]) await matrix.getByLabel(cell).selectOption(strength);
+    await figures(faculty, ["2 of 4", 1], ["1 of 4", 0], ["0.75", "0"], ["0.5", "0"]);
+    await shot(faculty, "prepared-course-plan");
+  });
+  const plan = faculty.url();
 
-    // The figures printed in docs/DEMO.md, step 7.
-    const co = (code: string) => faculty.getByRole("table", { name: "CO attainment: The whole plan" }).getByRole("row").filter({ has: faculty.getByRole("rowheader", { name: code }) });
-    await expect(co("CO1")).toContainText("3 of 5 students");
-    await expect(co("CO1")).toContainText("Level 2");
-    await expect(co("CO2")).toContainText("2 of 5 students");
-    await expect(co("CO2")).toContainText("Level 1");
-    for (const [method, po, pso] of [[/Weighted mean/, "1.75 of 3", "1 of 3"], [/Scaled strength/, "1.1667 of 3", "0.6667 of 3"]] as const) {
-      await faculty.getByRole("radio", { name: method }).check();
-      await expect(faculty.getByTestId("po-PO1")).toContainText(po);
-      await expect(faculty.getByTestId("po-PSO1")).toContainText(pso);
-    }
+  await live("1. The admin invites a colleague", async () => {
+    await admin.goto("/admin");
+    expect(await invite("faculty", "colleague@demo.example")).toMatch(/\/register#code=/);
+    // The picture is taken after a reload: without the code, which is shown once.
+    await admin.reload();
+    await expect(admin.getByText("colleague@demo.example")).toBeVisible();
+    await shot(admin, "admin");
+  });
+
+  await live("2. A new assessment with approved material", async () => {
+    await createAssessment(faculty, "Quiz 2");
+    await materials(faculty, material);
+    await shot(faculty, "materials-approved");
+  });
+
+  await live("3. The student gets the assessment", async () => {
+    await faculty.goto(assessment);
+    const card = faculty.getByTestId("students-card");
+    await card.getByLabel(/Show students the approved questions/).check();
+    await card.getByLabel(/Let students upload/).check();
+    await card.getByRole("button", { name: "Save student settings" }).click();
+    await expect(card.getByTestId("uploads-state")).toContainText("Open");
+    await card.getByLabel("Roll numbers to add").fill("23CS001, Made Up 1");
+    await card.getByRole("button", { name: "Add", exact: true }).click();
+    await card.getByRole("button", { name: "Invite 23CS001" }).click();
+    await register(student, (await card.getByTestId("code-link").textContent()) ?? "", "student@demo.example", "Made Up 1");
+    await expect(student).toHaveURL(/\/student$/);
+    await student.getByTestId("my-assessments").getByRole("link", { name: "Quiz 1" }).click();
+    await expect(student.getByTestId("questions")).toContainText("three-way handshake");
+    await shot(student, "student-assessment");
+  });
+
+  await live("4. The student hands in the sheet", async () => {
+    await student.getByLabel("Answer sheet file").setInputFiles(file("class", "23CS001.png"));
+    await student.getByRole("button", { name: "Submit answer sheet" }).click();
+    await expect(student.getByRole("status")).toContainText("was received");
+    await shot(student, "student-submitted");
+  });
+
+  await live("5. OCR has read the sheet", async () => {
+    await expect(async () => { // the page is loaded again until the real OCR engine has finished
+      await faculty.goto(assessment);
+      await expect(row(faculty, "23CS001")).toContainText("NEEDS_REVIEW", { timeout: 3_000 });
+    }).toPass({ timeout: 240_000 });
+    await openReview(faculty, "23CS001");
+    expect(await faculty.getByLabel("Student answer text").inputValue()).toMatch(/SYN-ACK/);
+    await shot(faculty, "text-that-was-read");
+  });
+
+  await live("6 to 8. LangGraph, sources and evidence", async () => {
+    await evaluate(faculty);
+    const history = faculty.getByTestId("evaluation-history");
+    await history.getByText(/^Evaluation runs/).click();
+    await history.getByText(/^Steps of this run/).first().click();
+    await expect(history.getByRole("list").last()).toContainText(/./);
+    await shot(faculty, "proposal-and-steps");
+    await student.goto("/student/workflow"); // the student sees no marks, and nothing says that any exist
+    await expect(student.getByText("Final:")).toHaveCount(0);
+  });
+
+  await live("9. Faculty decide and publish", async () => {
+    await decideAndPublish(faculty, "23CS001");
+    await student.goto("/student/workflow");
+    await expect(student.getByText("Final: 6/6")).toBeVisible();
+    await expect(student.getByText(/AI-proposed marks:|evidence|23CS002/i)).toHaveCount(0);
+    await shot(student, "student-result");
+  });
+
+  await live("10. CO, PO and PSO attainment have changed", async () => {
+    await faculty.goto(plan);
+    await figures(faculty, ["3 of 5", 2], ["2 of 5", 1], ["1.75", "1"], ["1.1667", "0.6667"]);
     await shot(faculty, "course-plan");
+  });
+
+  await live("11. The reports", async () => {
+    for (const [name, inside] of [["CO attainment", /"Whole plan","CO1","Explain connection set-up","Calculated",2,3,5,60\.0/], ["PO and PSO attainment", /"PO1","Engineering knowledge"/],
+      ["Student performance", /"23CS001"/]] as const) {
+      const [saved] = await Promise.all([faculty.waitForEvent("download"), faculty.getByRole("button", { name: `Download ${name}`, exact: true }).click()]);
+      const path = join(DIR, "reports", saved.suggestedFilename());
+      await saved.saveAs(path);
+      expect(readFileSync(path, "utf8")).toMatch(inside);
+    }
     await faculty.getByRole("link", { name: "Open the printable report" }).click();
     await expect(faculty.getByRole("heading", { name: "Attainment report" })).toBeVisible();
     await shot(faculty, "report");
+    await faculty.pdf({ path: join(DIR, "reports", "attainment-report.pdf"), format: "A4", printBackground: true });
   });
 
-  await test.step("Without the AI: choice questions and a sum", async () => {
+  await live("Without the AI: choice questions and a sum", async () => {
     await createAssessment(faculty, "Choice paper");
     await materials(faculty, [["Question paper", file("choice", "choice_question_paper.txt")], ["Model answers", file("choice", "choice_model_answers.txt")],
       ["Marking scheme / rubric", file("choice", "choice_rubric.txt")]]);

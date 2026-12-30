@@ -62,8 +62,8 @@ person must decide; nothing passes these points by itself:
 | 4. Publish the result | Owner, or a grader allowed to publish | The student seeing marks; course-outcome attainment |
 | 5. Enter outcomes, question mapping and attainment rule | Owner of the course plan | Any attainment level |
 
-"Cannot be judged" covers an answer that was not found, a missing approved rubric or model answer, a type without an AI
-evaluator (calculations, code, drawings, multiple choice) and a failed reading. The figure leaves out helper modules
+"Cannot be judged" covers an answer that was not found, a missing approved rubric or model answer, a type whose evaluator is
+switched off (calculations, code, drawings) and a failed reading. The figure leaves out helper modules
 ([§3.2](#32-workflow-services)), the optional mail server and `read_models`.
 
 ### Overview

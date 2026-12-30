@@ -20,7 +20,8 @@ def prepare(folder: Path) -> dict:
     folder.mkdir(parents=True)
     marker.write_text("Made by backend/scripts/rehearse.py. Deleted by the next rehearsal.\n", encoding="utf-8")
     env = {**os.environ, "SNAPTIX_SKIP_DOTENV": "1", "DATABASE_URL": f"sqlite:///{folder / 'demo.db'}", "STORAGE_DIR": str(folder / "demo_storage"),
-           "QDRANT_COLLECTION": "snaptix_demo_rehearsal", "CORS_ORIGINS": os.environ["REHEARSAL_WEB_URL"]}
+           "QDRANT_COLLECTION": "snaptix_demo_rehearsal", "QDRANT_URL": os.getenv("QDRANT_URL") or ":memory:",
+           "CORS_ORIGINS": os.environ["REHEARSAL_WEB_URL"]}
     python = [sys.executable, "-m"]
     subprocess.run([*python, "alembic", "-c", "backend/alembic.ini", "upgrade", "head"], env=env, check=True)
     subprocess.run([*python, "backend.scripts.demo_seed", "--out", str(folder / "files")], env=env, check=True)

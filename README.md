@@ -379,7 +379,7 @@ The complete list, including technical debt, is in
 - **Measuring the evaluators** for drawings, mathematical working and code against faculty marks; running code in a sandbox.
 - Institutional single sign-on.
 - Validation and threshold calibration against faculty-labelled genuine handwriting.
-- Rubric versioning, assessment-scoped audit logs, a durable job queue and object storage.
+- Rubric versioning, a page for the audit log (today it is read through the API), a durable job queue and object storage.
 
 ---
 

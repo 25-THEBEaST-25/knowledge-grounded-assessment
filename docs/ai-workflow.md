@@ -46,6 +46,27 @@ flowchart TD
 | `flag_for_person`, `offer_as_candidate` | Marks the answer for a closer look, or says that nothing calls for one. |
 | `record_outcome` | Writes the audit row and the steps taken, and updates the sheet's proposal. |
 
+### Conditions
+
+Five steps have more than one way out. Each condition is a function of the state alone, and none of them asks the AI.
+
+| After | Condition | Next |
+| --- | --- | --- |
+| load_answer | An outcome is set: the proposal is still valid, or the question waits for approval | end |
+| | otherwise | check_material |
+| plan_evaluation | blocked: no answer, approved rubric or model answer; or no evaluator for this type | store_proposal, without marks |
+| | a choice question with a clear option | compare_option |
+| | otherwise | retrieve_context |
+| first_reading | the reading failed | store_proposal, without marks |
+| | a second reading is wanted (the default) | second_reading |
+| | otherwise | validate_reading |
+| second_reading | the reading failed | store_proposal, without marks |
+| | otherwise | validate_readings |
+| assess_confidence | high confidence and no flag | offer_as_candidate |
+| | otherwise | flag_for_person |
+
+There is no cycle. `backend/tests/test_workflow_diagram.py` compares the drawing above with the graph that runs.
+
 Earlier and later stages are separate, because a person acts between them: reading the sheet (`submission_service`), a
 person's confirmation of the extracted text, and the decision and publication (`review_service`).
 
@@ -64,6 +85,19 @@ person's confirmation of the extracted text, and the decision and publication (`
 before the next one: a step that returns something of another kind stops the run, and nothing is stored. What the AI said
 (`readings`), what the rules made of it (`ai_total`, `confidence`) and a person's marks are kept apart; the last are not in the
 state at all. Database rows and the AI client are passed beside it as LangGraph's runtime context.
+
+| Field | Holds |
+| --- | --- |
+| `force` | Evaluate again although a valid proposal exists |
+| `outcome`, `plan_id` | How the run ended (`DONE`, `FAILED`, `BLOCKED`, `ALREADY_EVALUATED`) and the plan it is stored under |
+| `answer_text`, `judged_against` | The answer, and fingerprints of the question and model answer, as they were when the run began |
+| `flags` | Reasons for a closer look. Steps add to them; none removes one |
+| `blocked`, `has_evaluator`, `by_rules`, `read_twice` | What `check_material` and `plan_evaluation` found; the conditions use them |
+| `readings` | What the AI said in each reading, with model, prompt and fingerprints. Never marks |
+| `failure` | Why a reading failed, and whether the provider was unavailable |
+| `evidence_by_reading`, `differing`, `evidence` | The status of each criterion in each reading, the criteria that differ, and the agreed evidence |
+| `ai_total`, `max_total`, `confidence` | What the rules made of the evidence |
+| `path` | Every step taken, in order |
 
 ## Drawings
 
@@ -159,6 +193,16 @@ Notes indexed by an earlier version keep what they had until their assessment is
 - The AI provider is asked again a few times inside one call (`GEMINI_MAX_RETRIES`), after the time it names itself, up to a
   minute. A longer limit, such as a daily quota, is not waited for: the message says when requests are accepted again. If a reading still fails, the other one is
   not requested, no marks are proposed, and the answer can be evaluated again.
+- **What happens after each kind of failure:**
+
+  | Failure | What is stored | How it goes on |
+  | --- | --- | --- |
+  | The provider does not answer, or its reply is refused | A failed plan with the reason, `EVALUATOR_FAILED`, no marks | Evaluate again, or a person marks |
+  | The search index or the embeddings fail | The evaluation goes on without notes; the page says `UNAVAILABLE` | Approve again once the index runs, then evaluate again |
+  | The two readings differ | Both readings, no marks | A person decides |
+  | The answer, question or model answer changed during the run | Nothing of the run, and an audit row | Evaluate again |
+  | An unexpected error in a step | Nothing of the run, `EVALUATION_CRASHED`, and an audit row; the other answers of the sheet go on | Evaluate again |
+  | The server stops during a run | Nothing of the answer in progress; finished answers stay. The next start releases the sheet | Evaluate again: finished answers are skipped |
 - One run is one database transaction. If it stops half-way, nothing of it is stored. It writes nothing before the AI has answered, so that
   others can go on working: SQLite lets only one transaction write at a time.
 - After a restart, evaluating the sheet again skips the answers that were finished and does not pay for them twice.
@@ -177,6 +221,8 @@ switches that off in the code for its own runs, whatever the environment says.
 
 ## Limits
 
+- The search returns the four best passages of the assessment and has no minimum score. With few notes, a passage that has little to do with
+  the question is among them. The page shows each passage's score, and the AI is told to judge by the rubric.
 - Two readings by one model are not two independent examiners. Both can make the same mistake.
 - Drawings, mathematical working and code are judged only if switched on, and nobody has measured how well.
 - The confidence thresholds are provisional engineering values, not measured probabilities.
