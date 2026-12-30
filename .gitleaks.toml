@@ -1,0 +1,7 @@
+# Run: gitleaks git --redact   (CI: job `static`, the whole history)
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Passwords and keys of the tests, made up and used nowhere else"
+paths = ['''^backend/tests/(auth_helpers|test_preflight)\.py$''', '''^frontend/e2e/support\.ts$''']

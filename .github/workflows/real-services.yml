@@ -25,16 +25,22 @@ on:
 permissions:
   contents: read
 
+# A new push makes the run of the one before it pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   qdrant:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       qdrant:
         image: qdrant/qdrant:v1.20.4   # as in deploy/compose.yml
         ports: ["6333:6333"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
           cache: pip
@@ -54,6 +60,7 @@ jobs:
 
   clamav:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       clamav:
         image: clamav/clamav:1.4.7   # as in deploy/compose.yml
@@ -61,8 +68,8 @@ jobs:
         # It loads its signatures, and may fetch new ones, before it answers. GitHub waits until it is healthy.
         options: --health-cmd clamdcheck.sh --health-interval 10s --health-timeout 10s --health-retries 6 --health-start-period 15m
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
           cache: pip
@@ -81,9 +88,10 @@ jobs:
 
   paddleocr:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
           cache: pip

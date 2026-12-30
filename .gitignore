@@ -116,6 +116,7 @@ __marimo__/
 demo_assets/
 demo_storage/
 demo_recorded/
+demo_old/
 
 # scripts/start.sh: process ids and logs
 .run/

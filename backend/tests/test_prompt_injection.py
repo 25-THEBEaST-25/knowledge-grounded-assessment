@@ -1,7 +1,7 @@
 """Tests for prompt injection safety and untrusted input containment."""
 
 from backend.app.schemas.handwritten import QuestionSpec
-from backend.app.services import evaluation_service, pipeline_service
+from backend.app.services import pipeline_service
 from backend.app.services.segmentation_service import Segment
 
 

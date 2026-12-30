@@ -32,7 +32,7 @@ def prepare(folder: Path) -> dict:
 
 def main() -> None:
     env = prepare(Path(os.environ["REHEARSAL_DIR"]).resolve())
-    os.execve(sys.executable, [sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "localhost",
+    os.execve(sys.executable, [sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "localhost",  # noqa: S606
                                "--port", os.environ["REHEARSAL_API_PORT"], "--log-level", "warning"], env)
 
 

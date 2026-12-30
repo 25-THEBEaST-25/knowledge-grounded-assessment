@@ -2,7 +2,6 @@
 are worked out by hand here. Made-up people and marks only. On SQLite, and on PostgreSQL when configured."""
 import csv
 import io
-import uuid
 
 import pytest
 

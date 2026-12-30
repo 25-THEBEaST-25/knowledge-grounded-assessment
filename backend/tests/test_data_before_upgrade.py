@@ -12,9 +12,8 @@ from backend.app import cli
 from backend.app.db import models as m
 from backend.app.db.session import get_engine, new_session, set_engine
 from backend.tests.account_helpers import client, db_engine, fast_hashing  # noqa: F401 (fixtures)
-from backend.tests.assessment_helpers import png
 from backend.tests.test_assessment_access import accept_all, world  # noqa: F401 (fixture)
-from backend.tests.test_max_marks_integrity import aid, answer, everything, publish, sid, student_result, view
+from backend.tests.test_max_marks_integrity import answer, everything, publish, sid, student_result
 from backend.tests.test_migrations import alembic, db_url, schema, seed, snapshot, version  # noqa: F401 (fixture)
 
 START = datetime(2026, 5, 4, 9, 0, tzinfo=timezone.utc)

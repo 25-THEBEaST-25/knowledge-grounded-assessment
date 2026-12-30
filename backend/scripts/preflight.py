@@ -64,7 +64,7 @@ def check_settings(r: Report) -> None:
           "GEMINI_API_KEY is not set: OCR works, AI evaluation will report EVALUATOR_FAILED")
     left = [k for k in REMOVED_KEYS if os.getenv(k)]
     if left:
-        r.add(WARN, f"{' and '.join(left)} no longer used (sign-in is by account): delete from .env")
+        r.add(WARN, f"{' and '.join(left)} no longer used (sign-in is by account): delete from .env")  # noqa: S608  no SQL
     if os.getenv("SESSION_COOKIE_SECURE", "true").strip().lower() in ("0", "false", "no", "off"):
         r.add(WARN, "SESSION_COOKIE_SECURE=false: only for plain-HTTP development, never on a server")
     origins = os.getenv("CORS_ORIGINS")
