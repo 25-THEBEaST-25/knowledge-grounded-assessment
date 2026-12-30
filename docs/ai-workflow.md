@@ -159,7 +159,8 @@ Notes indexed by an earlier version keep what they had until their assessment is
 - The AI provider is asked again a few times inside one call (`GEMINI_MAX_RETRIES`), after the time it names itself, up to a
   minute. A longer limit, such as a daily quota, is not waited for: the message says when requests are accepted again. If a reading still fails, the other one is
   not requested, no marks are proposed, and the answer can be evaluated again.
-- One run is one database transaction. If it stops half-way, nothing of it is stored.
+- One run is one database transaction. If it stops half-way, nothing of it is stored. It writes nothing before the AI has answered, so that
+  others can go on working: SQLite lets only one transaction write at a time.
 - After a restart, evaluating the sheet again skips the answers that were finished and does not pay for them twice.
 - The graph has **no checkpoints and no pause for the person**. A checkpoint would copy students' answers into a second
   store. The state that must last is the assessment database, and a person's decision, which may come weeks later, is

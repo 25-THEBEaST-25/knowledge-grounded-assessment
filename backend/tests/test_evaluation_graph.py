@@ -13,14 +13,15 @@ import pytest
 from fastapi.testclient import TestClient
 from langsmith import utils
 from pydantic import ValidationError
+from sqlalchemy import create_engine, text
 
 from backend.app.db import models as m
 from backend.app.db.session import new_session
 from backend.app.main import app
-from backend.app.services import evaluation_graph, orchestrator, submission_service, text_evaluator
+from backend.app.services import evaluation_graph, ocr_service, orchestrator, rag_service, submission_service, text_evaluator
 from backend.app.services.evaluation_service import GeminiUnavailableError
 from backend.tests.account_helpers import client, db_engine, fast_hashing  # noqa: F401 (fixtures)
-from backend.tests.assessment_helpers import fake_llm_factory
+from backend.tests.assessment_helpers import FakeOCR, GOOD_SHEET, fake_llm_factory
 from backend.tests.test_ai_proposals import correct_text, evaluate, marks_and_reviews
 from backend.tests.test_assessment_access import world  # noqa: F401 (fixture)
 from backend.tests.test_model_answers import answer, edit, sid
@@ -284,3 +285,58 @@ def test_a_killed_process_leaves_no_half_written_answer_and_the_next_one_finishe
     assert (out["skipped"], out["evaluated"], out["failed"]) == (1, 1, 0)
     assert [answer(world, q)["ai_marks"] for q in ("Q1a", "Q1b")] == [4, 2]
     assert marks_and_reviews()["human_reviews"] == before["human_reviews"]
+
+
+# ---------- while something slow is awaited ----------
+@pytest.fixture()
+def others(db_engine):
+    """Saves something over a connection of its own, without waiting. SQLite has one writer for the whole file: a transaction that
+    has written keeps everybody else out until it ends, and after 5 seconds their requests fail."""
+    impatient = {"connect_args": {"timeout": 0}} if db_engine.dialect.name == "sqlite" else {}
+    engine = create_engine(db_engine.url, **impatient) if impatient else db_engine
+
+    def save():
+        with engine.begin() as c:
+            c.execute(text("UPDATE sessions SET last_seen_at = last_seen_at"))
+        return True
+
+    yield save
+    if engine is not db_engine:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_others_can_save_while_the_ai_is_awaited(world, monkeypatch, others, fails):
+    """Found by the first rehearsal with the default Gemini model, which takes its time: every other page answered with an error."""
+    saved = []
+
+    def llm(prompt):
+        saved.append(others())
+        if fails:
+            raise GeminiUnavailableError("down")
+        return fake_llm_factory()(prompt)
+
+    search = rag_service.retrieve
+    monkeypatch.setattr(rag_service, "retrieve", lambda *a, **k: saved.append(others()) or search(*a, **k))
+    run_as(world, monkeypatch, llm)
+    assert len(saved) == (3 if fails else 6)  # two answers: a search for each, and two readings or one that failed for both
+    assert (answer(world)["ai_marks"] is None) == fails
+
+
+def test_others_can_save_while_a_sheet_is_read(world, others):
+    saved = []
+
+    class SlowOCR(FakeOCR):
+        def extract(self, image_bytes):
+            saved.append(others())
+            return super().extract(image_bytes)
+
+    before = ocr_service.get_ocr_backend()
+    ocr_service.set_ocr_backend(SlowOCR(GOOD_SHEET))
+    ocr_service.clear_ocr_cache()
+    try:
+        assert world["alice"].post(f"/submissions/{sid(world)}/process", params={"sync": "true", "force": "true"}).status_code == 202
+    finally:
+        ocr_service.set_ocr_backend(before)
+        ocr_service.clear_ocr_cache()
+    assert saved and all(saved)

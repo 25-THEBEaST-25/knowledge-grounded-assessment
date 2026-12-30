@@ -10,7 +10,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from functools import partial
+from functools import partial, wraps
 from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -71,25 +71,25 @@ def _judge_choice(resp: m.StudentResponse, sq: m.SubQuestion) -> choice_evaluato
 
 
 def create_plan(db: Session, resp: m.StudentResponse, sq: m.SubQuestion) -> m.EvaluationPlan:
+    """The plan and its tasks, in the session but not yet written: the database hears of them after the AI has answered
+    (evaluate_response). So the caller keeps autoflush off until then."""
     for old in db.query(m.EvaluationPlan).filter_by(response_id=resp.id, superseded=False):
         old.superseded = True
     verdict = _judge_choice(resp, sq)
     if verdict.is_choice:  # also if its question says "calculate" or "draw"
         return _plan_choice(db, resp, sq, verdict)
     rtype, reasons = classify_response(sq.text, resp.text)
-    plan = m.EvaluationPlan(response_id=resp.id, response_type=rtype, status="PENDING")
+    plan = m.EvaluationPlan(id=uuid.uuid4(), response_id=resp.id, response_type=rtype, status="PENDING")
     db.add(plan)
-    db.flush()
     needed, available = _kinds(rtype, reasons), implemented()
     if "TEXT" in needed:  # one reading of the whole text, with the rules for whatever it holds
         needed -= {kind for kind in WORKING if kind in available}
     for ev in sorted(needed):
         impl = ev in available
-        db.add(m.EvaluationTask(
-            plan_id=plan.id, evaluator=ev, reason="; ".join(reasons) if impl else _why_a_person(ev, reasons, verdict),
+        plan.tasks.append(m.EvaluationTask(
+            id=uuid.uuid4(), attempts=0, evaluator=ev, reason="; ".join(reasons) if impl else _why_a_person(ev, reasons, verdict),
             input_ref={"response_id": str(resp.id), "subquestion": sq.full_id, **review_service.fingerprints(sq)},
             status="PENDING" if impl else "NOT_IMPLEMENTED"))
-    db.flush()
     return plan
 
 
@@ -103,14 +103,12 @@ def _why_a_person(kind: str, reasons: List[str], verdict: choice_evaluator.Verdi
 
 def _plan_choice(db: Session, resp: m.StudentResponse, sq: m.SubQuestion, verdict: choice_evaluator.Verdict) -> m.EvaluationPlan:
     unclear = verdict.right is None and has_visible_text(resp.text)  # without any text it is a missing answer, as elsewhere
-    plan = m.EvaluationPlan(response_id=resp.id, response_type="MCQ", status="PENDING")
+    plan = m.EvaluationPlan(id=uuid.uuid4(), response_id=resp.id, response_type="MCQ", status="PENDING")
     db.add(plan)
-    db.flush()
-    db.add(m.EvaluationTask(
-        plan_id=plan.id, evaluator="MCQ", reason=verdict.reason, status="NOT_IMPLEMENTED" if unclear else "PENDING",
+    plan.tasks.append(m.EvaluationTask(
+        id=uuid.uuid4(), attempts=0, evaluator="MCQ", reason=verdict.reason, status="NOT_IMPLEMENTED" if unclear else "PENDING",
         input_ref={"response_id": str(resp.id), "subquestion": sq.full_id, **review_service.fingerprints(sq),
                    **({"option_unclear": True} if unclear else {})}))
-    db.flush()
     return plan
 
 
@@ -150,7 +148,10 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
     """Plan + run + score one response, as the workflow in evaluation_graph.py. Idempotent unless force=True: a response
     whose current plan already finished is returned as-is (no re-run, no double marks), unless its question
     or model answer changed since. While the question waits for approval nothing is done, and an
-    earlier proposal stays. Caller commits."""
+    earlier proposal stays. Caller commits.
+
+    Nothing is written before the AI has answered, which can take minutes: SQLite has one writer for the whole file, and would keep
+    everybody else from saving, and from signing in, for as long."""
     resp = db.get(m.StudentResponse, response_id)
     run = Run(db, resp, db.get(m.SubQuestion, resp.subquestion_id), db.get(m.Submission, resp.submission_id), llm, actor, Work())
     started = time.monotonic()
@@ -229,6 +230,16 @@ def _look_at_pictures(plan: m.EvaluationPlan) -> None:
             t.status, t.reason = "PENDING", "question asks for a diagram/drawing; the AI looks at the pictures of this answer"
 
 
+def _unwritten(step: Callable[[EvaluationState, Run], Dict]) -> Callable[[EvaluationState, Run], Dict]:
+    """A step before the AI is asked: its queries do not write what is new in the session."""
+    @wraps(step)
+    def quietly(state: EvaluationState, run: Run) -> Dict:
+        with run.db.no_autoflush:
+            return step(state, run)
+    return quietly
+
+
+@_unwritten
 def _plan_evaluation(state: EvaluationState, run: Run) -> Dict:
     plan = run.work.plan = create_plan(run.db, run.resp, run.sq)
     if run.work.pictures:
@@ -286,6 +297,7 @@ def _compare_option(_state: EvaluationState, run: Run) -> Dict:
     return {"evidence": evidence}
 
 
+@_unwritten
 def _retrieve_context(_state: EvaluationState, run: Run) -> Dict:
     """The approved notes that bear on the answer, and the approved rubric: everything both readings are given."""
     resp, sq, work = run.resp, run.sq, run.work
@@ -439,6 +451,7 @@ def _store_reading(db, task: m.EvaluationTask, resp, sq, criteria, retrieval, mo
         "retrieval": {"status": retrieval.status, "refs": [c["ref"] for c in retrieval.chunks]},
         "ocr_confidence": resp.ocr_confidence, "evaluated_at": _now().isoformat(),
     }
+    db.flush()  # the plan and its tasks, which were not written while the AI was awaited
     result = m.EvaluationResult(task_id=task.id, response_id=resp.id,
                                 raw_output=out.model_dump() | diag | {"provenance": provenance} | ({"reading": number} if number else {}),
                                 model=model[:100], retrieval_status=retrieval.status,
