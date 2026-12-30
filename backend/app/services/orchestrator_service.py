@@ -13,7 +13,6 @@ import uuid
 from typing import Dict, List, Optional, Tuple
 
 from backend.app.schemas.evaluator_contracts import (
-    CriterionScoreResult,
     EvaluationTrace,
     EvaluatorOutput,
     OrchestrationResult,

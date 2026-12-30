@@ -241,7 +241,7 @@ class _Sheet:
             return
         if i in self.mid_row[page] and not (self.heading and self.heading[:2] == (page, i - 1)):
             return
-        qid, (part, rest) = f"Q{num}{found[0]}", found
+        qid, rest = f"Q{num}{found[0]}", found[1]
         if qid in self.named:
             self.after_repeat = True  # a list with letters: "(b)" may be its next point
             return

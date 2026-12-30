@@ -87,7 +87,7 @@ class _Calculator:
 
     def _atom(self) -> float:
         token = self._take()
-        if token == "(":
+        if token == "(":  # noqa: S105  a piece of a sum
             out = self._sum()
             if self._take() != ")":
                 raise _NoSum

@@ -59,6 +59,7 @@ kept in `region_ref.reading` and stay on the review page.
 | `PAGE_INK_NOT_READ:n` | Clearly more is drawn on the page than OCR put boxes around: lines it passed over, or a drawing |
 | `PAGE_BLANK:n`, `PAGE_NO_TEXT:n` | Nothing is on it; or something is, but no text: perhaps a drawing |
 | `PAGE_DARK:n`, `PAGE_FAINT:n`, `PAGE_BLURRED:n`, `PAGE_TOO_SMALL:n` | Hard to read |
+| `PAGE_SIDEWAYS:n` | Most of the text stands upright on the page: it was scanned or photographed on its side, and OCR reads only scraps of it. An upside-down page is not noticed |
 | `PAGE_STARTS_UNMARKED:n` | Text above the first question number of a later page. It is kept with the answer below it, and that answer and the one before are flagged (only these two) |
 | `PICTURE_...:n` | The same for a picture of a Word document; `PICTURE_UNPLACED:n` comes before any question number |
 | `PDF_TEXT_DIFFERS:n` | The page's text layer holds words that OCR did not find on it |

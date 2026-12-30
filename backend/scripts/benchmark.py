@@ -32,6 +32,7 @@ from pathlib import Path
 FAKED = ("Faked: text recognition and Gemini (they answer at once), no search index. Not measured: reading handwriting, evaluating, "
          "a network, a browser.")
 WARM_UP = 2  # requests before the measured ones
+CROWD_REQUESTS = 40  # what each person of a crowd asks for
 
 
 class Refused(Exception):
@@ -304,7 +305,35 @@ def _measure_uploads(who: _User, assessment: str, uploads: int, at_once: int) ->
     return out
 
 
-def measure(students: int, questions: int, assessments: int, *, repeat: int, uploads: int, at_once: int, postgres_url: str | None = None) -> dict:
+def _measure_crowd(base: str, world: dict, people: int, each: int) -> dict:
+    """Many signed-in people at the same moment, without a pause between their requests: students read their own pages, one in ten
+    is a teacher's window. Real people wait and read, so `people` here load the server like many more of them."""
+    reads = _reads(world)
+    pages = {role: [url for _, who, url in reads if who == role] for role in ("student", "faculty")}
+    students = len(world["assessments"][0]["sheets"])
+    # A student has one account, so a class smaller than the crowd is in it more than once, as with a second window.
+    accounts = [_User(base, "student", _roll(i)) for i in range(1, min(people, students))] or [world["student"]]
+    crowd = [("faculty", world["faculty"]) if i % 10 == 9 else ("student", accounts[i % len(accounts)]) for i in range(people)]
+
+    def visit(person) -> list:
+        (role, user), seconds = person, []
+        for n in range(each):
+            started = time.perf_counter()
+            user.send("GET", pages[role][n % len(pages[role])])  # raises for every answer that is not a success
+            seconds.append(time.perf_counter() - started)
+        return seconds
+    started = time.perf_counter()
+    with ThreadPoolExecutor(people) as pool:
+        seconds = [s for one in pool.map(visit, crowd) for s in one]
+    took = time.perf_counter() - started
+    for user in accounts:
+        if user is not world["student"]:
+            user.http.close()
+    return {"people": people, "per_second": round(len(seconds) / took, 1), **_figures(seconds)}
+
+
+def measure(students: int, questions: int, assessments: int, *, repeat: int, uploads: int, at_once: int, people: list | None = None,
+            postgres_url: str | None = None) -> dict:
     from backend.app.services import ocr_service, rag_service, text_evaluator
     with tempfile.TemporaryDirectory(prefix="snaptix-benchmark-") as folder, _database(postgres_url, Path(folder)) as engine:
         kept = text_evaluator._default_llm, ocr_service.get_ocr_backend()
@@ -324,6 +353,8 @@ def measure(students: int, questions: int, assessments: int, *, repeat: int, upl
                        "fill_seconds": round(filled, 1), "reads": reads}
                 if uploads:
                     out["uploads"] = _measure_uploads(faculty, world["assessments"][0]["id"], uploads, at_once)
+                if people:
+                    out["crowds"] = [_measure_crowd(base, {**world, **users}, n, CROWD_REQUESTS) for n in people]
                 for user in users.values():
                     user.http.close()
                 return out
@@ -346,6 +377,9 @@ def show(runs: list) -> None:
             print(f"Uploads of {r['uploads']['file_kilobytes']} KB into one assessment ({r['students']} students): one at a time median {one['median_ms']} ms, "
                   f"p95 {one['p95_ms']} ms; {many['workers']} at once median {many['median_ms']} ms, p95 {many['p95_ms']} ms, "
                   f"{many['per_second']} a second")
+        for crowd in r.get("crowds", []):
+            print(f"{crowd['people']:>3} people reading at once ({r['students']} students): median {crowd['median_ms']} ms, p95 {crowd['p95_ms']} ms, "
+                  f"{crowd['per_second']} requests a second, none refused")
 
 
 def _own_environment() -> None:
@@ -363,10 +397,11 @@ def main(argv=None) -> int:
     parser.add_argument("--repeat", type=int, default=30, help="measured requests for each page (default 30)")
     parser.add_argument("--uploads", type=int, default=20, help="uploads measured one at a time, and again at once; 0: none")
     parser.add_argument("--at-once", type=int, default=5)
+    parser.add_argument("--people", type=int, nargs="*", default=[], help="also: so many people reading at the same moment, for example 10 50")
     parser.add_argument("--postgres-url", help="an EMPTY PostgreSQL database; without it a temporary SQLite one")
     parser.add_argument("--json", type=Path, help="also write the figures to this file")
     args = parser.parse_args(argv)
-    if min(*args.students, args.questions, args.assessments, args.repeat, args.at_once) < 1 or args.uploads < 0:
+    if min(*args.students, *args.people, args.questions, args.assessments, args.repeat, args.at_once) < 1 or args.uploads < 0:
         parser.error("sizes must be at least 1")
     _own_environment()
     logging.basicConfig(level=logging.ERROR)
@@ -375,7 +410,7 @@ def main(argv=None) -> int:
     try:
         for students in args.students:
             print(f"Making {args.assessments} assessments of {args.questions} questions with {students} students...", flush=True)
-            runs.append(measure(students, args.questions, args.assessments, repeat=args.repeat, uploads=args.uploads, at_once=args.at_once,
+            runs.append(measure(students, args.questions, args.assessments, repeat=args.repeat, uploads=args.uploads, at_once=args.at_once, people=args.people,
                                 postgres_url=args.postgres_url))
             print(f"  filled in {runs[-1]['fill_seconds']} s", flush=True)
     except Refused as exc:

@@ -12,7 +12,7 @@ from backend.app.project_env import PROJECT_ROOT
 from backend.scripts import benchmark
 from backend.tests.account_helpers import PG_URL
 
-SMALL = ["--students", "2", "3", "--questions", "2", "--assessments", "1", "--repeat", "2", "--uploads", "2", "--at-once", "2"]
+SMALL = ["--students", "2", "3", "--questions", "2", "--assessments", "1", "--repeat", "2", "--uploads", "2", "--at-once", "2", "--people", "3"]
 
 
 def run(tmp_path, *args) -> tuple:
@@ -31,6 +31,7 @@ def check(tmp_path, *args) -> None:
     assert (first["students"], second["students"]) == (2, 3)
     assert set(first["reads"]) == set(second["reads"]) and len(first["reads"]) > 20
     assert all(r["queries"] > 0 and 0 < r["median_ms"] <= r["p95_ms"] for r in first["reads"].values())
+    assert [(c["people"], c["requests"]) for c in second["crowds"]] == [(3, 3 * benchmark.CROWD_REQUESTS)] and "3 people reading at once" in out
     assert {name for name in first["reads"] if first["reads"][name]["queries"] != second["reads"][name]["queries"]} == set()
     assert not (tmp_path / "mine.db").exists() and not (tmp_path / "mine").exists()
 

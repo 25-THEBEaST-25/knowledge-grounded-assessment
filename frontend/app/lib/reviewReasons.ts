@@ -57,6 +57,7 @@ const PART_LABELS: Record<string, string> = {
   FAINT: "is very faint",
   BLURRED: "is blurred",
   TOO_SMALL: "is very small",
+  SIDEWAYS: "seems to lie on its side, so its text was probably read wrongly: turn it and upload the sheet again",
   INK_NOT_READ: "has writing or a drawing that was not read: check it in the original",
   STARTS_UNMARKED: "starts with text before any question number: it may belong to the answer before it",
   UNPLACED: "comes before any question number: it belongs to no answer",
