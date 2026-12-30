@@ -145,6 +145,9 @@ new PNG of the answer's strip, without the metadata of the photo or document.
 | Can still be sent | Why |
 | --- | --- |
 | A nickname, another person's name, a badly misread name | SNAPTIX does not know it |
+| The name in another script than on the roster (राहुल for Rahul) | The two are not compared. In the script of the roster it is found |
+| One part of the name in small letters, or inside a sentence in a script without capitals | It may be an ordinary word of the answer |
+| A short roll number without a label ("Roll 42") | It may be any number |
 | An unlabelled name in reference documents ("Prepared by ...") | It cannot be told from subject matter |
 | A signature or handwriting in a picture, if it was not read as text | Only with `VISUAL_EVALUATION_ENABLED`, which is off by default |
 | Personal details that faculty type into a question, model answer or rubric | These are what the answer is judged by |
