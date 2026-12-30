@@ -431,7 +431,7 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [docs/performance.md](docs/performance.md) | Measured times and database queries, how to repeat it, and what it does not show |
 | [docs/security.md](docs/security.md) | Security measures, accounts, remaining risks |
 | [docs/accounts-roadmap.md](docs/accounts-roadmap.md) | How individual accounts were introduced, and remaining debt |
-| [docs/MONDAY_DEMO.md](docs/MONDAY_DEMO.md) | Earlier demo runbook (historical; talk track still useful) |
+| [docs/MONDAY_DEMO.md](docs/MONDAY_DEMO.md) | Earlier demo runbook (historical), with a talk track and answers to likely questions |
 | `/roadmap` in the running app | Implemented vs. planned features |
 
 ---

@@ -37,7 +37,7 @@ GitHub → Settings → Branches (or Rules) → `main`:
 - [ ] The key belongs to a project **with billing**. Google's [terms](https://ai.google.dev/gemini-api/terms) say not to send personal
   information on a free key, and that people may read what is sent.
 - [ ] The key's daily limit covers the planned number of answers, twice ([DEMO.md](DEMO.md#the-day-before)).
-- [ ] The whole demonstration ([DEMO.md](DEMO.md)) once, in a browser, on a demo database.
+- [ ] `scripts/demo.sh rehearse` passes, and a person has gone through the whole demonstration ([DEMO.md](DEMO.md)) once.
 
 ## 5. Merge
 

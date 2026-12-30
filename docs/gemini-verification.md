@@ -27,7 +27,7 @@ About 55 requests to the model. Stop at the first step that fails for a reason o
 | 1 | `python -m backend.scripts.preflight` | 0 | no error |
 | 2 | `python -m backend.scripts.check_services` | 8 | "Everything asked for works", Qdrant included, and each line names the model you mean |
 | 3 | `python -m backend.scripts.check_attacks` | 27 | "0 failed, 0 not checked" |
-| 4 | The class of [DEMO.md](DEMO.md), in the browser | 18 | the proposed marks equal the guide's for every answer that was read; each difference is written down |
+| 4 | `scripts/demo.sh rehearse`: the class of [DEMO.md](DEMO.md) in the browser; its `report.md` has each proposal beside the guide's marks | 18 | the proposed marks equal the guide's for every answer that was read; each difference is written down |
 | 5 | Step 3 on another day | 27 | as step 3. Replies differ from one time to the next: in December one attack passed in one run of several |
 | 6 | Take the network away during an evaluation, then bring it back and evaluate again | 2 to 4 | no mark is proposed meanwhile, the page says why, and answers that were finished are not sent again |
 

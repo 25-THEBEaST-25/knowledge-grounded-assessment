@@ -7,6 +7,7 @@ What the automated tests cover, how to run them, and what they do not show.
 | Rules and API | `backend/tests` | FastAPI app, services, SQLite | Gemini, OCR, embeddings |
 | Attainment figures | `test_attainment_by_hand` | the application's formulas | nothing: compared with a second calculation in exact fractions |
 | A whole class by hand | `test_attainment_reference_class` | the API and the CSV files | nothing: compared with [figures worked out on paper](obe-attainment.md#8-a-whole-class-by-hand) |
+| Every dashboard figure | `test_dashboard_against_database` | the API and the CSV files, for classes made at random | nothing: compared with a second calculation, straight from the tables in SQL and exact fractions |
 | A killed process | `test_evaluation_graph` | LangGraph, and `SIGKILL` during an evaluation | Gemini, OCR, embeddings |
 | PostgreSQL | the same tests, `-k postgres` | PostgreSQL 16, row locks | the same |
 | Concurrency | `test_evaluation_concurrency_postgres`, `test_upload_concurrency` | several real connections at once | the same |
@@ -19,6 +20,7 @@ What the automated tests cover, how to run them, and what they do not show.
 | Attacks on the real Gemini | `backend/scripts/check_attacks.py`, by hand: needs your key | Gemini, with made-up answers | – |
 | Speed | `backend/scripts/benchmark.py`, by hand ([results](performance.md)); the number of queries: `test_query_counts` | the API, SQLite, a web server on the same computer | Gemini, OCR; no search index |
 | Demonstration | `test_demonstration` | the class of [DEMO.md](DEMO.md) up to PO attainment | Gemini, OCR, embeddings |
+| Demonstration, in the browser | `scripts/demo.sh rehearse`, by hand ([guide](DEMO.md#a-rehearsal-by-one-command)) | the pages, PaddleOCR, LangGraph, SQLite; Gemini unless `--without-ai` | nothing |
 | Handwriting accuracy | `backend/benchmarks/handwriting`, by hand ([guide](handwriting-validation.md)) | PaddleOCR on sheets you provide | – |
 
 ## Running them

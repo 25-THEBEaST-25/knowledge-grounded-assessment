@@ -28,9 +28,23 @@ Only one SNAPTIX can run at a time: stop the normal one first. Then, at http://l
   model with a higher limit (`GEMINI_MODEL`, tried with `gemini-3.5-flash-lite`), or `SECOND_READING_ENABLED=false`.
 - [ ] Three browser profiles (or private windows), because one browser holds one signed-in session: **admin**, **faculty**, **student**.
 - [ ] The admin has invited the faculty member, and the faculty account exists (step 1 below shows it once more with a grader).
+- [ ] `scripts/demo.sh rehearse` passes (next section), or you know why not.
 - [ ] Go through all steps once. Read the four sheets `23CS002` to `23CS005` in advance (steps 3 and 4) and leave only `23CS001`
   for the audience: the first sheet of a day is slow, because PaddleOCR loads its models.
 - [ ] Decide what to say if the internet fails (see [below](#if-something-goes-wrong)): every step except the AI's proposal works without it.
+
+## A rehearsal by one command
+
+```bash
+scripts/demo.sh rehearse                 # with Gemini: 18 requests for the class
+scripts/demo.sh rehearse --without-ai    # needs neither the internet nor a key
+```
+
+It does every step below in a real browser, on ports 8100 and 3100: from the first invitation to PO attainment and the paper without the AI,
+with the real OCR engine and the real workflow. Your demo database is not touched: it makes one of its own in `frontend/rehearsal-results/`, and
+leaves there a screenshot of each step and `report.md`, with what was proposed for each answer beside the marks of this guide. It fails if a
+page shows another figure than this guide, or if a page or the server reports an error. A difference between a proposal and the guide is no
+failure, but written down. Needs Chromium once: `cd frontend && npx playwright install chromium`.
 
 ## The class
 

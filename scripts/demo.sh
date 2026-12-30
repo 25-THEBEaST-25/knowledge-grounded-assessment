@@ -6,6 +6,7 @@
 #   scripts/demo.sh admin EMAIL "Full Name"     create the demo admin (asks for the password; it is never shown)
 #   scripts/demo.sh owner EMAIL                 optional: a ready-made [DEMO] assessment owned by that faculty account
 #   scripts/demo.sh backend                     only the API, in this terminal (http://localhost:8000)
+#   scripts/demo.sh rehearse [--without-ai]     do every step of docs/DEMO.md in a browser, on a database of its own
 #   scripts/start.sh --demo                     the API and the app in the background; stop with scripts/stop.sh
 #
 # To start again from nothing, stop the backend and delete demo.db and demo_storage/ (demo data only).
@@ -33,6 +34,10 @@ case "${1:-}" in
     "$PY" -m backend.scripts.demo_seed --out demo_assets --owner "$2" ;;
   backend)
     exec "$PY" -m uvicorn backend.app.main:app --port 8000 ;;
+  rehearse)
+    if [ "${2:-}" = "--without-ai" ]; then export GEMINI_API_KEY=""; fi
+    export SNAPTIX_PYTHON="$PWD/$PY"; [ "$PY" = python3 ] && SNAPTIX_PYTHON="$(command -v python3)"
+    cd frontend && exec npx playwright test -c playwright.rehearsal.config.ts ;;
   *)
-    sed -n '2,12p' "$0"; exit 2 ;;
+    sed -n '2,13p' "$0"; exit 2 ;;
 esac

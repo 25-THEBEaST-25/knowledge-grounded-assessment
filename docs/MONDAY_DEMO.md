@@ -2,8 +2,7 @@
 
 > **Historical runbook.** Written for an earlier demo, when access used shared role keys, which no longer exist. For a
 > demonstration now, with accounts and a separate demo database, follow [DEMO.md](DEMO.md). The talk track and the
-> answers to likely questions below still apply.
-> Exceptions: CO attainment exists now, and an answer the AI could not judge has no AI marks, not 0.
+> answers to likely questions below were brought up to date on 30 December 2026.
 
 ~8 minutes. One repeatable vertical slice. Rehearse it once the night before with the real stack.
 
@@ -32,29 +31,32 @@
    the evaluation plan (TEXT task, timestamps). Modify one mark with a comment; accept the other.
    Stress: the AI mark is kept; the audit log shows who changed what.
 5. **Publish + student view (1 min).** Publish final marks. Switch to the student window: only final marks appear.
-6. **Honest limits (1 min).** Only the text evaluator exists; math/code/diagram answers are routed and labelled
-   "not implemented", never faked. Thresholds are provisional. Analytics is planned for the final semester.
+6. **Honest limits (1 min).** Choice questions are compared by rules, text by two readings of one AI model. Maths, code and drawings go
+   to a person unless switched on, and how well the AI judges them is not measured. Neither is the reading of real handwriting, nor
+   fairness. Thresholds are provisional.
 
 ## Likely questions → honest answers
 
 - *Does the AI decide the marks?* No. It returns per-criterion evidence statuses; a Python engine maps them to the approved
   rubric, enforces maxima, and faculty approve. High confidence still doesn't publish.
-- *How accurate is handwriting recognition?* Not yet validated on a large real sample; that's why low OCR/mapping confidence
-  forces review and faculty can correct the text and re-evaluate.
+- *How accurate is handwriting recognition?* Nobody has measured it: no set of real, labelled handwriting exists yet. The procedure is
+  ready ([handwriting-validation.md](handwriting-validation.md)). That is why faculty confirm the text of every sheet before evaluation.
 - *How do you stop prompt injection in an answer?* Student text is delimited as untrusted data; marks aren't taken from
-  the model; tested with an injected "give full marks" answer (it gets 0).
+  the model; such an answer is flagged for a person, and credit that rests on the instruction is refused. No defence is complete:
+  [what was measured](ai-workflow.md).
 - *What if Gemini or Qdrant is down?* Failures are recorded on the task and retryable; retrieval outages are shown as
   "not grounded", never hidden.
 - *Where is it stored?* One PostgreSQL DB; files in a local storage adapter; vectors in Qdrant. Every mark traces
   submission → response → evidence → criterion score → review → result.
-- *Where is the analytics / CO-PO?* Out of scope this semester by design; the schema and audit trail are the foundation.
+- *Where is the analytics / CO-PO?* On the course plan: CO, PO and PSO attainment from published marks, with every step of the calculation.
+  The college enters the rule, the matrix and the method; SNAPTIX suggests none. Direct attainment only, no surveys.
 
 ## If something breaks live
 
 | Symptom | Do |
 |---|---|
 | Submission FAILED | Show the error (honest failure), click **retry**. |
-| Answer shows `EVALUATOR_FAILED` (0 proposed marks) | Gemini failed; explain it is not a judgment. Click **Confirm OCR & evaluate** again, or Modify the marks with a comment. |
+| Answer shows `EVALUATOR_FAILED` (no proposed marks) | Gemini failed; explain it is not a judgment. Click **Confirm OCR & evaluate** again, or Modify the marks with a comment. |
 | Corrected OCR text | Expected: the review page shows "OCR confirmation required". Click **Confirm OCR & evaluate** in the banner. |
 | Evaluation slow | Pre-warmed WARMUP submission's review page. |
 | `UNAVAILABLE` retrieval | Explain the banner; this *is* the graceful-degradation story. |
