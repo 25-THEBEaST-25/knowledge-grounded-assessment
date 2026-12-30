@@ -59,8 +59,9 @@ async function addSheet(page: Page, roll: string, path: string) {
 
 async function evaluate(page: Page) {
   await page.getByRole("button", { name: "Confirm OCR & evaluate" }).click();
-  await expect(page.getByRole("button", { name: "Evaluating…" })).toHaveCount(0, { timeout: 15 * 60_000 });
-  await expect(page.getByText(/AI-proposed marks: |Marks proposed by fixed rules|No AI marks/).first()).toBeVisible();
+  // The answer that is open has its outcome, and then the whole sheet: the real AI can take a minute for each answer.
+  await expect(page.getByText(/AI-proposed marks: |Marks proposed by fixed rules|No AI marks(?! yet)/).first()).toBeVisible({ timeout: 15 * 60_000 });
+  await expect(page.getByText(/Evaluation is running|This submission is being evaluated/)).toHaveCount(0, { timeout: 15 * 60_000 });
 }
 
 /** What is proposed for the answer that is open: a number, or null and the reason the page gives. */
@@ -82,6 +83,13 @@ async function decide(page: Page, question: string, marks: number, outOf: number
   }
   await expect(page.getByText(`Faculty-reviewed final marks: ${marks}/${outOf}`)).toBeVisible();
   return proposed;
+}
+
+/** After each sheet, so that a rehearsal that stops leaves what it has. */
+function report() {
+  writeFileSync(join(DIR, "report.md"), `# Rehearsal of ${new Date().toISOString().slice(0, 16)} UTC\n\nOCR: PaddleOCR, on printed text. AI: ${
+    WITH_AI ? `Gemini, ${process.env.GEMINI_MODEL || "the default model"}` : "none: GEMINI_API_KEY was not set"}. Made-up answers only.\n\n`
+    + `| Sheet | Question | Proposed | Guide | |\n| --- | --- | --- | --- | --- |\n${lines.join("\n")}\n`);
 }
 
 test("the demonstration, from the first invitation to PO attainment", async ({ browser }) => {
@@ -141,6 +149,7 @@ test("the demonstration, from the first invitation to PO attainment", async ({ b
       const a = await decide(faculty, "Q1a", q1a, 4), b = await decide(faculty, "Q1b", q1b, 2);
       for (const [q, proposed, final] of [["Q1a", a, q1a], ["Q1b", b, q1b]] as const)
         lines.push(`| ${roll} | ${q} | ${proposed.marks ?? "none"} | ${final} | ${proposed.marks === null ? proposed.says : proposed.marks === final ? "as the guide" : "**differs**"} |`);
+      report();
       expect(read.length).toBeGreaterThan(20);
       await faculty.getByRole("button", { name: "Publish final marks" }).click();
       await expect(faculty.getByText("Published: the student can now see final marks.")).toBeVisible();
@@ -207,8 +216,5 @@ test("the demonstration, from the first invitation to PO attainment", async ({ b
     await shot(faculty, "choice-paper");
   });
 
-  writeFileSync(join(DIR, "report.md"), `# Rehearsal of ${new Date().toISOString().slice(0, 16)} UTC\n\nOCR: PaddleOCR, on printed text. AI: ${
-    WITH_AI ? `Gemini, ${process.env.GEMINI_MODEL || "the default model"}` : "none: GEMINI_API_KEY was not set"}. Made-up answers only.\n\n`
-    + `| Sheet | Question | Proposed | Guide | |\n| --- | --- | --- | --- | --- |\n${lines.join("\n")}\n`);
   expect(failures, "errors of a page or the server").toEqual([]);
 });

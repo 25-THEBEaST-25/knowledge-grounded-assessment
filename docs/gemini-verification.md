@@ -3,11 +3,14 @@
 What to run before anybody says that SNAPTIX works with a Gemini model, and how to record it. Tests in CI use scripted replies:
 they show what SNAPTIX does with a reply, never what Gemini says.
 
-## State on 29 December 2026
+The first try with a slow model found a defect that no instant reply had shown: on SQLite nobody else could save, or open some pages, while the
+AI was awaited. Corrected on 30 December 2026 (`test_others_can_save_while_the_ai_is_awaited`).
+
+## State on 30 December 2026
 
 | Model | State |
 | --- | --- |
-| `gemini-3.6-flash` (the default) | **UNVERIFIED.** It answered one plain greeting. Every request of SNAPTIX itself was refused: overloaded (503), timed out (504), then the free key's limit of 20 requests a day (429). SNAPTIX proposed no marks and said why |
+| `gemini-3.6-flash` (the default) | **UNVERIFIED: step 4 was begun and not finished.** On 30 December, with the real LangGraph 1.3.6 and PaddleOCR: two answers were judged, each in two readings that agreed, and got the guide's marks (`23CS003` Q1a 4 of 4, `23CS004` Q1a 0 of 4). Two answers got none, because the model was overloaded (503) or did not answer in 60 seconds (504); SNAPTIX said so and proposed nothing. An answer took 51 to 76 seconds. The other steps were not tried. Two answers say nothing about fairness |
 | `gemini-3.5-flash-lite` | Steps 2, 3 and 4 passed with made-up answers, but with a stand-in for the LangGraph package |
 | `gemini-embedding-001` | Texts are embedded; not yet together with a real Qdrant server |
 

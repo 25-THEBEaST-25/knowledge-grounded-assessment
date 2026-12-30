@@ -28,7 +28,8 @@ Only one SNAPTIX can run at a time: stop the normal one first. Then, at http://l
   model with a higher limit (`GEMINI_MODEL`, tried with `gemini-3.5-flash-lite`), or `SECOND_READING_ENABLED=false`.
 - [ ] Three browser profiles (or private windows), because one browser holds one signed-in session: **admin**, **faculty**, **student**.
 - [ ] The admin has invited the faculty member, and the faculty account exists (step 1 below shows it once more with a grader).
-- [ ] `scripts/demo.sh rehearse` passes (next section), or you know why not.
+- [ ] `scripts/demo.sh rehearse` passes (next section), or you know why not. On 30 December 2026 the default model needed about a minute for an
+  answer and was overloaded for some: evaluate the sheets before the audience comes, and have the [paper without the AI](#without-the-ai) ready.
 - [ ] Go through all steps once. Read the four sheets `23CS002` to `23CS005` in advance (steps 3 and 4) and leave only `23CS001`
   for the audience: the first sheet of a day is slow, because PaddleOCR loads its models.
 - [ ] Decide what to say if the internet fails (see [below](#if-something-goes-wrong)): every step except the AI's proposal works without it.
