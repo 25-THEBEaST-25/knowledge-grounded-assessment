@@ -375,7 +375,7 @@ export default function AssessmentHub({
 
       {detail && <TeamCard assessmentId={id} owner={detail.my_role === "owner"} canPublish={detail.can_publish} />}
       {detail && <StudentsCard assessmentId={id} owner={detail.my_role === "owner"} lock={detail.content_lock}
-        answered={detail.instructions_answered} uploads={detail.student_uploads} onSaved={() => void load()} />}
+        answered={detail.instructions_answered} uploads={detail.student_uploads} sheets={dash?.submissions.length} onSaved={() => void load()} />}
 
       {detail && <AssessmentTermCard assessmentId={id} term={detail} owner={detail.my_role === "owner"} onSaved={() => void load()} />}
 

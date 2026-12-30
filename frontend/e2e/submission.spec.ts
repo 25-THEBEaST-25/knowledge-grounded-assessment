@@ -35,6 +35,7 @@ test("an uploaded sheet is processed, then evaluated only after OCR confirmation
   await expect(row(page, roll).getByRole("link", { name: "Open review" })).toHaveCount(0);
   await expect(row(page, roll)).toContainText("NEEDS_REVIEW"); // the page polls by itself
   await expect(page.getByText("No evaluation results yet.")).toBeVisible(); // nothing is marked before confirmation
+  await expect(page.getByTestId("roster")).toContainText(roll); // the student can be invited without loading the page again
 
   await row(page, roll).getByRole("button", { name: "Confirm OCR & evaluate" }).click();
   await expect(row(page, roll)).toContainText("EVALUATING");
