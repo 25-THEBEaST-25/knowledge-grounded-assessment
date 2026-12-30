@@ -369,7 +369,7 @@ on every push and pull request to `main`.
 - **Direct attainment only.** From assessments, for one faculty member's own courses; no surveys.
 - **Rubrics are not versioned.** A rubric already used for grading cannot be replaced.
 
-The complete list, including technical debt, is in
+What each limit means and what would remove it is in [docs/limitations.md](docs/limitations.md); technical debt is in
 [docs/assessment-workflow.md](docs/assessment-workflow.md#known-limitations-and-technical-debt).
 
 ## Future scope
@@ -409,7 +409,14 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Technical architecture and diagrams |
 | [docs/ai-workflow.md](docs/ai-workflow.md) | The LangGraph workflow: steps, conditions, state, retries, what a person decides |
-| [docs/project-report.md](docs/project-report.md) | Abstract, scope, modules, use cases, data flow (levels 0 to 2), class and sequence diagrams |
+| [docs/project-report.md](docs/project-report.md) | **The academic report**: every chapter from abstract to references, with use-case, activity, data-flow, class and sequence diagrams |
+| [docs/completion-report.md](docs/completion-report.md) | What is finished, what is not, and what the owner has to decide |
+| [docs/requirements.md](docs/requirements.md) | Functional and non-functional requirements, where each is built and what checks it |
+| [docs/technology-report.md](docs/technology-report.md) | The technologies, why each was chosen, versions |
+| [docs/methodology.md](docs/methodology.md) | The algorithms, from splitting a sheet to PO attainment |
+| [docs/test-report.md](docs/test-report.md) | Test and security report with exact results |
+| [docs/limitations.md](docs/limitations.md) | Known limitations and future enhancements |
+| [docs/viva.md](docs/viva.md) | Questions an examiner may ask, with honest answers |
 | [docs/user-guide.md](docs/user-guide.md) | For faculty, students and administrators: what to click and what happens then |
 | [docs/database.md](docs/database.md) | ER diagrams with every table and column (generated from the code) |
 | [docs/api.md](docs/api.md) | Every API request, who may send it and its fields (generated from the code) |
@@ -424,7 +431,7 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [docs/handwriting-validation.md](docs/handwriting-validation.md) | Handwriting OCR and answer-mapping benchmark: dataset format, metrics, validation plan |
 | [backend/README.md](backend/README.md) | Backend setup, configuration, API, curl walkthrough, tests |
 | [frontend/README.md](frontend/README.md) | Frontend setup and route overview |
-| [docs/DEMO.md](docs/DEMO.md) | The 20-minute demonstration for faculty, from question paper to PO attainment, on a separate demo database |
+| [docs/DEMO.md](docs/DEMO.md) | The 15-minute demonstration for faculty, from question paper to PO attainment, on a separate demo database; also without the AI |
 | [docs/release-checklist.md](docs/release-checklist.md) | From pull requests to `main`: review, protection, merge order, upgrade, going back |
 | [docs/review-guide.md](docs/review-guide.md) | For the independent reviewer: what to read, what to try to break, how to decide |
 | [docs/deployment.md](docs/deployment.md) | Configuration, HTTPS, moving older data, backups and restores, production checklist |

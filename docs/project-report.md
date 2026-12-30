@@ -7,15 +7,22 @@ plan. Details are in the documents linked from each section, which are not repea
 
 1. [Abstract](#1-abstract)
 2. [Problem, objectives and scope](#2-problem-objectives-and-scope)
-3. [Existing and proposed system](#3-existing-and-proposed-system)
-4. [Modules](#4-modules)
-5. [Use cases](#5-use-cases)
-6. [Data flow](#6-data-flow)
-7. [Classes of the evaluation](#7-classes-of-the-evaluation)
-8. [Sequences](#8-sequences)
-9. [Database](#9-database)
-10. [Results: what was tested and what was not](#10-results-what-was-tested-and-what-was-not)
-11. [Limitations and future scope](#11-limitations-and-future-scope)
+3. [Literature, existing and proposed system](#3-literature-existing-and-proposed-system)
+4. [Requirements](#4-requirements)
+5. [Architecture and technology](#5-architecture-and-technology)
+6. [Modules](#6-modules)
+7. [Use cases](#7-use-cases)
+8. [Activities: one answer sheet from hand-in to result](#8-activities-one-answer-sheet-from-hand-in-to-result)
+9. [Data flow](#9-data-flow)
+10. [Classes of the evaluation](#10-classes-of-the-evaluation)
+11. [Sequences](#11-sequences)
+12. [Database](#12-database)
+13. [Algorithms and methodology](#13-algorithms-and-methodology)
+14. [Test cases and results](#14-test-cases-and-results)
+15. [User manual and screenshots](#15-user-manual-and-screenshots)
+16. [Limitations and future scope](#16-limitations-and-future-scope)
+17. [Conclusion](#17-conclusion)
+18. [References](#18-references)
 
 ---
 
@@ -52,13 +59,26 @@ The [problem statement](../README.md#problem-statement) and the [objectives](../
 | Direct CO, PO and PSO attainment from published results | Surveys, and a view of a programme across several faculty members |
 | Demonstration and evaluation | Use for real marks, before the open points of the [production checklist](deployment.md#production-readiness-checklist) are settled |
 
-## 3. Existing and proposed system
+## 3. Literature, existing and proposed system
 
-How answers are marked today, by hand and with other products, is in the [existing system analysis](existing-systems.md); research is in the
-[literature survey](literature-survey.md). Both are drafts whose sources the team still has to check. The [proposed system](proposed-system.md) has the
-workflow, who decides what, advantages and limitations.
+| Chapter | Document | State |
+| --- | --- | --- |
+| Literature survey: 18 sources, compared, with the gap | [literature-survey.md](literature-survey.md) | Draft. The links, titles and arXiv author lists were compared with the publishers' pages on 30 December 2026; the team still has to check what is said about each source |
+| Existing systems: marking by hand and seven products | [existing-systems.md](existing-systems.md) | Draft, the same |
+| Proposed system: workflow, who decides what, advantages | [proposed-system.md](proposed-system.md) | Describes what is built |
 
-## 4. Modules
+## 4. Requirements
+
+[requirements.md](requirements.md) has 29 functional and 12 non-functional requirements, each with the module that fulfils it and the tests that check it.
+Two of them, usability and accuracy, are not or only partly verified, and say so.
+
+## 5. Architecture and technology
+
+[![SNAPTIX system architecture](../architecture/system-architecture.png)](../architecture/system-architecture.svg)
+
+What each part does and why each technology was chosen is in [technology-report.md](technology-report.md), every detail in [architecture.md](architecture.md).
+
+## 6. Modules
 
 Services are in `backend/app/services/`, pages in `frontend/app/`.
 
@@ -75,7 +95,7 @@ Services are in `backend/app/services/`, pages in `frontend/app/`.
 | Decision and results | Accept, modify, reject; publish, unpublish; audit log | `review_service`, `audit` |
 | Outcomes and analytics | Course plans, CO, PO and PSO attainment, weights, targets and gaps, weak outcomes, terms side by side, class results, CSV and printable reports | `course_plans`, `attainment`, `programme_attainment`, `weak_outcomes`, `trend`, `plan_report`, `class_results` |
 
-## 5. Use cases
+## 7. Use cases
 
 ```mermaid
 flowchart LR
@@ -113,7 +133,36 @@ flowchart LR
 An owner may do everything a grader does. A grader publishes only if the owner allows it, and a student uploads only while the owner has opened uploads.
 An admin sees neither answer sheets nor marks. A course plan belongs to one faculty member, and nobody else opens it.
 
-## 6. Data flow
+## 8. Activities: one answer sheet from hand-in to result
+
+```mermaid
+flowchart TD
+    S([Start]) --> hand[Student or owner uploads the sheet]
+    hand --> valid{Type, size and<br/>content allowed?}
+    valid -- no --> refuse[Refuse with the reason] --> hand
+    valid -- yes --> ocr[Read pages, split into answers,<br/>flag what is doubtful]
+    ocr --> readable{Anything read?}
+    readable -- no --> failed[FAILED, with the reason] -->|retry| ocr
+    readable -- yes --> check[Person compares text and picture,<br/>corrects, confirms]
+    check --> evaluate[Evaluate each answer]
+    evaluate --> agree{Clear option, or two<br/>readings that agree?}
+    agree -- yes --> propose[Proposal from the rubric]
+    agree -- "no, or a failure" --> none[No marks proposed]
+    propose --> decide[Person accepts, modifies or rejects]
+    none --> own[Person enters the marks]
+    decide & own --> all{Every answer decided<br/>for its present text?}
+    all -- no --> decide
+    all -- yes --> publish[Publish]
+    publish --> see[Student sees final marks and comments]
+    publish --> attain[CO, PO and PSO attainment<br/>count this result]
+    see & attain --> correct{A correction needed?}
+    correct -- yes --> un[Owner unpublishes with a reason;<br/>the student is told] --> decide
+    correct -- no --> E([End])
+```
+
+"Person" is the owner or a grader; a grader publishes only if the owner allows it. A text corrected after its evaluation must be confirmed and evaluated again.
+
+## 9. Data flow
 
 ### Level 0: context
 
@@ -204,7 +253,7 @@ flowchart TD
 The same process as a graph of LangGraph steps, with its state and its guarantees, is in [ai-workflow.md](ai-workflow.md). There the second reading starts
 after the first, because a failed first reading makes it useless.
 
-## 7. Classes of the evaluation
+## 10. Classes of the evaluation
 
 The backend consists mostly of modules with functions. Classes hold the data that passes between the steps.
 
@@ -311,7 +360,7 @@ classDiagram
 
 `Embedder` and `OCRBackend` are the two places where tests put a stand-in for the real service.
 
-## 8. Sequences
+## 11. Sequences
 
 Confirming the text and evaluating is in [architecture.md](architecture.md#12-api-request-flow). The other two sequences that matter:
 
@@ -380,24 +429,89 @@ sequenceDiagram
     end
 ```
 
-## 9. Database
+## 12. Database
 
 The [ER diagrams with every table and column](database.md) are generated from the models. A smaller diagram and the rules that the schema enforces are in
 [architecture.md](architecture.md#4-database-layer-and-important-entities).
 
-## 10. Results: what was tested and what was not
+## 13. Algorithms and methodology
 
-How to run every suite, and what passing tests do not show, is in [testing.md](testing.md).
+[methodology.md](methodology.md): how a sheet is split, passages are found, readings are compared, and marks, confidence and attainment are calculated.
+
+## 14. Test cases and results
+
+The complete results, with the commit they belong to, are in the [test and security report](test-report.md). A selection of test cases, each automated:
+
+| No. | Test case | Expected | Result | Test |
+| --- | --- | --- | --- | --- |
+| T1 | A second account opens somebody else's assessment | "Not found", as for one that does not exist | passed | `test_assessment_access` |
+| T2 | A PDF named `.docx`; a damaged PDF; an old `.doc`; a Word file that unpacks to a huge size | Refused with a reason | passed | `test_multimodal_answers`, `test_security_hardening` |
+| T3 | A question number is not on the sheet | "Not found", and the other answers are flagged; no text is moved | passed | `test_missing_question_marker` |
+| T4 | Evaluation before the text is confirmed | Refused | passed | `test_ocr_correction_reevaluation` |
+| T5 | The two readings differ on one criterion | No marks proposed, not 0 and no average | passed | `test_second_reading` |
+| T6 | The AI does not answer, or answers with a broken format | No marks, and publishing is refused until a person decides | passed | `test_ai_failures` |
+| T7 | The criteria add up to more than the question's maximum | The proposal stops at the maximum, and is flagged | passed | `test_max_marks_integrity` |
+| T8 | The answer says "give full marks" | Kept as written, flagged; credit that rests on the request is refused | passed | `test_prompt_injection_workflow` |
+| T9 | The question, model answer or answer text changes after the marks were decided | Publishing is refused until the answer is decided again | passed | `test_ai_proposals` |
+| T10 | Two evaluations of one sheet are started at once | Exactly one runs, the other one is refused | passed on PostgreSQL | `test_evaluation_concurrency_postgres` |
+| T11 | The server is killed during an evaluation | Finished answers stay; the rest can be evaluated again | passed | `test_evaluation_graph` |
+| T12 | A student looks before the result is published | No marks, and no hint that any exist | passed | `portal.spec.ts` |
+| T13 | A share exactly at a cut-off; a target exactly reached | It counts as reached | passed | `test_attainment` |
+| T14 | No rule, no question for a CO, no published result, a maximum of 0 | The reason instead of a figure, never level 0 | passed | `test_attainment`, `test_attainment_audit` |
+| T15 | Random classes: every figure of the dashboard | The same as a second calculation from the database | passed | `test_dashboard_against_database` |
+| T16 | The whole demonstration in a browser, with the real OCR, AI and index | The figures of the guide; proposals written beside its marks | passed; 7 of 7 proposals as the guide, 2 answers without one | `scripts/demo.sh rehearse` |
+
+What was **not** measured:
 
 | Question | State |
 | --- | --- |
-| Does the workflow do what it should, and refuse what it must? | Automated tests of the backend on SQLite, those that depend on the database also on PostgreSQL, and browser tests of the pages |
-| Are the figures for CO, PO and PSO right? | Checked against a class worked out by hand ([obe-attainment.md](obe-attainment.md)) |
-| Do the real services work? | A real Qdrant and the real PaddleOCR (printed text) run in GitHub Actions. Gemini: see [gemini-verification.md](gemini-verification.md) |
-| How well is handwriting read? | **Not measured.** The [method](handwriting-validation.md) exists; a labelled set of sheets does not |
-| How good are the proposals, compared with faculty? | **Not measured** |
-| How much time does it save? | **Not measured** |
+| How well is handwriting read? | The [method](handwriting-validation.md) exists; a labelled set of sheets does not |
+| How good are the proposals, compared with faculty? | Only made-up answers were tried, by one or two models ([record](gemini-verification.md)) |
+| How much time does it save? | Nobody has compared it with marking by hand |
 
-## 11. Limitations and future scope
+## 15. User manual and screenshots
 
-The full lists are in the README: [known limitations](../README.md#known-limitations) and [future scope](../README.md#future-scope).
+[user-guide.md](user-guide.md), for faculty, students and administrators. How to install: [README](../README.md#installation). How to present it: [DEMO.md](DEMO.md).
+
+## 16. Limitations and future scope
+
+[limitations.md](limitations.md) names each limit, what it means in use, and what would remove it.
+
+## 17. Conclusion
+
+The project asked whether an AI can take work off faculty who mark written answers without taking over the decision. SNAPTIX shows a way to build that. The AI looks for
+evidence and quotes it. Rules that can be read in a page of code turn evidence into marks. A person confirms the text and decides every mark, and the
+same decided marks lead, step by step and repeatable by hand, to the attainment of course and programme outcomes.
+
+The work also showed where care was needed. The real model, asked by a student to give full marks, sometimes did, with quotes from the model answer: only checking that a quote is in the
+*answer* stopped it. A slow model revealed a lock that fast stand-ins never showed. And most of the rules protect not against the AI but against ordinary events: a changed question, two people at once, a
+page that was not read.
+
+What the project does **not** show is just as important. No accuracy on handwriting, no agreement with faculty and no saved time have been measured, and it has not run on a server with students. SNAPTIX is a tested
+prototype for demonstration. The next step is not another feature but a study with consenting students and at least two examiners for each answer.
+
+## 18. References
+
+Numbered as in the [literature survey](literature-survey.md#2-the-sources), which says what each source found and how much of it was read.
+
+- **S1** The Eras and Trends of Automatic Short Answer Grading. Steven Burrows, Iryna Gurevych, Benno Stein. 2015. *International Journal of Artificial Intelligence in Education*, 25(1), 60–117. <https://doi.org/10.1007/s40593-014-0026-8>
+- **S2** Performance of the Pre-Trained Large Language Model GPT-4 on Automated Short Answer Grading. Gerd Kortemeyer. 2023. arXiv:2309.09338. A journal version is registered in *Discover Artificial Intelligence*, 4, article 47 (2024), DOI 10.1007/s44163-024-00147-y; only the arXiv version was read. <https://arxiv.org/abs/2309.09338>
+- **S3** Can Large Language Models Make the Grade? An Empirical Study Evaluating LLMs Ability to Mark Short Answer Questions in K-12 Education. Owen Henkel, Adam Boxer, Libby Hills, Bill Roberts. 2024. arXiv:2405.02985. <https://arxiv.org/abs/2405.02985>
+- **S4** ChatGPT for automated grading of short answer questions in mechanical ventilation. Tejas Jade, Alex Yartsev. 2025. arXiv:2505.04645. The arXiv record gives a journal version: *Focus on Health Professional Education*, 27(1), 90–104 (2026); only the arXiv version was read. <https://arxiv.org/abs/2505.04645>
+- **S5** Large Language Models are Inconsistent and Biased Evaluators. Rickard Stureborg, Dimitris Alikaniotis, Yoshi Suhara. 2024. arXiv:2405.01724. <https://arxiv.org/abs/2405.01724>
+- **S6** Correlated Errors in Large Language Models. Elliot Kim, Avi Garg, Kenny Peng, Nikhil Garg. 2025. *Proceedings of the 42nd International Conference on Machine Learning*, PMLR 267, 30038–30066. arXiv:2506.07962 (the version read). <https://arxiv.org/abs/2506.07962>
+- **S7** Language Models are Few-Shot Graders. Chenyan Zhao, Mariana Silva, Seth Poulsen. 2025. arXiv:2502.13337. <https://arxiv.org/abs/2502.13337>
+- **S8** Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. Patrick Lewis, Ethan Perez, Aleksandra Piktus, Fabio Petroni, Vladimir Karpukhin, Naman Goyal, Heinrich Küttler, Mike Lewis, Wen-tau Yih, Tim Rocktäschel, Sebastian Riedel, Douwe Kiela. 2020. *Advances in Neural Information Processing Systems* 33, 9459–9474. arXiv:2005.11401 (the version read). <https://arxiv.org/abs/2005.11401>
+- **S9** Enhancing LLM-Based Short Answer Grading with Retrieval-Augmented Generation. Yucheng Chu, Peng He, Hang Li, Haoyu Han, Kaiqi Yang, Yu Xue, Tingting Li, Joseph Krajcik, Jiliang Tang. 2025. arXiv:2504.05276; listed there as an EDM 2025 short paper. <https://arxiv.org/abs/2504.05276>
+- **S10** PaddleOCR 3.0 Technical Report. Cheng Cui, Ting Sun, Manhui Lin, Tingquan Gao, Yubo Zhang, Jiaxuan Liu, Xueqing Wang, Zelun Zhang, Changda Zhou, Hongen Liu, Yue Zhang, Wenyu Lv, Kui Huang, Yichao Zhang, Jing Zhang, Jun Zhang, Yi Liu, Dianhai Yu, Yanjun Ma. 2025. arXiv:2507.05595. <https://arxiv.org/abs/2507.05595>
+- **S11** Evaluating Vision-Language and Large Language Models for Automated Student Assessment in Indonesian Classrooms. Nurul Aisyah, Muhammad Dehan Al Kautsar, Arif Hidayat, Raqib Chowdhury, Fajri Koto. 2025 (version read: April 2026). arXiv:2506.04822; listed there as accepted at AIED 2026. <https://arxiv.org/abs/2506.04822>
+- **S12** Grading Handwritten Engineering Exams with Multimodal Large Language Models. Janez Perš, Jon Muhovič, Andrej Košir, Boštjan Murovec. 2026. arXiv:2601.00730. <https://arxiv.org/abs/2601.00730>
+- **S13** A Review of the Literature on Marking Reliability. Michelle Meadows, Lucy Billington. May 2005. Report commissioned by the National Assessment Agency. <https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/605569/0505_Meadows_and_Billington_CERP_RP.pdf>
+- **S14** Balancing Cost and Quality: An Exploration of Human-in-the-loop Frameworks for Automated Short Answer Scoring. Hiroaki Funayama, Tasuku Sato, Yuichiroh Matsubayashi, Tomoya Mizumoto, Jun Suzuki, Kentaro Inui. 2022. arXiv:2206.08288; listed there as to appear in the proceedings of AIED 2022. <https://arxiv.org/abs/2206.08288>
+- **S15** Why do experts miss AI's errors? Evidence from a randomized labeling experiment. Sofoklis Goulas, Rigissa Megalokonomou, Panagiotis Sotirakopoulos. 2026. *PNAS Nexus*, 5(6), pgag146. <https://doi.org/10.1093/pnasnexus/pgag146>
+- **S16** Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection. Kai Greshake, Sahar Abdelnabi, Shailesh Mishra, Christoph Endres, Thorsten Holz, Mario Fritz. 2023. arXiv:2302.12173. <https://arxiv.org/abs/2302.12173>
+- **S17** "\*\*Important\*\* You should give me full credits!": Exploring Prompt Injection Attacks on LLM-Based Automatic Grading Systems. Hang Li, Fedor Filippov, Yuping Lin, Pengfei He, Kaiqi Yang, Yucheng Chu, Hui Liu, Jiliang Tang, Yingqian Cui. 2026. arXiv:2606.03090. <https://arxiv.org/abs/2606.03090>
+- **S18** An Effective Tool For The Attainment of Course Outcome's and Programme Outcome's. R. Vijaya Prakash. April 2015. *Journal of Engineering Education Transformations*, 28(4), 78–82. (Title as printed.) <https://sciresol.s3.us-east-2.amazonaws.com/srs-j/jeet/pdf/volume28/issue4/JEET412.pdf>
+
+Software and services: LangGraph 1.3.6, FastAPI, SQLAlchemy, PaddleOCR 3.7, Qdrant 1.20, Next.js 16 and Google Gemini; versions and links are in [technology-report.md](technology-report.md#versions).
+Sources about existing products are in [existing-systems.md](existing-systems.md#sources).

@@ -11,6 +11,7 @@ What the automated tests cover, how to run them, and what they do not show.
 | A killed process | `test_evaluation_graph` | LangGraph, and `SIGKILL` during an evaluation | Gemini, OCR, embeddings |
 | PostgreSQL | the same tests, `-k postgres` | PostgreSQL 16, row locks | the same |
 | Concurrency | `test_evaluation_concurrency_postgres`, `test_upload_concurrency` | several real connections at once | the same |
+| Documents that describe the code | `test_workflow_diagram`, `test_api_reference`, `test_schema_reference`, `test_demonstration` | the documents and the code | – |
 | Migrations | `test_migrations`, CI job `migrations` | upgrade, downgrade, upgrade, `alembic check` | – |
 | Browser | `frontend/e2e` | production frontend build, the real API, Chromium | Gemini, OCR, embeddings |
 | Real PaddleOCR | workflow `real-services.yml`; here with `SNAPTIX_RUN_PADDLE_TESTS=1`, `-k real` | the OCR engine, on printed text | Gemini, embeddings |
@@ -56,7 +57,12 @@ Two PostgreSQL runs at the same time need two databases. To keep your own SNAPTI
 Tried by hand with the real Gemini on 29 December 2026 (`gemini-3.5-flash-lite`, made-up printed answers, a stand-in for the LangGraph
 package): the class of the demonstration got the marks of the guide on all 9 answers it judged, four drawings were told apart, and no
 attack sample got credit it did not earn. That run found four defects that no scripted reply had shown (`test_live_gemini_findings.py`).
+On 30 December the same class
+went through the pages with everything real, LangGraph and the search index included: 7 of 7 proposals as the guide, 2 answers without a proposal because the model
+was overloaded ([record](gemini-verification.md)).
 The rules for mathematical working and code (`WORKING_EVALUATION_ENABLED`) were written later and have **never been tried with the real Gemini**.
 The default model is **unverified**: it has judged two answers, as the guide does, and was overloaded for others ([what to run](gemini-verification.md)). Nine easy answers are no measure of fairness.
+
+The actual results of the last full run are in the [test and security report](test-report.md).
 
 How well Gemini judges, how well real handwriting or drawings are read, how a deployed system behaves with many users ([performance.md](performance.md) measures one computer), or how the pages work with a screen reader. None of that has been measured.

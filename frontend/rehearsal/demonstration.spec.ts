@@ -293,6 +293,7 @@ test("the demonstration: what is prepared, the 11 steps, and the paper without t
     }
     await faculty.getByRole("link", { name: "Open the printable report" }).click();
     await expect(faculty.getByRole("heading", { name: "Attainment report" })).toBeVisible();
+    await expect(faculty.getByText("1.1667").first()).toBeVisible(); // the figures, not only the page around them
     await shot(faculty, "report");
     await faculty.pdf({ path: join(DIR, "reports", "attainment-report.pdf"), format: "A4", printBackground: true });
   });

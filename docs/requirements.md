@@ -36,7 +36,7 @@ names files in `backend/tests/` without `test_` and `.py`, or browser tests in `
 | FR19 | treat answers and material as data, never as instructions to the AI | `prompt_data` | `prompt_injection_workflow`, `prompt_data` |
 | **Decision and results** | | | |
 | FR20 | let a person accept, modify or reject every proposal, with a comment for a change, and keep earlier decisions | `review_service` | `review_and_audit_trail`, `review.spec.ts` |
-| FR21 | publish only when every answer is decided for the texts as they are now | `review_service` | `question_version`, `published_lock` |
+| FR21 | publish only when every answer is decided for the texts as they are now | `review_service` | `ai_proposals`, `published_lock` |
 | FR22 | show students only published results, with final marks and comments | `api/assessments.py`, `student_portal` | `assessment_access`, `portal.spec.ts` |
 | FR23 | let only the owner unpublish, with a reason for the record and a message to the student | `review_service` | `published_lock`, `published.spec.ts` |
 | FR24 | record who did what and when | `audit` | `audit_scope`, `review_and_audit_trail` |
