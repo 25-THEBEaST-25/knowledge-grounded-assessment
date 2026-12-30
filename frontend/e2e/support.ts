@@ -88,7 +88,19 @@ export const test = base.extend({
   request: async ({ page }, provide) => {
     await provide(page.request);
   },
+  // A page whose own scripts, styles, pictures or requests are stopped by its Content-Security-Policy is broken, even if the test sees nothing.
+  page: async ({ page }, provide) => {
+    const breaches: string[] = [];
+    breachesOf.set(page, breaches);
+    page.on("console", (m) => { if (m.text().includes("Content Security Policy")) breaches.push(m.text()); });
+    await provide(page);
+    expect(breaches, "stopped by the Content-Security-Policy").toEqual([]);
+  },
 });
+
+const breachesOf = new WeakMap<Page, string[]>();
+/** What the Content-Security-Policy of this page has stopped so far. */
+export const policyBreaches = (page: Page): string[] => breachesOf.get(page) ?? [];
 
 /** The CSRF token of the session signed in on this request context, for API writes in setup. */
 export async function csrf(request: APIRequestContext): Promise<Record<string, string>> {

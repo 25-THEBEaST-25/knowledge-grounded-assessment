@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { connection } from "next/server";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -17,11 +18,12 @@ export const metadata: Metadata = {
     "SNAPTIX evaluates handwritten answer sheets with OCR and AI, giving faculty and students explainable, rubric-aware feedback.",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  await connection(); // every page is rendered for its request, so that its scripts get the nonce (proxy.ts)
   return (
     <html
       lang="en"

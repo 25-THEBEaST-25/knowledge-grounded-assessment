@@ -22,9 +22,9 @@ export function SheetTaskCard({ sub }: { sub: SubmissionView }) {
           The instructions were changed after this sheet was uploaded. Mark it by the instructions it was written for, below.
         </p>
       )}
-      <h3 className="font-semibold">
+      <h2 className="font-semibold">
         {task.by_student ? "Shown to the student when they uploaded this sheet" : "In force when faculty uploaded this sheet"}
-      </h3>
+      </h2>
       <p><strong>Instructions: </strong><span className="whitespace-pre-line break-words">{task.instructions || "none"}</span></p>
       <details>
         <summary className="cursor-pointer font-medium">

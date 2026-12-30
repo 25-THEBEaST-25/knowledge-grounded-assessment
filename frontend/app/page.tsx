@@ -18,7 +18,7 @@ export default function Home() {
   return (
     <div className="flex flex-1 flex-col bg-slate-50">
       <PageTitle of="Academic assessment" />
-      <div className="flex flex-1 flex-col items-center justify-center px-6 py-20">
+      <main className="flex flex-1 flex-col items-center justify-center px-6 py-20">
         <div className="mb-8 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-600 text-lg font-bold text-white shadow-lg shadow-indigo-600/20">
           SX
         </div>
@@ -43,7 +43,7 @@ export default function Home() {
           <span className="flex items-center gap-1.5"><UserCheck size={14} /> Faculty approve every published mark</span>
           <Link href="/roadmap" className="underline hover:text-slate-700">What is implemented and what is planned</Link>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

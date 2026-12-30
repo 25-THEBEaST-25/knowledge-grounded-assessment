@@ -105,7 +105,7 @@ export default function RoadmapPage() {
   return (
     <div className="min-h-screen bg-slate-50 px-6 py-10">
       <PageTitle of="Roadmap and status" />
-      <div className="mx-auto max-w-4xl">
+      <main className="mx-auto max-w-4xl">
         <Link href="/" className="mb-6 flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-700">
           <ArrowLeft size={15} /> Back to SNAPTIX
         </Link>
@@ -151,7 +151,7 @@ export default function RoadmapPage() {
             ))}
           </CardBody>
         </Card>
-      </div>
+      </main>
     </div>
   );
 }

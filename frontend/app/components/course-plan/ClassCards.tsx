@@ -127,7 +127,7 @@ export function ReportsCard({ planId }: { planId: string }) {
             <li key={report} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
               <span className="min-w-0 flex-1 basis-60"><b className="font-medium text-slate-900">{name}</b><span className="block text-slate-600">{what}</span></span>
               <button type="button" disabled={!!busy} className={`${small} inline-flex items-center gap-1.5`} aria-label={`Download ${name}`} onClick={() => void download(report, name)}>
-                <Download size={14} aria-hidden="true" /> Download CSV
+                <Download size={14} aria-hidden="true" /> Download
               </button>
             </li>
           ))}
