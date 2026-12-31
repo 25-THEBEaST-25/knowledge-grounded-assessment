@@ -13,14 +13,14 @@ For the design, see [docs/architecture.md](../docs/architecture.md); for the wor
 
 | Requirement | Notes |
 | --- | --- |
-| Python 3.11–3.13 | CI uses 3.13; Pillow 13 and NumPy 2.3 need 3.11, PaddlePaddle 3.3.1 supports up to 3.13 |
+| Python 3.11–3.13 (not 3.14+) | CI uses 3.13; Pillow 13 and NumPy 2.3 need 3.11, PaddlePaddle 3.3.1 supports up to 3.13 — on 3.14+ the install fails for lack of wheels, so build the venv with `python3.12`/`python3.13` |
 | Docker with Compose | Optional: for local PostgreSQL and Qdrant |
 | A Gemini API key | Required for evaluation and embeddings |
 
 ## 2. Virtual environment and dependencies
 
 ```bash
-python3 -m venv backend/.venv
+python3 -m venv backend/.venv              # python3 must be 3.11-3.13; on 3.14+ use python3.12/python3.13 here
 source backend/.venv/bin/activate          # Windows: backend\.venv\Scripts\activate
 pip install -r backend/requirements.txt -c backend/requirements.lock
 pip install -r backend/requirements-dev.txt   # adds pytest and httpx for the test suite

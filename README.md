@@ -217,7 +217,7 @@ evidence tracking and failure recovery.
 
 ### Prerequisites
 
-- Python 3.11–3.13
+- Python 3.11–3.13 (**not 3.14 or newer** — PaddlePaddle/PaddleOCR publish no wheels for it, so the install below fails. On a machine whose `python3` is 3.14+, create the venv with `python3.12` or `python3.13` explicitly.)
 - Node.js 20.9 or later (required by Next.js 16; CI uses Node 22) and npm
 - Docker with Compose (recommended, for PostgreSQL and Qdrant)
 - A Gemini API key
@@ -230,7 +230,7 @@ From the repository root:
 git clone https://github.com/25-THEBEaST-25/knowledge-grounded-assessment.git
 cd knowledge-grounded-assessment
 
-python3 -m venv backend/.venv
+python3 -m venv backend/.venv                  # python3 must be 3.11-3.13; on 3.14+ use python3.12 or python3.13 here
 source backend/.venv/bin/activate              # Windows: backend\.venv\Scripts\activate
 pip install -r backend/requirements.txt -c backend/requirements.lock        # includes PaddleOCR (about 1 GB)
 pip install -r backend/requirements-dev.txt    # pytest and httpx for tests

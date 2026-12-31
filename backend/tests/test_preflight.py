@@ -66,3 +66,40 @@ def test_the_admin_hint_names_the_demo_script_for_a_demo_database(monkeypatch, t
     command.upgrade(_alembic(None), "head")
     text = _text(_run(monkeypatch, tmp_path, "demo.db"))
     assert "scripts/demo.sh admin" in text and "backend.app.cli" not in text
+
+
+class _V(tuple):
+    """A fake sys.version_info: ordered like the real one, with .major/.minor."""
+
+    @property
+    def major(self):
+        return self[0]
+
+    @property
+    def minor(self):
+        return self[1]
+
+
+def test_too_old_python_is_a_blocking_problem(monkeypatch):
+    monkeypatch.setattr(preflight.sys, "version_info", _V((3, 10, 0)))
+    r = preflight.Report()
+    preflight.check_python(r)
+    assert r.failed and "3.11-3.13" in _text(r)
+
+
+def test_a_supported_python_passes(monkeypatch):
+    monkeypatch.setattr(preflight.sys, "version_info", _V((3, 12, 0)))
+    r = preflight.Report()
+    preflight.check_python(r)
+    assert not r.failed and "warning" not in _text(r)
+
+
+def test_too_new_python_warns_about_the_failing_install_without_blocking(monkeypatch):
+    # Python 3.14+ has no PaddlePaddle/PaddleOCR wheels: the install fails even though
+    # the interpreter itself runs. Preflight must warn loudly, but not pretend the API cannot start.
+    monkeypatch.setattr(preflight.sys, "version_info", _V((3, 14, 0)))
+    r = preflight.Report()
+    preflight.check_python(r)
+    assert not r.failed
+    text = _text(r)
+    assert "warning" in text and "3.11-3.13" in text and "python3.12" in text
