@@ -32,6 +32,14 @@ _Avoid_: Confirmation, sign-off
 A change to the instructions after a student has answered under them, made with a reason that students read.
 _Avoid_: Edit, update
 
+**Choice question**:
+A question whose answer is one option from a fixed list (a, b, c…). Fixed rules compare the chosen option with the one named in the model answer: no AI and no **Reading**. A person still decides the **Final marks**, as for every other answer. Not a **Choice paper**.
+_Avoid_: MCQ, multiple choice, objective question
+
+**Choice paper**:
+A paper that tells students to answer only some of its questions ("answer any two"). **Not supported**: every question in an **Assessment** counts towards the total, so such a paper would be totalled wrongly. Distinct from a **Choice question**, which is supported.
+_Avoid_: Optional questions, answer-any-two, question groups
+
 ### Answer sheets
 
 **Answer sheet**:
