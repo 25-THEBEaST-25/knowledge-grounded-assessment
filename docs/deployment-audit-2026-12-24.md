@@ -1,5 +1,20 @@
 # SNAPTIX architecture and deployment audit, 24 December 2026
 
+> **Status update — 31 December 2026.** This is a point-in-time record of `main` at `713a46e` (24 Dec 2026) and is kept
+> unchanged as history. The release line has advanced since. For current, authoritative status see
+> [docs/limitations.md](limitations.md) and the completion reports. Of the four BLOCKERs in the executive summary below:
+>
+> 1. **Published marks can change — RESOLVED.** A published result's answers and marks are now locked
+>    (`review_service.refuse_if_published`, `services/content_lock.py`); a correction requires an explicit, audited
+>    **unpublish** that tells the student (`POST /submissions/{id}/unpublish`). Verified in code on the release line.
+> 2. **No real deployment — still open.** The stack has still run only on development machines; real HTTPS, email,
+>    Gemini and in-container OCR remain NOT VERIFIED. Needs a real server.
+> 3. **No SQLite → PostgreSQL data-migration tool — still open.** Only Alembic *schema* migrations exist; no tool moves
+>    existing row data between engines.
+> 4. **No backup schedule or monitoring — partially addressed.** Backups are implemented and verified
+>    (`scripts/backup.sh`, `backend/scripts/backup.py`), but scheduling, an off-server copy and failure alerting are
+>    still operator tasks, not built in.
+
 Read-only audit of `main` at `713a46e` (merge of PR #55). Nothing was changed, migrated, seeded or deployed. Findings
 are classified as:
 
