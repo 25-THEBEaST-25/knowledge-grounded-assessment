@@ -35,7 +35,14 @@ class Report:
 
 def check_python(r: Report) -> None:
     v = sys.version_info
-    r.add(OK if v >= (3, 11) else FAIL, f"Python {v.major}.{v.minor} ({sys.executable})")
+    label = f"Python {v.major}.{v.minor} ({sys.executable})"
+    if v < (3, 11):
+        r.add(FAIL, f"{label}: SNAPTIX needs Python 3.11-3.13")
+    elif v >= (3, 14):
+        r.add(WARN, f"{label}: tested on Python 3.11-3.13; 3.14+ has no PaddlePaddle/PaddleOCR "
+                    "wheels, so a fresh install will fail. Build the venv with python3.12 or python3.13.")
+    else:
+        r.add(OK, label)
 
 
 def check_packages(r: Report) -> None:
