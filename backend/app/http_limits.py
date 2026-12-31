@@ -83,6 +83,7 @@ def _staff_session(scope) -> None:
             caller = access.staff(request, db)
         account, role = caller.user.id, caller.role
         db.commit()  # last_seen_at
+    request.state.account = account  # for the log of a refused upload (malware_scan.py)
     if usage_limits.is_heavy(scope["method"], scope["path"]):
         wait = usage_limits.wait_seconds(account, role)
         if wait:

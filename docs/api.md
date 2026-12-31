@@ -71,10 +71,16 @@ of date.
 | `PATCH /course-plans/{plan_id}/programme-outcomes/{outcome_id}` | faculty, own work only | `code`, `description`, `kind` |
 | `GET /course-plans/{plan_id}/questions` | faculty, own work only | – |
 | `PATCH /course-plans/{plan_id}/questions/{question_id}` | faculty, own work only | `course_outcome_id*` |
+| `GET /course-plans/{plan_id}/report` | faculty, own work only | `students` |
 | `DELETE /course-plans/{plan_id}/rule` | faculty, own work only | – |
 | `PATCH /course-plans/{plan_id}/rule` | faculty, own work only | `target_percent*`, `level1_percent*`, `level2_percent*`, `level3_percent*` |
 | `GET /course-plans/{plan_id}/students` | faculty, own work only | `sort`, `order`, `page`, `page_size` |
+| `PATCH /course-plans/{plan_id}/targets` | faculty, own work only | `co_target_level*`, `po_target_level*` |
 | `PATCH /course-plans/{plan_id}/term` | faculty, own work only | `academic_year*`, `semester*` |
+| `GET /course-plans/{plan_id}/trend` | faculty, own work only | – |
+| `GET /course-plans/{plan_id}/weak-outcomes` | faculty, own work only | – |
+| `DELETE /course-plans/{plan_id}/weights` | faculty, own work only | – |
+| `PATCH /course-plans/{plan_id}/weights` | faculty, own work only | `weights*` |
 | `GET /faculty/course-comparison` | faculty, own work only | `academic_year`, `semester`, `page`, `page_size` |
 | `GET /faculty/overview` | faculty, own work only | – |
 | `GET /programmes` | faculty, own work only | – |

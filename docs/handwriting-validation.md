@@ -71,7 +71,7 @@ datasets/handwriting/pilot-2027/      # ignored by git: real sheets never enter 
 | `samples[].pages` | yes | One `{"lines": [...]}` per page, in order: the expected transcription, line by line as written. The page count must equal the file's |
 | `samples[].answers` | no | Question id → the expected answer text (a string, or a list of lines). `""` means the question was not answered. Enables the mapping metric |
 | `samples[].transcribed_by`, `verified_by` | no | Role codes or initials of staff, never students. The summary counts how many transcriptions are verified |
-| `samples[].notes` | no | Free text, kept in the JSON report only |
+| `samples[].notes` | no | Free text for whoever reads the manifest. Not in the reports |
 
 Question ids are normalized the way the pipeline normalizes them (`Q1(a)`, `q1a` and `1a` all become `Q1a`).
 List in `answers` exactly the subquestions the assessment expects: they play the role of the approved
@@ -251,6 +251,38 @@ If PaddleOCR cannot be loaded at all, the run stops with status 2 instead of fai
   confidence of every detected answer on the sheet (see
   [assessment-workflow.md](assessment-workflow.md#ocr-extraction-and-confidence-handling)). This makes a merged answer visible to
   faculty but does not recover it, and it also flags sheets where a question was simply skipped.
+
+## Printed text, measured
+
+Not handwriting: made-up answers **printed** by a program (`printed.py`), so that the text is known exactly. Four sheets with 13 answers, clean and with ten defects. 31 December 2026,
+PaddleOCR 3.7.0, PaddlePaddle 3.3.1, default settings.
+
+| Condition | CER | WER | Answers under the right question | OCR's own confidence |
+| --- | --- | --- | --- | --- |
+| clean | 0.0% | 0.0% | 13 of 13 | 99.8% |
+| blurred | 0.0% | 0.0% | 13 of 13 | 98.7% |
+| noisy | 0.7% | 5.2% | 13 of 13 | 99.4% |
+| faint | 0.0% | 0.0% | 13 of 13 | 99.8% |
+| shadow | 0.0% | 0.0% | 13 of 13 | 99.3% |
+| tilted by 3 degrees | 0.0% | 0.0% | 13 of 13 | 99.5% |
+| tilted by 15 degrees | 0.0% | 0.0% | 13 of 13 | 98.9% |
+| small (497 pixels wide) | 0.2% | 0.5% | 13 of 13 | 99.2% |
+| very small (248 pixels wide) | 2.0% | 9.8% | 13 of 13 | 96.4% |
+| **badly blurred** | **39.9%** | **68.6%** | **5 of 13** | 70.8% |
+| **on its side** | **82.3%** | **91.8%** | **0 of 13** | 67.9% |
+
+- Print is read almost without error, unless the page is badly blurred or lies on its side. On both, OCR's own confidence falls below the 80% at which SNAPTIX asks for a check.
+- A page on its side was lost without a word about the reason. SNAPTIX now names it: every text box stood upright on turned printed pages, 12 of 13 on a turned page of real handwriting, and
+  none on the same pages the right way up. An **upside-down** page is still not named.
+- Four sheets in one clean typeface are few, and easier than any real sheet. **Do not quote these figures for handwriting.**
+
+Repeat it (about 8 seconds a sheet; `--only` makes parts that can run side by side):
+
+```bash
+python -m backend.benchmarks.handwriting.printed --out datasets/handwriting/printed
+python -m backend.benchmarks.handwriting --dataset datasets/handwriting/printed/manifest.json --out benchmark-results/printed
+python -m backend.benchmarks.handwriting.printed --summary benchmark-results/printed
+```
 
 ## Planned validation
 

@@ -1,0 +1,18 @@
+# Defects and insecure calls only, no style. Run: ruff check   (CI: job `static`)
+target-version = "py311"
+extend-exclude = ["frontend"]
+
+[lint]
+select = ["F", "E9", "PLE", "B", "S", "ASYNC"]
+ignore = [
+  "B008",  # Depends(...) as a default is how FastAPI works
+  "B904",  # an HTTPException says what the caller may know; the cause is logged where it matters
+  "B905",  # most of these stop at the shorter side on purpose
+  "S101",  # assert states what a reader may rely on; no rule of the application depends on it
+  "S603",  # programs are started from fixed lists of arguments, never through a shell
+]
+
+[lint.per-file-ignores]
+"backend/tests/*" = ["F811", "S", "B"]  # fixtures are imported by name; test passwords and local servers are the point there
+"backend/alembic/versions/*" = ["S608"]
+"backend/benchmarks/*" = ["S311"]       # made-up noise needs no secret randomness

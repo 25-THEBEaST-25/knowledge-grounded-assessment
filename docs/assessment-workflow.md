@@ -240,8 +240,19 @@ not by an LLM**:
 | More than one signal | `MIXED` (TEXT is always attempted for the conceptual part) |
 
 Each plan is stored in `evaluation_plans`, with one `evaluation_tasks` row per evaluator, its reason, attempts,
-timestamps and error. Only the **TEXT** evaluator is implemented. Other evaluator tasks are stored as
-`NOT_IMPLEMENTED` with the reason "requires faculty marking"; no marks are simulated for them. An answer with only such
+timestamps and error.
+
+- **Choice questions** come first, whatever else the question says. If its options run a, b, c ... without a gap, the model answer is exactly
+  one of them ("b", "(b) TCP", "TCP"), the rubric has one criterion and nobody asks for a reason, `choice_evaluator` compares the
+  options by fixed rules: `SATISFIED` or `INCORRECT`, without the AI. An answer that is not clearly one option ("a or b", "b) UDP" where b
+  is TCP, "C" where option a is the language C) gets no marks and the reason `OPTION_UNCLEAR`.
+- **MATH and CODE** are read by the text evaluator with rules of their own if `WORKING_EVALUATION_ENABLED` is on (off by default). Every such
+  answer is flagged `JUDGED_FROM_WORKING`.
+- **Sums** such as "10 + 5 = 16" are calculated again by `arithmetic` in every answer. One that differs is shown to faculty (`SUM_DIFFERS`)
+  and changes no marks: the student may be wrong, or a sign or power was misread.
+
+Every other evaluator task is stored as
+`NOT_IMPLEMENTED` with the reason "requires faculty marking"; no marks are simulated for it. An answer with only such
 tasks has no AI marks (`ai_marks: null`, `no_evaluator: true`), never 0, and cannot be accepted: a person decides with
 Modify or Reject. Re-evaluating supersedes the previous plan instead of deleting it.
 
@@ -796,8 +807,9 @@ student/document text is delimited as untrusted data.
 
 - **Papers with a choice ("answer any two") are not supported.** Every approved question counts towards the total. The page
   says so where faculty create an assessment. The students' instructions can still say it, but no mark is calculated from them.
-- Drawings have an AI evaluator only if it is switched on. MATH/CODE/MCQ responses are routed and labelled `NOT_IMPLEMENTED`
-  (no marks simulated); they require faculty marking.
+- Drawings, mathematical working and code have an AI evaluator only if it is switched on; otherwise they are labelled `NOT_IMPLEMENTED`
+  (no marks simulated) and require faculty marking. How well the AI judges them has not been measured. Code is never run.
+- A choice question with several right options, a reason or more than one criterion requires faculty marking.
 - The two readings come from one model with one prompt. They are not independent examiners, and how often they differ, or
   agree on a mistake, has not been measured.
 - Confidence thresholds (0.90 / 0.75 / OCR 0.80) are provisional, uncalibrated, and model confidence is only a hint.
@@ -816,7 +828,8 @@ student/document text is delimited as untrusted data.
 - Tests use fakes for Gemini/OCR/embeddings and SQLite; the CI `migrations` job exercises real PostgreSQL DDL,
   and the CI `backend` job runs the evaluation/processing/correction/review concurrency tests against a real PostgreSQL service
   (`test_evaluation_concurrency_postgres.py`, skipped locally unless `SNAPTIX_TEST_POSTGRES_URL` points at a scratch
-  database). The CI `e2e` job runs the browser tests in `frontend/e2e` with the same fakes. There is no automated test against a live Gemini, Qdrant server or PaddleOCR on real handwriting.
+  database). The CI `e2e` job runs the browser tests in `frontend/e2e` with the same fakes. A real Qdrant server and the real PaddleOCR
+  (printed text) are tried in the workflow `real-services.yml`. No automated test uses the live Gemini, or real handwriting.
 - Rubrics are not versioned: once any answer has been graded against a rubric, replacing it (edit or rubric
   re-upload) is refused with 409 so grading history is preserved. Changing it would need rubric versioning.
 - Minor technical debt: a rejected document upload rolls back its database rows, but the file already written under

@@ -1,6 +1,7 @@
 """Human review (OSM-style) + submission roll-up. AI results are never overwritten:
 reviews are append-only and the latest one defines the final marks."""
 import json
+import uuid
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
@@ -171,18 +172,12 @@ def has_model_answer(sq: m.SubQuestion) -> bool:
     return sq.model_answer is not None and has_visible_text(sq.model_answer.text)
 
 
-def published_maxima(db: Session, res: m.AssessmentResult) -> Dict:
+def _maxima_as_published(questions: Dict, by_score: Dict, max_total: float) -> Dict:
     """What each answer of a published result is out of, by response id, as it was published. Results from before the
     question's own maximum always counted may have used a smaller one instead; their stored total tells. They stay as the
-    student saw them until someone unpublishes them (`check-marks` lists them)."""
-    responses = db.query(m.StudentResponse).filter_by(submission_id=res.submission_id).all()
-    by_score = {r.id: [s.max_marks for s in db.query(m.CriterionScore).filter_by(response_id=r.id)] for r in responses}
-    return _maxima_as_published({r.id: db.get(m.SubQuestion, r.subquestion_id) for r in responses},
-                                {rid: sum(maxima) for rid, maxima in by_score.items() if maxima}, res.max_total)
+    student saw them until someone unpublishes them (`check-marks` lists them).
 
-
-def _maxima_as_published(questions: Dict, by_score: Dict, max_total: float) -> Dict:
-    """`questions`: the question of each answer; `by_score`: the total of its criterion scores' maxima, if the AI scored it.
+    `questions`: the question of each answer; `by_score`: the total of its criterion scores' maxima, if the AI scored it.
     The rules of the versions so far, latest first. No rule gives an answer more than a later one does, so the first
     whose sum is the published total is the one that was used."""
     now = {rid: question_maximum(sq) or 0.0 for rid, sq in questions.items()}
@@ -199,6 +194,7 @@ class PublishedAnswer:
     question: m.SubQuestion
     final_marks: Optional[float]  # None: a very old result in which nobody decided them
     max_marks: float
+    response_id: Optional[uuid.UUID] = None
 
 
 @dataclass
@@ -219,12 +215,13 @@ def is_current() -> ColumnElement:
     ).exists()
 
 
-def published_results(db: Session, *which) -> List[PublishedResult]:
+def published_results(db: Session, *which, replaced_too: bool = False) -> List[PublishedResult]:
     """Published results of current sheets, by the time the sheet was uploaded, with every answer's marks as the student sees
-    them. `which`: conditions on submissions. The number of queries is the same for one student and for a whole class.
+    them. `which`: conditions on submissions. `replaced_too`: also those of earlier sheets, which never count but which a
+    version that allowed two may have published. The number of queries is the same for one student and for a whole class.
     Each query asks for published results itself, so marks of one that is unpublished meanwhile are never read."""
     shown = select(m.Submission.id).join(m.AssessmentResult, m.AssessmentResult.submission_id == m.Submission.id).where(
-        m.AssessmentResult.published.is_(True), is_current(), *which)
+        m.AssessmentResult.published.is_(True), *([] if replaced_too else [is_current()]), *which)
     out = {sub.id: PublishedResult(sub, final_total, max_total, []) for sub, final_total, max_total in db.execute(
         select(m.Submission, m.AssessmentResult.final_total, m.AssessmentResult.max_total)
         .join(m.AssessmentResult, m.AssessmentResult.submission_id == m.Submission.id)
@@ -247,8 +244,18 @@ def published_results(db: Session, *which) -> List[PublishedResult]:
         if submission_id not in out:
             continue
         maxima = _maxima_as_published(questions, by_score, out[submission_id].max_total)
-        out[submission_id].answers = [PublishedAnswer(q, final.get(rid), maxima[rid]) for rid, q in questions.items()]
+        out[submission_id].answers = [PublishedAnswer(q, final.get(rid), maxima[rid], rid) for rid, q in questions.items()]
     return list(out.values())
+
+
+def published_comments(db: Session, *which) -> Dict:
+    """The comment of the latest review of every answer with a published result, by response id."""
+    return dict(db.execute(
+        select(m.HumanReview.response_id, m.HumanReview.comment)
+        .join(m.StudentResponse, m.StudentResponse.id == m.HumanReview.response_id)
+        .join(m.Submission, m.Submission.id == m.StudentResponse.submission_id)
+        .join(m.AssessmentResult, m.AssessmentResult.submission_id == m.Submission.id)
+        .where(m.AssessmentResult.published.is_(True), *which).order_by(m.HumanReview.created_at, m.HumanReview.id)).all())
 
 
 def current_plan(db: Session, response_id) -> Optional[m.EvaluationPlan]:
@@ -258,7 +265,7 @@ def current_plan(db: Session, response_id) -> Optional[m.EvaluationPlan]:
 def _proposes_marks(plan: Optional[m.EvaluationPlan]) -> bool:
     """True only when an evaluator judged the current text. A FAILED plan (provider error, timeout, quota, malformed
     output, or blocked by a missing answer or rubric) proposes nothing, and neither does a DONE one whose only evaluators
-    do not exist yet (a calculation, code, a drawing) or whose two readings differ: it is never read as 0 marks."""
+    are missing or switched off (a calculation, code, a drawing), whose option could not be read, or whose two readings differ: it is never read as 0 marks."""
     return (plan is not None and plan.status == "DONE" and any(t.status == "DONE" for t in plan.tasks)
             and not recorded_differences(plan))
 
@@ -636,6 +643,13 @@ def is_marked(db: Session, subquestion_id) -> bool:
     of_question = select(m.StudentResponse.id).where(m.StudentResponse.subquestion_id == subquestion_id)
     return any(db.scalar(select(t.id).where(t.response_id.in_(of_question)).limit(1)) is not None
                for t in (m.HumanReview, m.CriterionScore))
+
+
+def marked_questions(db: Session, assessment_id) -> set:
+    """The ids of the assessment's questions for which is_marked() is true, with one query."""
+    answer = select(m.StudentResponse.id).where(m.StudentResponse.subquestion_id == m.SubQuestion.id)
+    return set(db.scalars(select(m.SubQuestion.id).join(m.Question).where(m.Question.assessment_id == assessment_id, or_(*(
+        answer.where(select(t.id).where(t.response_id == m.StudentResponse.id).exists()).exists() for t in (m.HumanReview, m.CriterionScore))))))
 
 
 def hold_submissions(db: Session, assessment_id) -> None:

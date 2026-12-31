@@ -15,7 +15,7 @@ from backend.app.services.visible_text import empty_model_answers
 from backend.app.services.orchestrator_service import NO_OWNER, evaluate_with_orchestrator, get_trace
 from backend.app.services.evaluation_service import (
     GeminiUnavailableError,
-    evaluate_answer,
+    evaluate_answer,  # noqa: F401  called by name from outside (backend/tests/test_handwritten_api.py)
 )
 
 logger = logging.getLogger(__name__)

@@ -13,9 +13,10 @@ restores, logging, and the checklist that must be complete first.
 | --- | --- | --- |
 | API | `uvicorn backend.app.main:app --port 8000`, **one worker** | Login limits, background evaluation and the OCR cache are per process |
 | Frontend | `cd frontend && npm ci && npm run build && npm run start` | `NEXT_PUBLIC_API_URL` is fixed at build time |
-| Database | PostgreSQL 16 | SQLite is for development and demonstrations only |
+| Database | PostgreSQL 16 or 17 | SQLite is for development and demonstrations only |
 | Files | `STORAGE_DIR` on local disk | Uploaded materials and answer sheets |
 | Vectors | Qdrant (optional) | Rebuilt from approved material by approving again |
+| Virus scan | ClamAV (optional) | [Off unless configured](#virus-scan) |
 | AI | Google Gemini (`GEMINI_API_KEY`) | Answer text is sent to Google: check this against institutional policy |
 
 ### With Docker Compose (one server)
@@ -52,6 +53,7 @@ by the service account only (`chmod 600 .env`).
 | `GEMINI_API_KEY` | The institution's key |
 | `QDRANT_URL`, `QDRANT_API_KEY` | A Qdrant with an API key and a fixed version, not on a public network |
 | `STORAGE_DIR` | An absolute path on a backed-up disk |
+| `CLAMAV_ADDRESS` | Optional: the ClamAV server that scans uploads ([Virus scan](#virus-scan)). Empty: not scanned |
 | `LOG_LEVEL` | `INFO` (never `DEBUG` with real data) |
 
 Delete `FACULTY_API_KEY` and `STUDENT_API_KEY` if an old `.env` still has them: they open nothing, and the server logs
@@ -115,7 +117,7 @@ Data created with the shared keys keeps working, but nobody can open it until it
    `DATABASE_URL=sqlite:////absolute/path/copy.db alembic -c backend/alembic.ini upgrade head` on it, and compare row
    counts with the original. Then `alembic -c backend/alembic.ini upgrade head` on the real one
    (`scripts/start.sh` refuses to start until this is done, and never runs it itself). The account migrations (`0003` to `0005`) only add tables and
-   columns; nothing existing is changed or deleted. Check with `alembic ... current`: `0016 (head)`.
+   columns; nothing existing is changed or deleted. Check with `alembic ... current`: `0017 (head)`.
    `0006` only lets the AI-mark columns be empty (a failed evaluation proposes no marks); no value changes.
    `0007` adds student settings (all off for existing assessments), the roster table and the uploader column.
    `0008` adds the maximum marks a review was given out of (empty for existing reviews); no value changes.
@@ -125,7 +127,7 @@ Data created with the shared keys keeps working, but nobody can open it until it
    `0013` fills in, from the audit log, since when uploads were interrupted; it prints how many deadlines remain to check.
    `0014` adds five empty tables for course plans; no value changes.
    `0015` adds programmes, terms and the PO/PSO method, all empty; no value changes.
-   `0016` adds three indexes; no value changes. If an upgrade is interrupted on SQLite (power cut, full disk), do not run it
+   `0016` adds three indexes; `0017` adds assessment weights and target levels, all empty; no value changes. If an upgrade is interrupted on SQLite (power cut, full disk), do not run it
    again on that file: restore the backup of this section and start over.
    Then run `check-marks` and `check-results` (`python -m backend.app.cli ...`, both read-only) and settle what they list.
 2. Create the admin (`scripts/create-admin.sh`) and start the backend (`scripts/start.sh`).
@@ -138,6 +140,40 @@ Data created with the shared keys keeps working, but nobody can open it until it
 Older reviews and audit rows keep the reviewer names they were recorded with; they are not linked to any account.
 Answers whose final 0 came from accepting a failed AI evaluation (allowed before `0006`) are flagged on the review
 page: have their owner decide those marks with Modify and a comment.
+
+## Moving an existing SQLite database to PostgreSQL
+
+If data was collected on the development SQLite database and the server runs on PostgreSQL, move the rows with
+`backend/scripts/migrate_sqlite_to_postgres.py`. It copies **table rows only**: it does not create the schema, and it
+does not move Qdrant vectors or the uploaded files on disk (those are separate — re-embed materials, and copy the
+storage folder as in [Restoring](#restoring)).
+
+**Back up the SQLite database first** ([below](#backups)). Then, with the backend stopped (`scripts/stop.sh`):
+
+1. Create the target PostgreSQL database and bring it to the current schema, with **no data yet**:
+   `DATABASE_URL=postgresql+psycopg://user:pw@host:5432/db alembic -c backend/alembic.ini upgrade head`.
+2. Dry-run the copy (writes nothing — it only validates and prints the plan and row counts):
+
+   ```bash
+   python -m backend.scripts.migrate_sqlite_to_postgres \
+       --source sqlite:////absolute/path/to/database.sqlite3 \
+       --target postgresql+psycopg://user:pw@host:5432/db \
+       --dry-run
+   ```
+3. If the plan looks right, run it for real by adding `--yes`.
+
+What the tool guarantees:
+
+- The SQLite source is only read; it is never written.
+- The PostgreSQL target must already be at the head revision and have **every table empty**. If any table holds a row,
+  the tool refuses and writes nothing, so it cannot overwrite or merge into a live database.
+- All inserts run in one transaction. On any error — a bad row, a constraint, or the final per-table row-count check —
+  the target rolls back to empty. Source and target are left exactly as they were.
+
+**Not yet verified.** The tool is covered by tests that copy a dataset into a disposable PostgreSQL 16 and check every
+row and value round-trips (`backend/tests/test_migrate_sqlite_to_postgres.py`). It has **not** been run against a real
+production database or at production scale, and moving uploaded files and re-embedding Qdrant are still manual steps.
+Rehearse on a copy of the real data and compare row counts before trusting a live move.
 
 ## Backups
 
@@ -184,6 +220,8 @@ to keep them.
 
 ## Restoring
 
+Which case needs a restore, and what to look at afterwards: [DATABASE_RECOVERY.md](DATABASE_RECOVERY.md).
+
 1. Run `scripts/backup.sh verify <folder>` first: it must pass.
 2. Restore to a **new** place, never over the live one:
 
@@ -219,6 +257,27 @@ The link carries the code in the URL fragment (`/register#code=...`), so it stay
 - Codes are never logged. The audit log records `invite.email_emailed` or `invite.email_failed`, without the code.
 
 Not tested against a real mail server yet.
+
+## Virus scan
+
+Off by default: uploads are then **not scanned**, and preflight says so at every start. To switch it on, set
+`CLAMAV_ADDRESS` to a ClamAV server (`clamd`): `host:3310`, or `unix:/run/clamav/clamd.ctl` on the same computer. With Docker
+Compose, put `CLAMAV_ADDRESS=clamav:3310` in `production.env` and add the profile to every command:
+
+```bash
+docker compose -f deploy/compose.yml --env-file deploy/production.env --profile clamav up -d --build
+docker compose -f deploy/compose.yml --env-file deploy/production.env --profile clamav exec backend python -m backend.scripts.preflight
+```
+
+- ClamAV needs up to 4 GB of memory, and some minutes for its first start. Until it answers, **every upload is refused** with 503
+  ("Try again in a few minutes"); everything else works. Monitor it: `/health/ready` does not cover it.
+- Its `StreamMaxLength` must be at least `MAX_UPLOAD_MB` (ClamAV's default is 100 MB). Preflight sends it a file of that size.
+- `clamd` has no password and no encryption. Never publish its port; keep it on the same host or a private network.
+- A refused file is in the log with what was found, the address of the request and the account's id. A false alarm: check the
+  file with a second scanner, then have ClamAV ignore that signature (its `.ign2` files) rather than switching the scan off.
+- `CLAMAV_TIMEOUT_SECONDS` (default 30) limits the scan of one upload, waiting included.
+
+The Compose profile has not been tried on a server. The scan itself is tested with a real ClamAV by `real-services.yml`.
 
 ## Health checks
 
@@ -261,6 +320,8 @@ None of these is verified yet.
 - [ ] `.env`, `STORAGE_DIR` and backups readable by the service account only.
 - [ ] A security review of the deployed system (not only the code), including the proxy and server.
 - [ ] `npm audit` and `pip-audit` clean on the deployed versions.
+- [ ] Virus scan of uploads switched on and seen refusing the [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/), or
+  the decision to run without it written down.
 - [ ] Uptime monitoring on `GET /health/ready`, and someone who is told when it fails.
 
 See also [security.md](security.md) for the measures in place and the remaining risks.

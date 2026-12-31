@@ -3,7 +3,8 @@ file or database name does not contain "demo", and, with --owner, any storage fo
 not either, so demo files never land beside real uploads.
 
 Writes the sample materials and SYNTHETIC PRINTED-TEXT answer sheets to --out, for uploading live in the demo: one of a
-good answer, and class/ with five made-up students, so that attainment has something to calculate.
+good answer, class/ with five made-up students, so that attainment has something to calculate, and choice/, a paper with
+choice questions and a calculation, which needs no AI.
 The sheets are printed text, not handwriting: they demonstrate the pipeline, not handwriting accuracy.
 With --owner EMAIL it also creates a clearly-labelled demo assessment (is_demo=True) with those materials, owned by
 that existing faculty account, for a demo that starts after setup.
@@ -53,6 +54,21 @@ CLASS = {
 FINAL_MARKS = {"23CS001": (4, 2), "23CS002": (3, 0), "23CS003": (4, 0), "23CS004": (0, 0), "23CS005": (0, 2)}
 
 
+# A second paper, for the part of the workflow that needs no AI: works without the internet and without a Gemini key.
+CHOICE_DOCS = {
+    "question_paper": ("choice_question_paper.txt",
+                       "Q1 Which protocol opens a connection first? [1 mark]\n(a) UDP\n(b) TCP\n(c) IP\n(d) ARP\n"
+                       "Q2 Which layer does IP belong to? [1 mark]\n(a) Application\n(b) Transport\n(c) Network\n"
+                       "Q3 Which flag starts a TCP connection? [1 mark]\n(a) FIN\n(b) SYN\n(c) RST\n"
+                       "Q4 Calculate the time to send 1000 bits at 100 bit/s. [2 marks]\n"),
+    "model_answer": ("choice_model_answers.txt", "Q1 (b) TCP\nQ2 (c)\nQ3 (b) SYN\nQ4 t = 1000 / 100 = 10 s\n"),
+    "rubric": ("choice_rubric.txt", "Q1\n- Correct option (1 mark)\nQ2\n- Correct option (1 mark)\nQ3\n- Correct option (1 mark)\n"
+                                    "Q4\n- Right result with its unit (2 marks) (partial credit)\n"),
+}
+# Right, wrong, unclear (a person decides), and a sum that does not add up (pointed out, no marks proposed).
+CHOICE_SHEET = ["Q1 (b) TCP", "Q2 (b) Transport", "Q3 a or b", "Q4 t = 1000 / 100 = 100 s"]
+
+
 def make_sheet(path: Path, lines=SHEET) -> None:
     img = Image.new("RGB", (1200, 100 + 60 * max(len(lines), 6)), "white")
     d = ImageDraw.Draw(img)
@@ -81,6 +97,9 @@ def write_samples(out: Path) -> None:
     make_sheet(out / "demo_answer_sheet.png")
     for roll_no, lines in CLASS.items():
         make_sheet(out / "class" / f"{roll_no}.png", lines)
+    make_sheet(out / "choice" / "choice_answer_sheet.png", CHOICE_SHEET)
+    for name, text in CHOICE_DOCS.values():
+        (out / "choice" / name).write_text(text, encoding="utf-8")
 
 
 def main(argv=None) -> int:
@@ -95,7 +114,8 @@ def main(argv=None) -> int:
               "\"demo\"). Set DATABASE_URL to one, e.g. sqlite:///./demo.db; see docs/DEMO.md.")
         return 2
     write_samples(out)
-    print(f"Sample materials and synthetic printed-text answer sheets: {out}/ (a class of five in {out}/class/)")
+    print(f"Sample materials and synthetic printed-text answer sheets: {out}/ (a class of five in {out}/class/, "
+          f"choice questions in {out}/choice/)")
     if not args.owner:
         return 0
     folder = Path(os.getenv("STORAGE_DIR", "./storage")).resolve()  # as storage.root() reads it, without creating it

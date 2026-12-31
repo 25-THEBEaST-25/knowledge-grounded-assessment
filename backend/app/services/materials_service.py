@@ -8,10 +8,10 @@ import uuid
 from typing import Dict, List, Optional
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from backend.app.db import models as m
-from backend.app.services import audit, content_lock, rag_service, replacements, review_service, storage, upload_pause
+from backend.app.services import audit, choice_evaluator, content_lock, rag_service, replacements, review_service, storage, upload_pause
 from backend.app.services.document_sandbox import DocumentTooComplexError
 from backend.app.services.ingestion_service import (
     ExtractedText, UnsupportedDocumentError, _extract_marks, _extension, extract_text_from_document, read_scans,
@@ -198,9 +198,10 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
         new_max = _paper_marks(db, assessment.id, text)
     if kind in ("question_paper", "model_answer", "pyq"):
         for seg in segment_answers(text).segments:
-            if not has_visible_text(seg.text):
+            question_id, said = (seg.question_id, seg.text.strip()) if kind != "model_answer" else _of_choice(db, assessment.id, seg)
+            if not has_visible_text(said):
                 continue
-            sq = _get_subq(db, assessment.id, seg.question_id, lock)
+            sq = _get_subq(db, assessment.id, question_id, lock)
             touched.append((sq, _content(sq)))
             if kind == "model_answer":
                 _refuse_first_answer(lock, sq)
@@ -211,9 +212,9 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
                 sq.question.text = sq.question.text or ""
             else:
                 if sq.model_answer is None:
-                    sq.model_answer = m.ModelAnswer(text=seg.text.strip(), source_document_id=doc.id, version=ver)
+                    sq.model_answer = m.ModelAnswer(text=said, source_document_id=doc.id, version=ver)
                 else:
-                    sq.model_answer.text, sq.model_answer.approved = seg.text.strip(), False
+                    sq.model_answer.text, sq.model_answer.approved = said, False
                     sq.model_answer.version, sq.model_answer.source_document_id = ver, doc.id
             items += 1
     elif kind == "rubric":
@@ -235,6 +236,17 @@ def add_document(db: Session, assessment: m.Assessment, kind: str, filename: str
     db.flush()
     storage.save(f"assessments/{assessment.id}", sha, filename, content)  # last: a refusal above leaves no file
     return {"document_id": str(doc.id), "duplicate": False, "items": items, "problems": problems}
+
+
+def _of_choice(db: Session, assessment_id, seg) -> tuple:
+    """"Q1 (b)" answers part b of question 1, unless question 1 has no parts and lists its options: then (b) is the answer to it."""
+    qid, key = split_qid(seg.question_id)
+    if len(key) == 1:
+        parts = {sq.key: sq for sq in db.query(m.SubQuestion).join(m.Question).filter(m.Question.assessment_id == assessment_id, m.Question.qid == qid)}
+        whole = parts.get("")
+        if whole is not None and key not in parts and key in choice_evaluator.options(whole.text):
+            return qid, f"({key}) {seg.text}".strip()
+    return seg.question_id, seg.text.strip()
 
 
 def _paper_marks(db: Session, assessment_id, text: str) -> Dict[str, float]:
@@ -373,8 +385,11 @@ def edit_subquestion(db, sq: m.SubQuestion, *, text: Optional[str], max_marks: O
 
 
 def review_status(db, assessment_id) -> List[Dict]:
-    rows = []
-    for q in db.query(m.Question).filter_by(assessment_id=assessment_id).order_by(m.Question.qid):
+    """The number of queries is the same for a short paper and for a long one."""
+    rows, marked = [], review_service.marked_questions(db, assessment_id)
+    subquestions = selectinload(m.Question.subquestions)
+    for q in db.query(m.Question).filter_by(assessment_id=assessment_id).order_by(m.Question.qid).options(
+            subquestions.selectinload(m.SubQuestion.model_answer), subquestions.options(review_service.WITH_RUBRICS)):
         for sq in sorted(q.subquestions, key=lambda s: s.full_id):
             issues = []
             if not sq.text.strip():
@@ -388,7 +403,7 @@ def review_status(db, assessment_id) -> List[Dict]:
             elif sq.max_marks is not None and abs(sum(c.max_marks for c in sq.rubric.criteria) - sq.max_marks) > 1e-9:
                 issues.append("RUBRIC_TOTAL_DIFFERS_FROM_MAX_MARKS")
             rows.append({"id": str(sq.id), "full_id": sq.full_id, "text": sq.text, "max_marks": sq.max_marks,
-                         "approved": sq.approved, "issues": issues, "marked": review_service.is_marked(db, sq.id),
+                         "approved": sq.approved, "issues": issues, "marked": sq.id in marked,
                          "model_answer": sq.model_answer.text if sq.model_answer else None,
                          "rubric": [{"code": c.code, "description": c.description, "max_marks": c.max_marks,
                                      "partial_credit": c.partial_credit} for c in sq.rubric.criteria] if sq.rubric else None})

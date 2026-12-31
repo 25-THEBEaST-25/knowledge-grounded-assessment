@@ -35,7 +35,14 @@ class Report:
 
 def check_python(r: Report) -> None:
     v = sys.version_info
-    r.add(OK if v >= (3, 11) else FAIL, f"Python {v.major}.{v.minor} ({sys.executable})")
+    label = f"Python {v.major}.{v.minor} ({sys.executable})"
+    if v < (3, 11):
+        r.add(FAIL, f"{label}: SNAPTIX needs Python 3.11-3.13")
+    elif v >= (3, 14):
+        r.add(WARN, f"{label}: tested on Python 3.11-3.13; 3.14+ has no PaddlePaddle/PaddleOCR "
+                    "wheels, so a fresh install will fail. Build the venv with python3.12 or python3.13.")
+    else:
+        r.add(OK, label)
 
 
 def check_packages(r: Report) -> None:
@@ -64,13 +71,29 @@ def check_settings(r: Report) -> None:
           "GEMINI_API_KEY is not set: OCR works, AI evaluation will report EVALUATOR_FAILED")
     left = [k for k in REMOVED_KEYS if os.getenv(k)]
     if left:
-        r.add(WARN, f"{' and '.join(left)} no longer used (sign-in is by account): delete from .env")
+        r.add(WARN, f"{' and '.join(left)} no longer used (sign-in is by account): delete from .env")  # noqa: S608  no SQL
     if os.getenv("SESSION_COOKIE_SECURE", "true").strip().lower() in ("0", "false", "no", "off"):
         r.add(WARN, "SESSION_COOKIE_SECURE=false: only for plain-HTTP development, never on a server")
     origins = os.getenv("CORS_ORIGINS")
     r.add(OK, "CORS_ORIGINS is set" if origins else "CORS_ORIGINS not set: http://localhost:3000 and :8000 allowed")
     if not os.getenv("QDRANT_URL"):
         r.add(OK, "QDRANT_URL not set: retrieval uses the local fallback")
+
+
+def check_scanner(r: Report) -> None:
+    """Not a PROBLEM if the server does not answer yet: ClamAV needs minutes to start, and until then uploads are refused."""
+    from backend.app import malware_scan
+    from backend.app.services.materials_service import max_upload_bytes
+
+    if not malware_scan.address():
+        r.add(WARN, "CLAMAV_ADDRESS not set: uploaded files are NOT scanned for viruses")
+        return
+    try:
+        malware_scan.check_size(max_upload_bytes())
+    except malware_scan.ScannerError as exc:
+        r.add(WARN, f"virus scanner: {exc}. Every upload it cannot check is refused (503)")
+    else:
+        r.add(OK, "virus scanner answers and accepts files up to MAX_UPLOAD_MB")
 
 
 def check_storage(r: Report) -> Path:
@@ -140,6 +163,7 @@ def run() -> Report:
     check_python(r)
     check_packages(r)
     check_settings(r)
+    check_scanner(r)
     check_storage(r)
     check_database(r)
     return r

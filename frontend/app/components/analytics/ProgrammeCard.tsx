@@ -111,7 +111,7 @@ function OneProgramme({ of, filter, act }: { of: Programme; filter: TermFilter; 
           <p className="min-w-0 break-words text-sm text-slate-700"><b className="font-semibold text-slate-900">{of.name}</b>, {of.department}, {of.institution}</p>
           <span className="flex flex-wrap gap-2">
             <button type="button" className={small} aria-label={`Download the attainment of ${of.name}`}
-              onClick={() => void act(() => analytics.download(of.id, filter), "The report was downloaded.", false)}>Download CSV</button>
+              onClick={() => void act(() => analytics.download(of.id, filter), "The report was downloaded.", false)}>Download</button>
             <button type="button" className={small} aria-label={`Change ${of.name}`} onClick={() => setEditing(true)}>Change</button>
             <ConfirmButton label="Delete" name={`Delete ${of.name}`} title={`Delete ${of.name}?`} confirm="Delete the programme"
               onConfirm={() => void act(() => analytics.removeProgramme(of.id), "The programme was deleted.")}>

@@ -3,19 +3,20 @@ runs only the needed evaluators (the text evaluator reads twice), lets the conse
 readings, then hands EVIDENCE to the deterministic Assessment Engine. It never assigns marks itself.
 
 The order of these steps, and what is skipped when, is the workflow in evaluation_graph.py."""
+import json
 import logging
 import re
 import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from functools import partial
+from functools import partial, wraps
 from typing import Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
 from backend.app.db import models as m
-from backend.app.services import audit, consensus_judge, evaluation_graph, evaluation_service, personal_data, policy, rag_service, review_service, text_evaluator, visual_evaluator
+from backend.app.services import arithmetic, audit, choice_evaluator, consensus_judge, evaluation_graph, evaluation_service, personal_data, policy, rag_service, review_service, text_evaluator, visual_evaluator
 from backend.app.services.assessment_engine import CriterionSpec, EvidenceItem, score_response
 from backend.app.services.evaluation_graph import EvaluationState, Reading, ReadingFailure
 from backend.app.services.evaluation_service import GeminiUnavailableError
@@ -24,7 +25,8 @@ from backend.app.services.visible_text import has_visible_text
 
 logger = logging.getLogger(__name__)
 
-IMPLEMENTED = {"TEXT"}
+WORKING = ("MATH", "CODE")  # read by the text evaluator with rules of their own, if policy.working_evaluation_enabled()
+FIXED_RULES = "fixed rules"  # in place of a model's name
 
 _CODE_RE = re.compile(r"(\bdef \w+\(|\bint main\(|#include|\bpublic static|;\s*$|\{\s*$|\bfor \(|\bwhile \(|=>|\bimport \w+)", re.M)
 _MCQ_RE = re.compile(r"(?m)^[^\S\n]*\(?[A-Da-d][\).]\s+\S.*\n\s*\(?[B-Eb-e][\).]\s+\S")
@@ -58,22 +60,55 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+def implemented() -> set:
+    """The kinds of answer that have an AI evaluator. Drawings are added by _look_at_pictures, and a choice by choice_evaluator."""
+    return {"TEXT", *(WORKING if policy.working_evaluation_enabled() else ())}
+
+
+def _judge_choice(resp: m.StudentResponse, sq: m.SubQuestion) -> choice_evaluator.Verdict:
+    criteria = [{"description": c.description} for c in sq.rubric.criteria] if sq.rubric else []
+    return choice_evaluator.judge(sq.text, sq.model_answer.text if sq.model_answer else "", resp.text, criteria)
+
+
 def create_plan(db: Session, resp: m.StudentResponse, sq: m.SubQuestion) -> m.EvaluationPlan:
+    """The plan and its tasks, in the session but not yet written: the database hears of them after the AI has answered
+    (evaluate_response). So the caller keeps autoflush off until then."""
     for old in db.query(m.EvaluationPlan).filter_by(response_id=resp.id, superseded=False):
         old.superseded = True
+    verdict = _judge_choice(resp, sq)
+    if verdict.is_choice:  # also if its question says "calculate" or "draw"
+        return _plan_choice(db, resp, sq, verdict)
     rtype, reasons = classify_response(sq.text, resp.text)
-    plan = m.EvaluationPlan(response_id=resp.id, response_type=rtype, status="PENDING")
+    plan = m.EvaluationPlan(id=uuid.uuid4(), response_id=resp.id, response_type=rtype, status="PENDING")
     db.add(plan)
-    db.flush()
-    needed = _kinds(rtype, reasons)
+    needed, available = _kinds(rtype, reasons), implemented()
+    if "TEXT" in needed:  # one reading of the whole text, with the rules for whatever it holds
+        needed -= {kind for kind in WORKING if kind in available}
     for ev in sorted(needed):
-        impl = ev in IMPLEMENTED
-        db.add(m.EvaluationTask(
-            plan_id=plan.id, evaluator=ev,
-            reason="; ".join(reasons) if impl else f"{ev} evaluator is not implemented yet; requires faculty marking. ({'; '.join(reasons)})",
+        impl = ev in available
+        plan.tasks.append(m.EvaluationTask(
+            id=uuid.uuid4(), attempts=0, evaluator=ev, reason="; ".join(reasons) if impl else _why_a_person(ev, reasons, verdict),
             input_ref={"response_id": str(resp.id), "subquestion": sq.full_id, **review_service.fingerprints(sq)},
             status="PENDING" if impl else "NOT_IMPLEMENTED"))
-    db.flush()
+    return plan
+
+
+def _why_a_person(kind: str, reasons: List[str], verdict: choice_evaluator.Verdict) -> str:
+    if kind == "MCQ":
+        return f"This choice question requires faculty marking. {verdict.reason}"
+    if kind in WORKING:
+        return f"{kind} answers are not judged by the AI unless WORKING_EVALUATION_ENABLED is on; requires faculty marking. ({'; '.join(reasons)})"
+    return f"{kind} evaluator is not implemented yet; requires faculty marking. ({'; '.join(reasons)})"
+
+
+def _plan_choice(db: Session, resp: m.StudentResponse, sq: m.SubQuestion, verdict: choice_evaluator.Verdict) -> m.EvaluationPlan:
+    unclear = verdict.right is None and has_visible_text(resp.text)  # without any text it is a missing answer, as elsewhere
+    plan = m.EvaluationPlan(id=uuid.uuid4(), response_id=resp.id, response_type="MCQ", status="PENDING")
+    db.add(plan)
+    plan.tasks.append(m.EvaluationTask(
+        id=uuid.uuid4(), attempts=0, evaluator="MCQ", reason=verdict.reason, status="NOT_IMPLEMENTED" if unclear else "PENDING",
+        input_ref={"response_id": str(resp.id), "subquestion": sq.full_id, **review_service.fingerprints(sq),
+                   **({"option_unclear": True} if unclear else {})}))
     return plan
 
 
@@ -103,6 +138,7 @@ class Work:
     retrieval: Optional[rag_service.Retrieval] = None
     criteria: List[Dict] = field(default_factory=list)
     pictures: List[visual_evaluator.AnswerImage] = field(default_factory=list)  # not empty: the AI looks at them
+    working: List[str] = field(default_factory=list)  # "MATH", "CODE": the AI reads them with rules of their own
     answer: personal_data.Cleaned = personal_data.Cleaned("")  # what the AI is given instead of the stored text
     read: Optional[Callable[[], tuple[text_evaluator.EvaluatorOutput, Dict]]] = None  # one call to the AI
 
@@ -112,7 +148,10 @@ def evaluate_response(db: Session, response_id, *, llm: Optional[text_evaluator.
     """Plan + run + score one response, as the workflow in evaluation_graph.py. Idempotent unless force=True: a response
     whose current plan already finished is returned as-is (no re-run, no double marks), unless its question
     or model answer changed since. While the question waits for approval nothing is done, and an
-    earlier proposal stays. Caller commits."""
+    earlier proposal stays. Caller commits.
+
+    Nothing is written before the AI has answered, which can take minutes: SQLite has one writer for the whole file, and would keep
+    everybody else from saving, and from signing in, for as long."""
     resp = db.get(m.StudentResponse, response_id)
     run = Run(db, resp, db.get(m.SubQuestion, resp.subquestion_id), db.get(m.Submission, resp.submission_id), llm, actor, Work())
     started = time.monotonic()
@@ -175,6 +214,8 @@ def _pictures(run: Run) -> List[visual_evaluator.AnswerImage]:
     a name or number was read in the answer: it can be taken out of the text, but not out of a picture."""
     if run.work.answer.removed:
         return []
+    if _judge_choice(run.resp, run.sq).is_choice:  # "Which diagram shows ..." with options: the letter is the answer
+        return []
     if not policy.visual_evaluation_enabled() or "VISUAL" not in _kinds(*classify_response(run.sq.text, run.resp.text)):
         return []
     return visual_evaluator.answer_images(run.sub, run.resp)
@@ -189,6 +230,16 @@ def _look_at_pictures(plan: m.EvaluationPlan) -> None:
             t.status, t.reason = "PENDING", "question asks for a diagram/drawing; the AI looks at the pictures of this answer"
 
 
+def _unwritten(step: Callable[[EvaluationState, Run], Dict]) -> Callable[[EvaluationState, Run], Dict]:
+    """A step before the AI is asked: its queries do not write what is new in the session."""
+    @wraps(step)
+    def quietly(state: EvaluationState, run: Run) -> Dict:
+        with run.db.no_autoflush:
+            return step(state, run)
+    return quietly
+
+
+@_unwritten
 def _plan_evaluation(state: EvaluationState, run: Run) -> Dict:
     plan = run.work.plan = create_plan(run.db, run.resp, run.sq)
     if run.work.pictures:
@@ -200,13 +251,53 @@ def _plan_evaluation(state: EvaluationState, run: Run) -> Dict:
                 t.status, t.error = "FAILED", "Blocked: " + ", ".join(state.flags)
         return {"plan_id": str(plan.id)}
     plan.status = "RUNNING"
-    run.work.task = next((t for t in plan.tasks if t.status == "PENDING"), None)
-    return {"plan_id": str(plan.id), "has_evaluator": run.work.task is not None,
-            "read_twice": run.work.task is not None and policy.second_reading_enabled(),
-            "flags": (["EVALUATOR_NOT_IMPLEMENTED"] if any(t.status == "NOT_IMPLEMENTED" for t in plan.tasks) else [])
-            + (["JUDGED_FROM_PICTURE"] if run.work.pictures else [])}  # always a closer look: no text to check a claim against
+    task = run.work.task = next((t for t in plan.tasks if t.status == "PENDING"), None)
+    by_rules = task is not None and task.evaluator == "MCQ"
+    run.work.working = [] if task is None or by_rules or run.work.pictures else _working(run)
+    return {"plan_id": str(plan.id), "has_evaluator": task is not None, "by_rules": by_rules,
+            "read_twice": task is not None and not by_rules and policy.second_reading_enabled(),
+            "flags": _reasons_from_the_plan(plan, run)}
 
 
+def _working(run: Run) -> List[str]:
+    if not policy.working_evaluation_enabled():
+        return []
+    kinds = _kinds(*classify_response(run.sq.text, run.resp.text))
+    return [kind for kind in WORKING if kind in kinds]
+
+
+def _reasons_from_the_plan(plan: m.EvaluationPlan, run: Run) -> List[str]:
+    unclear = any((t.input_ref or {}).get("option_unclear") for t in plan.tasks)
+    flags = ["OPTION_UNCLEAR"] if unclear else ["EVALUATOR_NOT_IMPLEMENTED"] if any(t.status == "NOT_IMPLEMENTED" for t in plan.tasks) else []
+    if run.work.pictures:  # always a closer look: no text to check a claim against
+        flags.append("JUDGED_FROM_PICTURE")
+    if run.work.working:  # always a closer look: what OCR reads worst, by an evaluator nobody has measured
+        flags.append("JUDGED_FROM_WORKING")
+    sums = arithmetic.differing_sums(run.resp.text)
+    if sums:
+        flags.append("SUM_DIFFERS")
+        for t in plan.tasks:
+            t.input_ref = {**(t.input_ref or {}), "sums_that_differ": sums}
+    return flags
+
+
+def _compare_option(_state: EvaluationState, run: Run) -> Dict:
+    """A choice question: fixed rules compare the option with the model answer's. Stored like a reading, so that the page and the
+    audit show how the proposal came about."""
+    task, verdict = run.work.task, _judge_choice(run.resp, run.sq)
+    task.attempts, task.started_at = task.attempts + 1, _now()
+    criterion = run.sq.rubric.criteria[0]
+    out = text_evaluator.EvaluatorOutput(criteria=[text_evaluator.CriterionEvidenceOut(
+        code=criterion.code, status="SATISFIED" if verdict.right else "INCORRECT", evidence=run.resp.text, rationale=verdict.reason, confidence=1.0)])
+    given = {"question": run.sq.text, "model_answer": run.sq.model_answer.text, "answer": run.resp.text}
+    evidence = _store_reading(run.db, task, run.resp, run.sq, [{"code": criterion.code, "description": criterion.description, "max_marks": criterion.max_marks}],
+                              rag_service.Retrieval("NOT_ATTEMPTED", []), FIXED_RULES, out,
+                              {"prompt_version": choice_evaluator.VERSION, "prompt_sha256": text_evaluator.sha256(json.dumps(given, sort_keys=True))}, None)
+    task.status, task.finished_at = "DONE", _now()
+    return {"evidence": evidence}
+
+
+@_unwritten
 def _retrieve_context(_state: EvaluationState, run: Run) -> Dict:
     """The approved notes that bear on the answer, and the approved rubric: everything both readings are given."""
     resp, sq, work = run.resp, run.sq, run.work
@@ -224,7 +315,7 @@ def _retrieve_context(_state: EvaluationState, run: Run) -> Dict:
         work.read = partial(visual_evaluator.evaluate, seen, llm and (lambda prompt, _pictures: llm(prompt)))
     else:
         work.read = partial(text_evaluator.evaluate, text_evaluator.EvalInput(
-            **given, student_answer=work.answer.text, ocr_confidence=resp.ocr_confidence), llm)
+            **given, student_answer=work.answer.text, ocr_confidence=resp.ocr_confidence, working=work.working), llm)
     return {"flags": _instructions_to_the_ai(resp.text, sq.model_answer.text, work.retrieval.chunks)}
 
 
@@ -261,7 +352,7 @@ def _validate_readings(state: EvaluationState, run: Run) -> Dict:
     """Keep each reading with where it came from. The evaluator has already refused unknown or missing criteria and invented
     sources; a quote that is not in the answer does not stop the reading, but a person must look."""
     task = run.work.task
-    evidence = [_store_reading(run.db, task, run.resp, run.sq, run.work.criteria, run.work.retrieval, run.llm, r.output, r.diagnostics,
+    evidence = [_store_reading(run.db, task, run.resp, run.sq, run.work.criteria, run.work.retrieval, _model(run), r.output, r.diagnostics,
                                r.number if state.read_twice else None) for r in state.readings]
     task.status, task.finished_at, task.error = "DONE", _now(), None
     unverified = sorted({code for r in state.readings for code in r.diagnostics["unverified_quotes"]})
@@ -347,9 +438,12 @@ def _ensure_unchanged(db: Session, resp: m.StudentResponse, evaluated_text: str,
         raise StaleEvaluationError("the question or its model answer was changed while the answer was being evaluated")
 
 
-def _store_reading(db, task: m.EvaluationTask, resp, sq, criteria, retrieval, llm, out, diag, number: Optional[int]) -> List[EvidenceItem]:
+def _model(run: Run) -> str:
+    return evaluation_service.get_model_name() if run.llm is None else "injected-test-llm"
+
+
+def _store_reading(db, task: m.EvaluationTask, resp, sq, criteria, retrieval, model: str, out, diag, number: Optional[int]) -> List[EvidenceItem]:
     """One reading with its provenance and evidence. `number` is 1 or 2, or None when the answer is read once."""
-    model = evaluation_service.get_model_name() if llm is None else "injected-test-llm"
     provenance = {  # enough to tell whether two evaluations had the same inputs and the same prompt
         "model": model, "prompt_version": diag["prompt_version"], "prompt_sha256": diag["prompt_sha256"],
         "answer_sha256": text_evaluator.sha256(resp.text), **review_service.fingerprints(sq),
@@ -357,6 +451,7 @@ def _store_reading(db, task: m.EvaluationTask, resp, sq, criteria, retrieval, ll
         "retrieval": {"status": retrieval.status, "refs": [c["ref"] for c in retrieval.chunks]},
         "ocr_confidence": resp.ocr_confidence, "evaluated_at": _now().isoformat(),
     }
+    db.flush()  # the plan and its tasks, which were not written while the AI was awaited
     result = m.EvaluationResult(task_id=task.id, response_id=resp.id,
                                 raw_output=out.model_dump() | diag | {"provenance": provenance} | ({"reading": number} if number else {}),
                                 model=model[:100], retrieval_status=retrieval.status,

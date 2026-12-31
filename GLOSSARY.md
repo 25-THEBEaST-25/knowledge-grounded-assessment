@@ -32,6 +32,14 @@ _Avoid_: Confirmation, sign-off
 A change to the instructions after a student has answered under them, made with a reason that students read.
 _Avoid_: Edit, update
 
+**Choice question**:
+A question whose answer is one option from a fixed list (a, b, c…). Fixed rules compare the chosen option with the one named in the model answer: no AI and no **Reading**. A person still decides the **Final marks**, as for every other answer. Not a **Choice paper**.
+_Avoid_: MCQ, multiple choice, objective question
+
+**Choice paper**:
+A paper that tells students to answer only some of its questions ("answer any two"). **Not supported**: every question in an **Assessment** counts towards the total, so such a paper would be totalled wrongly. Distinct from a **Choice question**, which is supported.
+_Avoid_: Optional questions, answer-any-two, question groups
+
 ### Answer sheets
 
 **Answer sheet**:
@@ -95,8 +103,20 @@ _Avoid_: Department outcome
 The target mark and the cut-offs for levels 1, 2 and 3 that faculty enter in a **Course plan**.
 _Avoid_: Default thresholds, benchmark
 
+**Assessment weight**:
+How much one **Assessment** counts in the **CO attainment** of a **Course plan** beside the others, if faculty enter it.
+_Avoid_: Importance, credit
+
+**Target level**:
+The attainment, up to 3, that faculty want outcomes to reach. Not the target mark of the **Attainment rule**, which is a student's.
+_Avoid_: Target, goal, benchmark
+
+**Weak outcome**:
+An outcome whose attainment is below its **Target level**. Without a target level there are none.
+_Avoid_: Failed outcome
+
 **CO attainment**:
-The level a **Course outcome** reached: the share of students who met the target mark, compared with the cut-offs.
+The level a **Course outcome** reached: the share of students who met the target mark, compared with the cut-offs. With **Assessment weights**, the weighted mean of its levels in each **Assessment**.
 _Avoid_: CO score, average
 
 **PO attainment**:

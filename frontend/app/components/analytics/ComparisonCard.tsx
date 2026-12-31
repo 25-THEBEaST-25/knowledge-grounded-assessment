@@ -9,7 +9,7 @@ import { Card, CardBody, CardHeader } from "../ui/Card";
 import { EmptyState } from "../ui/EmptyState";
 import { Pages } from "../ui/Pages";
 
-const WHY = { rule_not_set: "rule not set", no_questions: "no question mapped", no_data: "no data" };
+const WHY = { rule_not_set: "rule not set", no_questions: "no question mapped", no_data: "no data", weights_incomplete: "assessment weights incomplete" };
 
 function Course({ of }: { of: ComparedCourse }) {
   return (
@@ -19,7 +19,7 @@ function Course({ of }: { of: ComparedCourse }) {
         <p className="text-slate-600">{termText(of)}{of.programme && `, ${of.programme}`}</p>
         <ul aria-label={`CO levels of ${of.subject.code}, ${termText(of)}`} className="mt-2 flex flex-wrap gap-2">
           {of.outcomes.map((o) => (
-            <li key={o.id}><Badge variant={o.status !== "calculated" ? "neutral" : o.level === 0 ? "danger" : "live"}>{o.code}: {o.status === "calculated" ? `level ${o.level} (${o.reached} of ${counted(o.students ?? 0, "student")})` : WHY[o.status]}</Badge></li>
+            <li key={o.id}><Badge variant={o.status !== "calculated" ? "neutral" : o.level === 0 ? "danger" : "live"}>{o.code}: {o.status === "calculated" ? `level ${o.level} (${o.students === null ? "weighted mean of its assessments" : `${o.reached} of ${counted(o.students, "student")}`})` : WHY[o.status]}</Badge></li>
           ))}
           {of.outcomes.length === 0 && <li className="text-slate-500">No course outcomes yet</li>}
         </ul>

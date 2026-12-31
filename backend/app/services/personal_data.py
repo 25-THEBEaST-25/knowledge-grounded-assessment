@@ -8,6 +8,7 @@ An answer must not lose its subject matter, so words of the question, the model 
 student named Newton may write about Newton. A single part of a name goes only where it is written as a name. So this is a
 strong reduction and no guarantee: a nickname, a misread name or another person's name can still be sent (docs/security.md)."""
 import re
+import sys
 import unicodedata
 from bisect import bisect_right
 from dataclasses import dataclass
@@ -17,20 +18,26 @@ from typing import Iterable, List, Sequence, Set, Tuple
 NAME, ROLL_NO, EMAIL, PHONE = "name", "roll number", "e-mail address", "phone number"
 PLACEHOLDER = re.compile(r"\[(?:%s) removed\]" % "|".join((NAME, ROLL_NO, EMAIL, PHONE)), re.I)
 
+# Vowel signs and accents that are characters of their own, as in every Indian script: Python does not count them as letters, so a
+# name would end at the first one.
+_SIGNS = "".join(ch for ch in map(chr, range(0x300, sys.maxunicode + 1)) if unicodedata.category(ch)[0] == "M") + "\u200c\u200d"
+_LETTER = f"[^\\W\\d_][{_SIGNS}]*"
+
 # Signs that OCR and people mix up. Each class matches all of its members.
 _ALIKE = {ch: f"[{group}]" for group in ("0Oo", "1Il|", "2Zz", "5Ss", "8Bb") for ch in group}
 # Every repetition has a limit: a text made to be slow must not be.
 _NUMBER_LABEL = (r"(?:\b(?:roll|reg(?:istration|n|d)?|enrol?l?ment|admission|seat|hall[ -]?ticket|exam(?:ination)?)[ .]{0,6}(?:no|num(?:ber)?|id)\b[ .]{0,6}[:\-\u2013#]?"
-                 r"|\b(?:prn|usn|urn|erp)(?:[ .]{0,6}(?:no|number)\b)?[ .]{0,6}[:\-\u2013])")
+                 r"|\b(?:prn|usn|urn|erp)(?:[ .]{0,6}(?:no|number)\b)?[ .]{0,6}[:\-\u2013]"
+                 r"|\b(?:prn|usn|urn|erp)[ ]{1,6}(?=(?:[A-Z]{0,3}\d){6}))")  # without a colon only before a long number
 _LABELLED_NUMBER = re.compile(_NUMBER_LABEL + r"[ ]{0,6}(?P<value>(?=[A-Z\-/]{0,12}\d)[A-Z0-9](?:[A-Z0-9/\-]{0,24}[A-Z0-9])?)", re.I)
 _HAS_NUMBER_LABEL = re.compile(_NUMBER_LABEL, re.I)
 _LABELLED_NAME = re.compile(
     r"^[ \t]{0,20}(?P<sure>(?:student|candidate)(?:['\u2019]?s)?[ ]{1,6}name|name[ ]{1,6}of[ ]{1,6}(?:the[ ]{1,6})?(?:student|candidate)|full[ ]{1,6}name)?(?(sure)|name)"
-    r"[ ]{0,6}[:\-\u2013][ ]{0,6}(?P<value>[^\W\d_][\w.'\u2019]*(?:[ ]{1,6}(?!(?:roll|reg|seat|class|div|date|prn|sub|exam|sem)\w*\b)[^\W\d_][\w.'\u2019]*){0,5})", re.I | re.M)
+    r"[ ]{0,6}[:\-\u2013][ ]{0,6}(?P<value>[^\W\d_][\w.'\u2019" + _SIGNS + r"]*(?:[ ]{1,6}(?!(?:roll|reg|seat|class|div|date|prn|sub|exam|sem)\w*\b)[^\W\d_][\w.'\u2019" + _SIGNS + r"]*){0,5})", re.I | re.M)
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _LABELLED_PHONE = re.compile(r"\b(?:mob(?:ile)?|(?:tele)?phone|ph|tel|contact|whats ?app)\b[ .]{0,6}(?:(?:no|number)\b)?[ .]{0,6}[:\-\u2013]?[ ]{0,6}(?P<value>\+?\d[\d \-]{8,14}\d)", re.I)
 _PHONE = re.compile(r"(?<![\w+])\+91[ \-]?[6-9]\d{4}[ \-]?\d{5}(?!\w)|^[6-9]\d{9}$", re.M)  # the second: alone on its line
-_WORD = re.compile(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)?")
+_WORD = re.compile(f"(?:{_LETTER})+(?:['\u2019](?:{_LETTER})+)?")
 _BETWEEN_NAMES = re.compile(r"[\s.,\-]{0,4}")
 _FEW = 4  # a line of at most this many other words is a heading or a signature, not a sentence
 
@@ -46,7 +53,7 @@ def _fold(word: str) -> str:
 
 
 def _words(text: str) -> Set[str]:
-    return {_fold(w) for w in re.findall(r"\w+", text or "")}
+    return {_fold(w) for w in re.findall(f"[\\w{_SIGNS}]+", text or "")}
 
 
 def _nearly(a: str, b: str) -> bool:
@@ -96,11 +103,13 @@ def _name_spans(text: str, name: str, keep: Set[str]) -> Iterable[Tuple[int, int
 
 
 def _as_a_name(text: str, start: int, end: int) -> bool:
-    """One capitalised word is a name in the middle of a sentence or on a line of its own. A sentence can begin with "Will"."""
+    """One capitalised word is a name in the middle of a sentence or on a line of its own. A sentence can begin with "Will". In a script
+    without capitals only a line of its own tells."""
     line_start, line_end = text.rfind("\n", 0, start) + 1, text.find("\n", end)
     line = text[line_start:line_end if line_end >= 0 else len(text)]
     begins = not text[line_start:start].strip() or text[line_start:start].rstrip()[-1:] in ".!?"
-    return not begins or (len(line) < 200 and len(_WORD.findall(line)) <= 1 + _FEW)
+    capital = text[start].isupper()
+    return (capital and not begins) or (len(line) < 200 and len(_WORD.findall(line)) <= 1 + (_FEW if capital else 1))
 
 
 def _roll_no_spans(text: str, roll_no: str, keep: str) -> Iterable[Tuple[int, int]]:

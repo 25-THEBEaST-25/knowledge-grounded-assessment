@@ -4,9 +4,7 @@ Verifies dynamic evaluator selection, evaluator failure isolation,
 routing reason tracking, and separation of orchestration from grading.
 """
 
-import pytest
 
-from backend.app.schemas.evaluator_contracts import EvaluatorOutput
 from backend.app.services.orchestrator_service import AssessmentOrchestrator, evaluate_with_orchestrator
 
 

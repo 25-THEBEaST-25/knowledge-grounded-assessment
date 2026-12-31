@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from backend.app.services import ocr_service
+from backend.app.services import ocr_service, text_evaluator
 from backend.scripts import demo_seed
 from backend.tests.account_helpers import client, db_engine, fast_hashing  # noqa: F401 (fixtures)
+from backend.tests.assessment_helpers import FakeOCR
 from backend.tests.test_assessment_access import world  # noqa: F401 (fixture)
 from backend.tests.test_attainment import set_rule
 from backend.tests.test_course_plans_api import add_outcome, map_question, new_plan, strength
@@ -56,7 +57,29 @@ def test_the_demonstration_gives_the_figures_of_the_guide(world, tmp_path, ok):
         ok(alice.post(f"/assessments/{a}/documents", data={"kind": kind}, files={"file": (name, text.encode())}))
     assert ok(alice.post(f"/assessments/{a}/approve"))["rag"]["status"] == "INDEXED"
 
-    for roll_no, marks in demo_seed.FINAL_MARKS.items():
+    w = {"alice": alice}
+
+    def figures(method):
+        ok(change(w, "method", {"method": method}))
+        cos = {o["code"]: f"{o['reached']} of {o['students']} students, level {o['level']}"
+               for o in ok(alice.get(f"/course-plans/{w['plan']}/attainment"))["outcomes"]}
+        return {**cos, **{o["code"]: f"{o['value']:g}" for o in ok(alice.get(f"/course-plans/{w['plan']}/programme-attainment"))["outcomes"]}}
+
+    def course_plan():
+        plan = w["plan"] = new_plan(alice, "DEMO-CN")["id"]
+        questions = {q["question"]: q["id"] for of in ok(alice.get(f"/course-plans/{plan}/questions"))["assessments"] for q in of["questions"]}
+        cos = [add_outcome(alice, plan, "CO1"), add_outcome(alice, plan, "CO2")]
+        ok(map_question(alice, plan, questions["Q1a"], cos[0])), ok(map_question(alice, plan, questions["Q1b"], cos[1]))
+        set_rule(w, 50, 40, 60, 80)
+        po, pso = add_outcome(alice, plan, "PO1", "PO"), add_outcome(alice, plan, "PSO1", "PSO")
+        for co, outcome, value in ((cos[0], po, 3), (cos[1], po, 1), (cos[1], pso, 2)):
+            ok(strength(alice, plan, co, outcome, value))
+
+    course_plan()
+    # As the guide says: the four sheets that are prepared, and last the one that is handed in during the presentation.
+    for roll_no, marks in [*list(demo_seed.FINAL_MARKS.items())[1:], ("23CS001", demo_seed.FINAL_MARKS["23CS001"])]:
+        if roll_no == "23CS001":
+            before = figures("weighted_mean")
         content = (tmp_path / "class" / f"{roll_no}.png").read_bytes()
         sid = ok(alice.post(f"/assessments/{a}/submissions", data={"roll_no": roll_no, "student_name": "Made Up"},
                             files={"file": (f"{roll_no}.png", content)}))["submission_id"]
@@ -76,16 +99,11 @@ def test_the_demonstration_gives_the_figures_of_the_guide(world, tmp_path, ok):
             ok(alice.post(f"/responses/{answer['id']}/review", json=decision))
         ok(alice.post(f"/submissions/{sid}/publish"))
 
-    w = {"alice": alice, "plan": new_plan(alice, "DEMO-CN")["id"]}
-    plan = w["plan"]
-    questions = {q["question"]: q["id"] for of in ok(alice.get(f"/course-plans/{plan}/questions"))["assessments"] for q in of["questions"]}
-    cos = [add_outcome(alice, plan, "CO1"), add_outcome(alice, plan, "CO2")]
-    ok(map_question(alice, plan, questions["Q1a"], cos[0])), ok(map_question(alice, plan, questions["Q1b"], cos[1]))
-    set_rule(w, 50, 40, 60, 80)
-    po, pso = add_outcome(alice, plan, "PO1", "PO"), add_outcome(alice, plan, "PSO1", "PSO")
-    for co, outcome, value in ((cos[0], po, 3), (cos[1], po, 1), (cos[1], pso, 2)):
-        ok(strength(alice, plan, co, outcome, value))
+    changes = {r[0].split(",")[0]: (r[1], r[2]) for r in rows("(CO|PO|PSO)[12], before and after.*")}
+    after = figures("weighted_mean")
+    assert changes == {code: (before[code], after[code]) for code in ("CO1", "CO2", "PO1", "PSO1")}
 
+    plan = w["plan"]
     levels = {o["code"]: (o["share_percent"], o["level"]) for o in ok(alice.get(f"/course-plans/{plan}/attainment"))["outcomes"]}
     assert levels == {"CO1": (60, 2), "CO2": (40, 1)}
     promised = {r[0]: r[2:] for r in rows("(CO|PO|PSO)[12]")}
@@ -94,3 +112,26 @@ def test_the_demonstration_gives_the_figures_of_the_guide(world, tmp_path, ok):
         ok(change(w, "method", {"method": method}))
         shown = {o["code"]: o["value"] for o in ok(alice.get(f"/course-plans/{plan}/programme-attainment"))["outcomes"]}
         assert shown == {code: float(promised[code][column]) for code in ("PO1", "PSO1")}
+
+
+def test_the_paper_without_the_ai_shows_what_the_guide_says(world, tmp_path, ok, monkeypatch):
+    def no_ai(_prompt):
+        raise AssertionError("the AI was asked")
+    monkeypatch.setattr(text_evaluator, "_default_llm", no_ai)
+    alice = world["alice"]
+    demo_seed.write_samples(tmp_path)
+    ocr_service.set_ocr_backend(FakeOCR("\n".join(demo_seed.CHOICE_SHEET)))
+    a = ok(alice.post("/assessments", json={"subject_code": "DEMO-CN", "subject_name": "Computer Networks (demo)", "title": "Choice"}))["id"]
+    for kind, (name, _) in demo_seed.CHOICE_DOCS.items():
+        content = (tmp_path / "choice" / name).read_bytes()
+        ok(alice.post(f"/assessments/{a}/documents", data={"kind": kind}, files={"file": (name, content)}))
+    ok(alice.post(f"/assessments/{a}/approve"))
+    sid = ok(alice.post(f"/assessments/{a}/submissions", data={"roll_no": "23CS001", "student_name": "Made Up"},
+                        files={"file": ("s.png", (tmp_path / "choice" / "choice_answer_sheet.png").read_bytes())}))["submission_id"]
+    for step in ("process", "confirm-ocr", "evaluate"):
+        ok(alice.post(f"/submissions/{sid}/{step}", params={"sync": "true"}))
+    got = {r["subquestion"]: r for r in ok(alice.get(f"/submissions/{sid}"))["responses"]}
+    assert [got[q]["ai_marks"] for q in ("Q1", "Q2", "Q3", "Q4")] == [1, 0, None, None]
+    assert "OPTION_UNCLEAR" in got["Q3"]["review_reasons"] and got["Q4"]["sums_that_differ"] == ["1000 / 100 = 100 s"]
+    shown = {r[0][:2]: r[1] for r in rows(r"Q[1-4] .*")}
+    assert shown["Q1"].startswith("1 of 1") and shown["Q2"].startswith("0 of 1") and shown["Q3"].startswith("No marks") and shown["Q4"].startswith("No marks")

@@ -69,6 +69,14 @@ def problems(pixels: np.ndarray, *, has_text: bool) -> List[str]:
     return found
 
 
+def is_sideways(lines: Sequence) -> bool:
+    """Whether OCR's boxes stand upright instead of lying along a line: the page was scanned or photographed on its side. It is only
+    named. An upside-down page cannot be told this way. Single characters are taller than wide on any page and do not count."""
+    boxes = [line.bbox for line in lines if len(line.text) > 1]
+    standing = sum(box[3] - box[1] > 1.5 * (box[2] - box[0]) for box in boxes)
+    return len(boxes) >= 3 and standing >= policy.page_sideways_share() * len(boxes)
+
+
 def _long_runs(mask: np.ndarray, length: int) -> np.ndarray:
     """The marks that go on for `length` pixels along a row: ruled lines and borders, not letters."""
     if mask.shape[1] < length:

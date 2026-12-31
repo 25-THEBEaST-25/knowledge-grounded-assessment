@@ -63,6 +63,10 @@ def distribution(db: Session, assessments) -> Dict:
     }
 
 
+def question_means(db: Session, assessments) -> List[Dict]:
+    return _by_question(db, review_service.published_results(db, m.Submission.assessment_id.in_(assessments)))
+
+
 def _by_question(db: Session, results: List[PublishedResult]) -> List[Dict]:
     """The mean percentage of the answers to each question, by assessment and in paper order. `without_percent`: nobody decided
     the marks, or the question had no maximum."""
@@ -99,7 +103,7 @@ def students(db: Session, plan: m.CoursePlan) -> Dict:
                                           .where(m.Submission.assessment_id.in_(course_plans.covered(plan))).distinct())}
     rows = [_student(people[sid], of, outcomes, of_outcome, rule) for sid, of in of_student.items() if sid in people]
     rows.sort(key=lambda row: content_lock.natural(m.roll_key(row["roll_no"])))
-    return {"rule_set": rule is not None, "target_percent": rule and rule["target_percent"], "outcomes": [{"id": str(o.id), "code": o.code} for o in outcomes],
+    return {"rule_set": rule is not None, "weighted": bool(course_plans.weights_of(db, plan)), "target_percent": rule and rule["target_percent"], "outcomes": [{"id": str(o.id), "code": o.code} for o in outcomes],
             "unpublished": unpublished_sheets(db, course_plans.covered(plan)), "students": rows}
 
 

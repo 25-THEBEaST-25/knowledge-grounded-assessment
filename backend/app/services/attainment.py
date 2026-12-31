@@ -11,9 +11,19 @@ A very old result can hold an answer whose marks nobody decided. That student is
 without the question the percentage would flatter them, and 0 for it would be a mark nobody gave.
 
 The target and the cut-offs are what faculty entered in the plan. Without them, or without results, there is no figure at
-all: None, never 0. PO and PSO attainment starts from these levels: programme_attainment.py."""
+all: None, never 0. PO and PSO attainment starts from these levels: programme_attainment.py.
+
+Without assessment weights, the marks of all assessments count together as above. With them, a CO has a level in each
+assessment by the same three steps, and in the plan
+
+    level                = sum(level in the assessment x weight) / sum(weight), over the assessments in which it has a level
+
+which is a fraction, kept exactly until it is shown. There is then no one share of the class behind the level, so none is
+given. While an assessment that assesses a CO has no weight although another has one, no CO has a level: neither formula is
+what faculty asked for."""
+from fractions import Fraction
 from math import fsum
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple, Union
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -22,6 +32,7 @@ from backend.app.db import models as m
 from backend.app.services import content_lock, course_plans, review_service, student_portal, upload_pause
 from backend.app.services.review_service import PublishedAnswer, PublishedResult
 
+Level = Union[int, Fraction]
 SAME = 1e-9  # percentage points: 0.1 + 0.2 + 0.3 of 1 is 60 %, though not in floating point
 
 
@@ -32,6 +43,26 @@ def percent(part: float, whole: float) -> Optional[float]:
 def shown(value: Optional[float]) -> Optional[float]:
     """Rounded for display only, after every comparison."""
     return None if value is None else round(value, 4)
+
+
+def exact(entered: float) -> Fraction:
+    """The decimal number somebody typed: 0.1 is 1/10 and not the binary number nearest to it."""
+    return Fraction(repr(entered))
+
+
+def shown_level(value: Optional[Level]) -> Union[None, int, float]:
+    """A whole number stays one; a fraction is rounded, for display only."""
+    return None if value is None else int(value) if value == int(value) else round(float(value), 4)
+
+
+def against(target: Optional[float], value: Optional[Level]) -> Dict:
+    """`met` compares the exact figures. `gap` is target - value, negative above the target; one that is not 0 is never
+    rounded to 0 while the target is missed. Without a target or a figure there is no judgement: None."""
+    if target is None or value is None:
+        return {"gap": None, "met": None}
+    gap = exact(target) - value
+    rounded = next((r for r in (round(float(gap), digits) for digits in ((4, 8, 12) if gap > 0 else (4,))) if r), 0)
+    return {"gap": rounded, "met": gap <= 0}
 
 
 def reaches(percentage: float, rule: Dict) -> bool:
@@ -69,7 +100,32 @@ def percent_of_answers(answers: List[PublishedAnswer]) -> Optional[float]:
     return percent(fsum(a.final_marks for a in answers), fsum(a.max_marks for a in answers))
 
 
+def _weighted(rule: Optional[Dict], questions: int, complete: bool, parts: List[Tuple[m.Assessment, float, Optional[Dict]]]) -> Tuple[Dict, Optional[Fraction]]:
+    """For one CO. `parts`: each assessment that counts, with its weight and the CO's figures in it (None: it has no question
+    of this CO)."""
+    out = {"status": "calculated", "questions": questions, "no_maximum": None, "students": None, "reached": None, "share_percent": None,
+           "level": None, "undecided": None, "weighted": None}
+    status = "rule_not_set" if rule is None else "no_questions" if not questions else None if complete else "weights_incomplete"
+    if status:
+        return {**out, "status": status}, None
+    used = [(of["level"], exact(weight)) for _, weight, of in parts if of and of["level"] is not None]
+    total, divisor = sum((level * weight for level, weight in used), Fraction(0)), sum((weight for _, weight in used), Fraction(0))
+    value = total / divisor if used else None
+    return {**out, "status": "calculated" if used else "no_data", "level": shown_level(value), "weighted": {
+        "total": shown_level(total) if used else None, "divisor": shown_level(divisor) if used else None,
+        "left_out": [a.title for a, _, of in parts if of is None or of["level"] is None],
+        "assessments": [{"id": str(a.id), "title": a.title, "weight": weight, "status": of["status"] if of else "no_questions",
+                         "level": of and of["level"],
+                         "product": shown_level(of["level"] * exact(weight)) if of and of["level"] is not None else None} for a, weight, of in parts],
+    }}, value
+
+
 def of_plan(db: Session, plan: m.CoursePlan) -> Dict:
+    return calculate(db, plan)[0]
+
+
+def calculate(db: Session, plan: m.CoursePlan) -> Tuple[Dict, Dict[str, Optional[Level]]]:
+    """The figures as they are shown, and the exact level of each CO by id."""
     rule, outcomes = course_plans.rule_of(plan), course_plans.outcomes_of(db, plan)
     covered = course_plans.covered_questions(db, plan)
     ids = course_plans.covered(plan)
@@ -85,18 +141,33 @@ def of_plan(db: Session, plan: m.CoursePlan) -> Dict:
             if outcome_id in mapped:
                 mapped[outcome_id].setdefault(a.id, set()).add(sq.id)
     everything = [r for of_assessment in results.values() for r in of_assessment]
+    alone = {(o.id, a_id): _figures(rule, questions, results[a_id]) for o in outcomes for a_id, questions in mapped[o.id].items()}
+    # Only an assessment with a question of some CO can give a level, so only such a one needs a weight.
+    weights = course_plans.weights_of(db, plan)
+    counting = [a for a, _ in covered if any(a.id in of for of in mapped.values())]
+    without = [a for a in counting if a.id not in weights] if weights else []
+    rows, levels = [], {}
+    for o in outcomes:
+        questions = set().union(*mapped[o.id].values())
+        if weights:
+            figures, level = _weighted(rule, len(questions), not without, [(a, weights.get(a.id), alone.get((o.id, a.id))) for a in counting])
+        else:
+            figures = {**_figures(rule, questions, everything), "weighted": None}
+            level = figures["level"]
+        levels[str(o.id)] = level
+        rows.append({"id": str(o.id), "code": o.code, "description": o.description, **figures, **against(plan.co_target_level, level)})
     return {
-        "rule": rule, "results": len(everything),
-        "outcomes": [{"id": str(o.id), "code": o.code, "description": o.description,
-                      **_figures(rule, set().union(*mapped[o.id].values()), everything)} for o in outcomes],
+        "rule": rule, "results": len(everything), "target_level": plan.co_target_level,
+        "weighting": {"status": "none" if not weights else "incomplete" if without else "complete",
+                      "without": [{"id": str(a.id), "title": a.title} for a in without]},
+        "outcomes": rows,
         "assessments": [
-            {"id": str(a.id), "title": a.title, "sheets": sheets.get(a.id, 0), "results": len(results[a.id]),
-             "outcomes": [{"id": str(o.id), "code": o.code, **_figures(rule, mapped[o.id][a.id], results[a.id])}
-                          for o in outcomes if a.id in mapped[o.id]],
+            {"id": str(a.id), "title": a.title, "weight": weights.get(a.id), "sheets": sheets.get(a.id, 0), "results": len(results[a.id]),
+             "outcomes": [{"id": str(o.id), "code": o.code, **alone[o.id, a.id]} for o in outcomes if a.id in mapped[o.id]],
              "unmapped_questions": [{"id": str(sq.id), "question": sq.full_id, "text": sq.text}
                                     for sq, outcome_id in questions if outcome_id is None]}
             for a, questions in covered],
-    }
+    }, levels
 
 
 _RUNNING = ("PROCESSING", "EVALUATING")

@@ -65,7 +65,8 @@ flowchart TD
 
     M --> P["AI proposal"]
     J -- "no" --> N["No AI marks<br/>(empty, not 0)"]
-    Q -- "only code, calculation,<br/>drawing or options" --> N
+    Q -- "a choice question" --> O["RULES<br/>compare the options"] --> M
+    Q -- "only code, calculation or drawing,<br/>unless switched on" --> N
     P --> F["GRADER or OWNER<br/>decides the final marks of every answer"]
     N --> F
     F --> G["OWNER, or a GRADER the owner allows<br/>publishes the result"]
@@ -114,7 +115,7 @@ The four parts are called agents, but they are ordinary steps in a fixed order. 
 
 | Step | What it does | Code (`backend/app/services/`) |
 | --- | --- | --- |
-| 1. Question agent | Rules look for signs of code, calculation, drawings and multiple choice, and record which evaluators the answer needs. Only the one for text exists | `orchestrator.classify_response`, `create_plan` |
+| 1. Question agent | Rules look for signs of code, calculation, drawings and multiple choice, and record which evaluators the answer needs. Choice questions are compared by rules; maths, code and drawings go to the AI only if switched on | `orchestrator.classify_response`, `create_plan` |
 | 2. Retrieval agent | Finds up to four passages in the material approved for this assessment. If the search is unavailable or finds nothing, this is recorded and shown, and the evaluation uses the model answer and rubric alone | `rag_service.retrieve` |
 | 3. Semantic agent | Gemini gets the question, the student's answer, the model answer, the criteria and the passages, **twice in separate calls**. Neither reading knows of the other. Each is checked: a missing criterion makes it invalid, and a quote that is not in the answer is flagged | `text_evaluator.evaluate` |
 | 4. Consensus judge | Rules compare the two readings, criterion by criterion | `consensus_judge.differing_criteria` |
@@ -129,8 +130,8 @@ decides the marks sees both side by side, with the criteria that differ. The pro
 
 **If either reading fails**, the evaluation of that answer fails: no marks, and it can be evaluated again.
 
-An answer that mixes text with code, a calculation or a drawing request is judged on its text only. It is flagged, because
-the proposal does not cover the rest.
+An answer that mixes text with code, a calculation or a drawing request is judged on its text only, unless the evaluator for the
+rest is switched on. It is flagged either way.
 
 The second reading can be switched off (`SECOND_READING_ENABLED=false`). Each answer is then read once and nothing is
 compared. More detail:
@@ -203,9 +204,10 @@ is the combination: confirmed text, evidence per criterion, marks from fixed rul
 
 **What it cannot do**
 
-- **Text only.** Diagrams, calculations, code and multiple choice are left to a person. The rules that recognise them look for
-  simple patterns and can be wrong.
-- **The AI does not see the page.** It gets the extracted text, so layout, sketches and crossed-out words can be lost.
+- **Drawings, calculations and code are left to a person** unless the college switches their evaluators on, and nobody has measured how
+  well those judge. The rules that recognise them look for simple patterns and can be wrong.
+- **The AI does not see the page**, except the pictures of a drawing if that is switched on. It gets the extracted text, so layout,
+  sketches and crossed-out words can be lost.
 - **A missed question marker** leaves an answer inside the one before it. The sheet is flagged, but a person has to sort it out.
 - **A rubric cannot be replaced** once it was used for marking.
 - **Attainment is direct only**, without surveys, and covers one faculty member's own courses.

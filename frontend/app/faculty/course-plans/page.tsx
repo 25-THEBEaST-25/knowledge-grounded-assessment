@@ -91,7 +91,7 @@ export default function CoursePlans() {
                       <span className="min-w-0 break-words font-medium text-slate-800">{s.code} {s.name}</span>
                       <button type="button" disabled={!!creating} aria-label={`Create a course plan for ${s.code}`} onClick={() => void create(s)}
                         className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
-                        {creating === s.id ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />} Create plan
+                        {creating === s.id ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />} Create a course plan
                       </button>
                     </li>
                   ))}

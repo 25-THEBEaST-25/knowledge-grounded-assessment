@@ -322,7 +322,7 @@ class EvaluationPlan(_Row, Base):
 class EvaluationTask(_Row, Base):
     __tablename__ = "evaluation_tasks"
     plan_id: Mapped[uuid.UUID] = fk("evaluation_plans.id", index=True)
-    evaluator: Mapped[str] = mapped_column(String(20))  # TEXT now; MATH/CODE/VISUAL pending
+    evaluator: Mapped[str] = mapped_column(String(20))  # TEXT|MATH|CODE|VISUAL|MCQ
     reason: Mapped[str] = mapped_column(Text)
     input_ref: Mapped[dict] = mapped_column(JsonType, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="PENDING")  # PENDING|RUNNING|DONE|FAILED|NOT_IMPLEMENTED
@@ -425,6 +425,8 @@ class CoursePlan(_Term, _Row, Base):
         ForeignKeyConstraint(["programme_id", "owner_user_id"], ["programmes.id", "programmes.owner_user_id"],
                              ondelete="RESTRICT"),  # the owner's own programme
         CheckConstraint("po_method IN ('weighted_mean', 'scaled_strength')", name="ck_course_plans_po_method"),
+        CheckConstraint("co_target_level > 0 AND co_target_level <= 3", name="ck_course_plans_co_target_level"),  # or NULL
+        CheckConstraint("po_target_level > 0 AND po_target_level <= 3", name="ck_course_plans_po_target_level"),
         CheckConstraint(  # all or none, and in order; each IS NOT NULL is needed: a CHECK accepts NULL as an answer
             "(target_percent IS NULL AND level1_percent IS NULL AND level2_percent IS NULL AND level3_percent IS NULL) OR "
             "(target_percent IS NOT NULL AND level1_percent IS NOT NULL AND level2_percent IS NOT NULL "
@@ -441,6 +443,20 @@ class CoursePlan(_Term, _Row, Base):
     level3_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
     programme_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
     po_method: Mapped[str | None] = mapped_column(String(30), nullable=True)  # PO_METHODS; NULL until faculty choose
+    # The level each CO, and each PO and PSO, should reach (0017). NULL: nothing is judged against a target.
+    co_target_level: Mapped[float | None] = mapped_column(Float, nullable=True)
+    po_target_level: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class AssessmentWeight(_Row, Base):
+    """How much an assessment counts in a plan's CO levels, beside the others (0017). A plan without any counts all marks
+    together. It goes with its plan and its assessment."""
+    __tablename__ = "assessment_weights"
+    __table_args__ = (UniqueConstraint("plan_id", "assessment_id"),
+                      CheckConstraint("weight > 0 AND weight <= 100", name="ck_assessment_weights_weight"))
+    plan_id: Mapped[uuid.UUID] = fk("course_plans.id")
+    assessment_id: Mapped[uuid.UUID] = fk("assessments.id", index=True)
+    weight: Mapped[float] = mapped_column(Float)
 
 
 class _Coded:

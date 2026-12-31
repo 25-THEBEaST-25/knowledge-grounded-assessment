@@ -17,6 +17,7 @@ flowchart TD
     load --> check[check_material]
     check --> plan[plan_evaluation]
     plan -- "nothing to mark, or no evaluator for it" --> store
+    plan -- "a choice question" --> opt[compare_option] --> store
     plan --> ctx[retrieve_context]
     ctx --> r1[first_reading]
     r1 -- failed --> store
@@ -35,6 +36,7 @@ flowchart TD
 | `load_answer` | Stops if the current evaluation is still valid, or the question waits for approval. Notes the texts it starts from. |
 | `check_material` | Is there an answer, an approved rubric and an approved, non-empty model answer? |
 | `plan_evaluation` | Stores the plan: the type of answer (fixed rules, no AI) and the evaluators it needs. |
+| `compare_option` | Compares the chosen option with the model answer by fixed rules (`choice_evaluator.py`). No AI is asked. |
 | `retrieve_context` | Finds the approved notes that bear on the answer, and the approved rubric. |
 | `first_reading`, `second_reading` | Two separate calls to the AI with the same input. Neither is told what the other said. |
 | `validate_reading(s)` | Stores each reading with its model, prompt and input fingerprints. Flags quotes that are not in the answer. |
@@ -43,6 +45,27 @@ flowchart TD
 | `assess_confidence` | Takes the weakest of text recognition, question match and AI confidence. |
 | `flag_for_person`, `offer_as_candidate` | Marks the answer for a closer look, or says that nothing calls for one. |
 | `record_outcome` | Writes the audit row and the steps taken, and updates the sheet's proposal. |
+
+### Conditions
+
+Five steps have more than one way out. Each condition is a function of the state alone, and none of them asks the AI.
+
+| After | Condition | Next |
+| --- | --- | --- |
+| load_answer | An outcome is set: the proposal is still valid, or the question waits for approval | end |
+| | otherwise | check_material |
+| plan_evaluation | blocked: no answer, approved rubric or model answer; or no evaluator for this type | store_proposal, without marks |
+| | a choice question with a clear option | compare_option |
+| | otherwise | retrieve_context |
+| first_reading | the reading failed | store_proposal, without marks |
+| | a second reading is wanted (the default) | second_reading |
+| | otherwise | validate_reading |
+| second_reading | the reading failed | store_proposal, without marks |
+| | otherwise | validate_readings |
+| assess_confidence | high confidence and no flag | offer_as_candidate |
+| | otherwise | flag_for_person |
+
+There is no cycle. `backend/tests/test_workflow_diagram.py` compares the drawing above with the graph that runs.
 
 Earlier and later stages are separate, because a person acts between them: reading the sheet (`submission_service`), a
 person's confirmation of the extracted text, and the decision and publication (`review_service`).
@@ -63,6 +86,19 @@ before the next one: a step that returns something of another kind stops the run
 (`readings`), what the rules made of it (`ai_total`, `confidence`) and a person's marks are kept apart; the last are not in the
 state at all. Database rows and the AI client are passed beside it as LangGraph's runtime context.
 
+| Field | Holds |
+| --- | --- |
+| `force` | Evaluate again although a valid proposal exists |
+| `outcome`, `plan_id` | How the run ended (`DONE`, `FAILED`, `BLOCKED`, `ALREADY_EVALUATED`) and the plan it is stored under |
+| `answer_text`, `judged_against` | The answer, and fingerprints of the question and model answer, as they were when the run began |
+| `flags` | Reasons for a closer look. Steps add to them; none removes one |
+| `blocked`, `has_evaluator`, `by_rules`, `read_twice` | What `check_material` and `plan_evaluation` found; the conditions use them |
+| `readings` | What the AI said in each reading, with model, prompt and fingerprints. Never marks |
+| `failure` | Why a reading failed, and whether the provider was unavailable |
+| `evidence_by_reading`, `differing`, `evidence` | The status of each criterion in each reading, the criteria that differ, and the agreed evidence |
+| `ai_total`, `max_total`, `confidence` | What the rules made of the evidence |
+| `path` | Every step taken, in order |
+
 ## Drawings
 
 If a question asks for a drawing and `VISUAL_EVALUATION_ENABLED` is on, both readings look at the pictures of this answer instead
@@ -70,6 +106,34 @@ of its text alone ([multimodal-ingestion.md](multimodal-ingestion.md)). The step
 shown apart from words a student wrote, and every such answer is flagged (`JUDGED_FROM_PICTURE`), because the claim cannot be
 checked against a text. Without the setting, or if it is uncertain which part of the page belongs to the answer, nothing is
 sent and a person marks the drawing.
+
+## Mathematical working and code
+
+With `WORKING_EVALUATION_ENABLED` on, both readings also judge calculations and program code from the text that was read. The steps are
+the same; the rules sent to the AI are extended (`text_evaluator.WORKING_RULES`): a symbol that may be misread makes a criterion
+`UNCERTAIN`, a value that is wrong only because of an earlier slip is said to be so and not decided, and the AI may not claim to have run
+code. Every such answer is flagged (`JUDGED_FROM_WORKING`). Without the setting a person marks them.
+
+`arithmetic.py` calculates plain sums again in every answer, with or without the AI. A difference is shown to the person and changes no
+marks. SNAPTIX runs nothing a student wrote.
+
+## Who does what
+
+Not everything is a step of the graph, and not every "agent" is an AI. A stage that a person ends is a stage of its own.
+
+| Role | Where | AI? |
+| --- | --- | --- |
+| Takes in assessments and material | `materials_service`, `ingestion_service` | no |
+| Understands documents, reads scans and handwriting | `answer_sheet`, `docx_utils`, `ocr_service` | PaddleOCR |
+| Matches answers and questions | `question_numbers`, `answer_mapping` | no |
+| Classifies the answer | step `plan_evaluation` | no |
+| Finds the approved material | step `retrieve_context`, `rag_service` | embeddings only |
+| Evaluates the answer | steps `first_reading`, `second_reading`; for a choice `compare_option` | Gemini; none for a choice |
+| Checks the evaluation | steps `validate_readings`, `compare_readings` | no |
+| Works out the marks | step `store_proposal`, `assessment_engine` | no |
+| Decides | faculty: `review_service`, with the audit log | never |
+| Explains | the evidence and reasoning beside each criterion; what students read is written by faculty | Gemini, shown to faculty only |
+| Attainment | `attainment`, `programme_attainment` | no |
 
 ## Text that tries to instruct the AI
 
@@ -115,6 +179,9 @@ new PNG of the answer's strip, without the metadata of the photo or document.
 | Can still be sent | Why |
 | --- | --- |
 | A nickname, another person's name, a badly misread name | SNAPTIX does not know it |
+| The name in another script than on the roster (राहुल for Rahul) | The two are not compared. In the script of the roster it is found |
+| One part of the name in small letters, or inside a sentence in a script without capitals | It may be an ordinary word of the answer |
+| A short roll number without a label ("Roll 42") | It may be any number |
 | An unlabelled name in reference documents ("Prepared by ...") | It cannot be told from subject matter |
 | A signature or handwriting in a picture, if it was not read as text | Only with `VISUAL_EVALUATION_ENABLED`, which is off by default |
 | Personal details that faculty type into a question, model answer or rubric | These are what the answer is judged by |
@@ -126,7 +193,18 @@ Notes indexed by an earlier version keep what they had until their assessment is
 - The AI provider is asked again a few times inside one call (`GEMINI_MAX_RETRIES`), after the time it names itself, up to a
   minute. A longer limit, such as a daily quota, is not waited for: the message says when requests are accepted again. If a reading still fails, the other one is
   not requested, no marks are proposed, and the answer can be evaluated again.
-- One run is one database transaction. If it stops half-way, nothing of it is stored.
+- **What happens after each kind of failure:**
+
+  | Failure | What is stored | How it goes on |
+  | --- | --- | --- |
+  | The provider does not answer, or its reply is refused | A failed plan with the reason, `EVALUATOR_FAILED`, no marks | Evaluate again, or a person marks |
+  | The search index or the embeddings fail | The evaluation goes on without notes; the page says `UNAVAILABLE` | Approve again once the index runs, then evaluate again |
+  | The two readings differ | Both readings, no marks | A person decides |
+  | The answer, question or model answer changed during the run | Nothing of the run, and an audit row | Evaluate again |
+  | An unexpected error in a step | Nothing of the run, `EVALUATION_CRASHED`, and an audit row; the other answers of the sheet go on | Evaluate again |
+  | The server stops during a run | Nothing of the answer in progress; finished answers stay. The next start releases the sheet | Evaluate again: finished answers are skipped |
+- One run is one database transaction. If it stops half-way, nothing of it is stored. It writes nothing before the AI has answered, so that
+  others can go on working: SQLite lets only one transaction write at a time.
 - After a restart, evaluating the sheet again skips the answers that were finished and does not pay for them twice.
 - The graph has **no checkpoints and no pause for the person**. A checkpoint would copy students' answers into a second
   store. The state that must last is the assessment database, and a person's decision, which may come weeks later, is
@@ -143,6 +221,8 @@ switches that off in the code for its own runs, whatever the environment says.
 
 ## Limits
 
+- The search returns the four best passages of the assessment and has no minimum score. With few notes, a passage that has little to do with
+  the question is among them. The page shows each passage's score, and the AI is told to judge by the rubric.
 - Two readings by one model are not two independent examiners. Both can make the same mistake.
-- Only text answers and, if it is switched on, drawings have an AI evaluator. Others go to a person without AI marks.
+- Drawings, mathematical working and code are judged only if switched on, and nobody has measured how well.
 - The confidence thresholds are provisional engineering values, not measured probabilities.

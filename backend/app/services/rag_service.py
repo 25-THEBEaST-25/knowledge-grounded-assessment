@@ -6,6 +6,7 @@ import logging
 import os
 import uuid
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Callable, Dict, List, Optional, Protocol, Sequence
 
 from backend.app.db import models as m
@@ -64,6 +65,13 @@ def set_rag(rag: Optional[RAG]) -> None:
     _rag_override = rag
 
 
+@lru_cache(maxsize=1)
+def in_memory_client():
+    """QDRANT_URL=:memory: is one index until the process ends. A client for each request would find nothing of the approval."""
+    from qdrant_client import QdrantClient
+    return QdrantClient(":memory:")
+
+
 def get_rag() -> Optional[RAG]:
     """None => retrieval unavailable (QDRANT_URL unset or client creation failed)."""
     if _rag_override is not None:
@@ -73,7 +81,7 @@ def get_rag() -> Optional[RAG]:
         return None
     try:
         from qdrant_client import QdrantClient
-        client = QdrantClient(":memory:") if url == ":memory:" else QdrantClient(
+        client = in_memory_client() if url == ":memory:" else QdrantClient(
             url=url, api_key=os.getenv("QDRANT_API_KEY") or None, timeout=QDRANT_TIMEOUT_SECONDS)
         return RAG(client=client, embedder=GeminiEmbedder())
     except Exception:

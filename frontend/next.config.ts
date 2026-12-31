@@ -10,8 +10,7 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: [
-          // No script-src: Next.js inlines scripts, so a useful one needs per-request nonces.
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'" },
+          // The Content-Security-Policy is new for every request: proxy.ts
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "no-referrer" },
         ],

@@ -22,7 +22,7 @@ from backend.app.services.assessment_engine import EvidenceItem
 from backend.app.services.policy import ConfidenceAssessment
 from backend.app.services.text_evaluator import EvaluatorOutput
 
-VERSION = 1  # stored with every run; raise it when steps or their order change
+VERSION = 2  # stored with every run; raise it when steps or their order change
 _MAX_STEPS = 25  # there is no cycle, so this is never reached; it stops one that is added by mistake
 
 Outcome = Literal["ALREADY_EVALUATED", "BLOCKED", "DONE", "FAILED"]
@@ -56,6 +56,7 @@ class EvaluationState(_Strict):
     flags: Annotated[List[str], operator.add] = Field(default_factory=list)
     blocked: bool = False  # nothing to mark, or nothing to mark it against
     has_evaluator: bool = True
+    by_rules: bool = False  # the evaluator is a fixed comparison (choice_evaluator): no AI is asked
     read_twice: bool = False
     # What the AI said. Never marks.
     readings: Annotated[List[Reading], operator.add] = Field(default_factory=list)
@@ -77,7 +78,7 @@ def after_load(s: EvaluationState) -> str:
 
 
 def after_plan(s: EvaluationState) -> str:
-    return "nothing to mark" if s.blocked else "read" if s.has_evaluator else "no evaluator"
+    return "nothing to mark" if s.blocked else "no evaluator" if not s.has_evaluator else "fixed rules" if s.by_rules else "read"
 
 
 def after_first_reading(s: EvaluationState) -> str:
@@ -93,8 +94,8 @@ def after_confidence(s: EvaluationState) -> str:
     return "candidate" if sure else "look closely"
 
 
-STEPS = ("load_answer", "check_material", "plan_evaluation", "retrieve_context", "first_reading", "second_reading",
-         "validate_reading", "validate_readings", "compare_readings", "store_proposal", "assess_confidence", "flag_for_person",
+STEPS = ("load_answer", "check_material", "plan_evaluation", "compare_option", "retrieve_context", "first_reading",
+         "second_reading", "validate_reading", "validate_readings", "compare_readings", "store_proposal", "assess_confidence", "flag_for_person",
          "offer_as_candidate", "record_outcome")
 
 
@@ -115,7 +116,8 @@ def build(steps: Mapping[str, Callable], context_schema: type):
     g.add_conditional_edges("load_answer", after_load, {"stop": END, "go on": "check_material"})
     g.add_edge("check_material", "plan_evaluation")
     g.add_conditional_edges("plan_evaluation", after_plan, {
-        "nothing to mark": "store_proposal", "no evaluator": "store_proposal", "read": "retrieve_context"})
+        "nothing to mark": "store_proposal", "no evaluator": "store_proposal", "fixed rules": "compare_option", "read": "retrieve_context"})
+    g.add_edge("compare_option", "store_proposal")
     g.add_edge("retrieve_context", "first_reading")
     g.add_conditional_edges("first_reading", after_first_reading, {
         "failed": "store_proposal", "read again": "second_reading", "read once": "validate_reading"})

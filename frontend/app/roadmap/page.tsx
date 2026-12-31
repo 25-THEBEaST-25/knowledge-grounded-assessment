@@ -41,6 +41,10 @@ const IMPLEMENTED = [
     detail: "Off by default, because it sends pictures of answers to Gemini. The AI says what it sees for each criterion, and such an answer always goes to a person. How well it judges drawings has not been measured.",
   },
   {
+    title: "Choice questions by fixed rules; maths and code if switched on",
+    detail: "The chosen option is compared with the model answer without the AI; an unclear one goes to a person. The AI reads mathematical working and code only if the college switches it on, and such an answer always goes to a person. How well it judges them has not been measured.",
+  },
+  {
     title: "Deterministic rubric scoring and confidence policy",
     detail: "Marks are calculated in Python from the approved rubric, with maxima and partial-credit rules enforced. Low confidence, missing rubrics and evaluator failures force faculty review.",
   },
@@ -55,6 +59,10 @@ const IMPLEMENTED = [
   {
     title: "PO and PSO attainment and class results",
     detail: "Calculated from the CO levels by one of two formulas that faculty choose; none is preset. For one course, and over a faculty member's own courses of a programme. Distribution of results, students of a course, courses side by side, and CSV reports.",
+  },
+  {
+    title: "Weights, target levels, weak outcomes, trends and a printable report",
+    detail: "Faculty may weigh assessments and enter target levels; then every outcome has its gap, and weak ones are listed with the figures behind them. Terms of a subject stand side by side, with a warning where they cannot be compared. No value is suggested.",
   },
   {
     title: "Individual accounts and safe failure handling",
@@ -80,8 +88,8 @@ const ROADMAP = [
     detail: "Not built. Faculty see only their own courses; a view of a whole programme needs a role that is not decided. Only direct attainment, from assessments, is calculated.",
   },
   {
-    title: "Evaluators for mathematics, code and MCQs",
-    detail: "Not built. These answers go to faculty, with no marks simulated.",
+    title: "Running code and checking algebra",
+    detail: "Not built. A student's code is never run, and only plain sums are calculated again.",
   },
   {
     title: "Single sign-on",
@@ -97,7 +105,7 @@ export default function RoadmapPage() {
   return (
     <div className="min-h-screen bg-slate-50 px-6 py-10">
       <PageTitle of="Roadmap and status" />
-      <div className="mx-auto max-w-4xl">
+      <main className="mx-auto max-w-4xl">
         <Link href="/" className="mb-6 flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-700">
           <ArrowLeft size={15} /> Back to SNAPTIX
         </Link>
@@ -143,7 +151,7 @@ export default function RoadmapPage() {
             ))}
           </CardBody>
         </Card>
-      </div>
+      </main>
     </div>
   );
 }

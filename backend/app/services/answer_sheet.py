@@ -135,6 +135,8 @@ def _look_at(image: bytes, ocr: OCRResult) -> Tuple[Optional[List[int]], List[st
     problems = page_quality.problems(pixels, has_text=not ocr.is_empty)
     if page_quality.has_unread_ink(pixels, [line.bbox for line in ocr.lines], (width, height)):
         problems.append("INK_NOT_READ")
+    if page_quality.is_sideways(ocr.lines):
+        problems.append("SIDEWAYS")
     return [width, height], problems
 
 

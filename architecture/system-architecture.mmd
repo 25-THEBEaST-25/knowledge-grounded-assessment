@@ -3,7 +3,7 @@ title: "SNAPTIX: Next.js pages (top), FastAPI routers and services, AI, stores"
 config:
   layout: elk
   theme: base
-  themeCSS: ".flowchartTitleText{font-size:38px;font-weight:bold} .edgeLabel rect,.edgeLabel .background{opacity:1 !important;fill:#fff !important} [id$=svc] .cluster-label text{transform:translateX(450px)}"
+  themeCSS: ".flowchartTitleText{font-size:38px;font-weight:bold} .edgeLabel rect,.edgeLabel .background{opacity:1 !important;fill:#fff !important} [id$=svc] .cluster-label text{transform:translateX(-495px)}"
   htmlLabels: false
   fontFamily: Arial
   themeVariables:
@@ -34,10 +34,13 @@ flowchart TB
     P4["`**Course plans page**
         /faculty/course-plans
         **A PERSON DECIDES**
-        5. outcomes, rule`"]
+        5. outcomes, rule,
+        method`"]
     P1["`**Account pages**
         /login, /account,
         /admin`"]
+    P7["`**Analytics page**
+        /faculty/analytics`"]
     P6["`**Single-answer check**
         /faculty/evaluate`"]
 
@@ -46,9 +49,10 @@ flowchart TB
     R2["`**assessments** router
         /assessments,
         /submissions, /responses`"]
-    R3["`**analytics** router
+    R3["`**analytics, programmes**
+        (routers)
         /course-plans,
-        /faculty/overview`"]
+        /programmes`"]
     R1["`**accounts** router
         /auth`"]
     R5["`**Older tools** (routers)
@@ -58,8 +62,9 @@ flowchart TB
     subgraph svc["FastAPI services"]
         S2["`**materials_service**
         material, approval`"]
-        S6["`**course_plans, attainment**
-        CO attainment, progress`"]
+        S6["`**course_plans, attainment,**
+        **programme_attainment**
+        CO, PO and PSO, reports`"]
         S4["`**student_portal**
         own assessments, uploads`"]
         S1["`**sessions, passwords,**
@@ -70,13 +75,18 @@ flowchart TB
     subgraph ev["Evaluation and marks of one answer"]
         S5["`**review_service**
         final marks, publishing`"]
-        E1["`**orchestrator**
-        fixed rules: plan`"]
+        E1["`**evaluation_graph** (LangGraph)
+        and **orchestrator**
+        order of the steps, plan`"]
+        E8["`**choice_evaluator**
+        fixed rules: options`"]
         E2["`**rag_service**
         approved passages`"]
         E3["`**text_evaluator**
+        (visual_evaluator)
         reading 1`"]
         E4["`**text_evaluator**
+        (visual_evaluator)
         reading 2`"]
         E5["`**consensus_judge**
         fixed rules compare`"]
@@ -98,6 +108,7 @@ flowchart TB
     P3 --> R2
     P4 --> R3
     P2 --> R3
+    P7 --> R3
     P5 --> R2
     P5 --> R3
     P5 --> R4
@@ -121,6 +132,9 @@ flowchart TB
     E4 --> E5
     E5 -->|agree| E6
     E5 -->|differ| E7
+    E1 -->|choice question| E8
+    E8 -->|option is clear| E6
+    E8 -->|unclear| E7
     E1 -->|cannot be judged| E7
     E6 --> S5
     E7 --> S5
@@ -143,9 +157,9 @@ flowchart TB
     classDef code fill:#ffffff,stroke:#334155,color:#0f172a
     classDef ai fill:#ede9fe,stroke:#6d28d9,stroke-width:3px,color:#0f172a
     classDef store fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
-    class P1,P5,P6 page
+    class P1,P5,P6,P7 page
     class P2,P3,P4 person
-    class R1,R2,R3,R4,R5,S1,S2,S3,S4,S5,S6,E1,E2,E5,E6,E7 code
+    class R1,R2,R3,R4,R5,S1,S2,S3,S4,S5,S6,E1,E2,E5,E6,E7,E8 code
     class E3,E4,GEM,OCR ai
     class QD,PG,FS store
     style svc fill:#f8fafc,stroke:#94a3b8

@@ -404,7 +404,7 @@ colleges do not agree on the method (S18).
 | Retrieval only from material approved for the assessment | S8, S9 | Whether retrieval improves the judgements at all |
 | Two separate readings compared by fixed rules; a difference goes to a person | S5, S6, S12 | How often both readings are wrong in the same way |
 | A person reviews every answer, whatever the confidence | S13, S14, S15 | Whether reviewers notice wrong AI proposals |
-| Answers and passages are treated as untrusted data | S16, S17 | Resistance to injection, which has not been measured |
+| Answers and passages are treated as untrusted data | S16, S17 | Resistance to injection: tried with made-up samples and one model only |
 | Faculty enter the attainment rule; SNAPTIX suggests no values | S18 | Each college's own policy |
 
 ## 5. The gap SNAPTIX addresses

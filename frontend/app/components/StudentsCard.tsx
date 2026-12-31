@@ -47,11 +47,14 @@ function ReasonField({ label, value, onChange }: { label: string; value: string;
 
 /** The students of one assessment: who is on the roster, what they see, and whether they may upload. Owners change
  * these; graders see them. The server checks every change again. */
-export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onSaved }: {
+export function StudentsCard({ assessmentId, owner, lock, answered, uploads, sheets, onSaved }: {
   assessmentId: string; owner: boolean; lock: ContentLock;
   /** Students have submitted under the instructions. */
   answered: boolean;
-  uploads: StudentAccess["uploads"]; onSaved: () => void;
+  uploads: StudentAccess["uploads"];
+  /** How many answer sheets there are: with another one, the list of students has changed. */
+  sheets: number | undefined;
+  onSaved: () => void;
 }) {
   const [rows, setRows] = useState<RosterRow[] | null>(null);
   const [settings, setSettings] = useState<StudentAccess | null>(null);
@@ -88,7 +91,7 @@ export function StudentsCard({ assessmentId, owner, lock, answered, uploads, onS
       setError(e instanceof Error ? e.message : "Could not load the students.");
     }
   }, [assessmentId, owner]);
-  useEffect(() => { void load(true); }, [load, uploads]); // an approval opens uploads again and may move the deadline
+  useEffect(() => { void load(true); }, [load, uploads, sheets]); // an approval opens uploads again and may move the deadline
 
   /** `fn` may return what to say instead of `done`. What is being typed in the settings stays, unless they were saved. */
   async function run(fn: () => Promise<unknown>, done: string, keepEdits = true) {

@@ -13,14 +13,14 @@ For the design, see [docs/architecture.md](../docs/architecture.md); for the wor
 
 | Requirement | Notes |
 | --- | --- |
-| Python 3.11–3.13 | CI uses 3.13; Pillow 13 and NumPy 2.3 need 3.11, PaddlePaddle 3.3.1 supports up to 3.13 |
+| Python 3.11–3.13 (not 3.14+) | CI uses 3.13; Pillow 13 and NumPy 2.3 need 3.11, PaddlePaddle 3.3.1 supports up to 3.13 — on 3.14+ the install fails for lack of wheels, so build the venv with `python3.12`/`python3.13` |
 | Docker with Compose | Optional: for local PostgreSQL and Qdrant |
 | A Gemini API key | Required for evaluation and embeddings |
 
 ## 2. Virtual environment and dependencies
 
 ```bash
-python3 -m venv backend/.venv
+python3 -m venv backend/.venv              # python3 must be 3.11-3.13; on 3.14+ use python3.12/python3.13 here
 source backend/.venv/bin/activate          # Windows: backend\.venv\Scripts\activate
 pip install -r backend/requirements.txt -c backend/requirements.lock
 pip install -r backend/requirements-dev.txt   # adds pytest and httpx for the test suite
@@ -103,8 +103,8 @@ PostgreSQL. SQLite is not a supported deployment target.
 ```bash
 set -a; source .env; set +a                       # Alembic reads DATABASE_URL from the shell only
 alembic -c backend/alembic.ini upgrade head       # create or upgrade the schema
-alembic -c backend/alembic.ini current            # show the applied revision (expected: 0016 (head))
-alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans, 0015 programmes, terms and the PO/PSO method, 0016 indexes
+alembic -c backend/alembic.ini current            # show the applied revision (expected: 0017 (head))
+alembic -c backend/alembic.ini history            # 0001 schema, 0002 OCR, 0003 accounts, 0004 invitations, 0005 audit ids, 0006 empty AI marks, 0007 student access and roster, 0008 maximum marks on reviews, 0009 notices to students and shown questions, 0010 upload interruptions, 0011 task of each sheet, 0012 replacement permissions, 0013 upload interruptions from before the upgrade, 0014 course plans, 0015 programmes, terms and the PO/PSO method, 0016 indexes, 0017 assessment weights and target levels
 alembic -c backend/alembic.ini downgrade base     # drop everything (destructive)
 ```
 
@@ -153,6 +153,9 @@ it covered), and a plan's programme and PO/PSO method (NULL). No existing value 
 the migration's transaction. Its downgrade refuses, changing nothing, while somebody has plans for two terms of one subject.
 
 `0016` adds indexes on the audit log and on the rubric criteria that evidence and scores refer to. No value changes.
+
+`0017` adds the empty table `assessment_weights` and the target levels of course plans (NULL). No figure changes until faculty enter
+some. Its downgrade drops what they entered.
 
 After upgrading, run `python -m backend.app.cli check-results` (read-only) too. It lists students with more than one published
 result in an assessment, which earlier versions allowed (the owner unpublishes the ones that do not count, with a reason), and

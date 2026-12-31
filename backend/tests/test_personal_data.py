@@ -46,10 +46,29 @@ KEEP = "Explain the TCP handshake. SYN, SYN-ACK, ACK. Newton's law of cooling, p
     ("Mobile: 98765 43210", "Mobile: [phone number removed]"),
     ("call +91 98765 43210 please", "call [phone number removed] please"),
     ("SYN\n9876543210\nACK", "SYN\n[phone number removed]\nACK"),
+    ("PRN 2021001234\nSYN", "PRN [roll number removed]\nSYN"),
+    ("USN 1MS21CS001 SYN", "USN [roll number removed] SYN"),
+    ("Student Name: \u0938\u0941\u0928\u0940\u0924\u093e \u091c\u094b\u0936\u0940\nSYN", "Student Name: [name removed]\nSYN"),
 ])
 def test_what_identifies_the_student_is_taken_out(text, left):
     cleaned = without_identifiers(text, **WHO, keep=KEEP)
     assert cleaned.text == left and cleaned.removed
+
+
+RAHUL, VERMA = "\u0930\u093e\u0939\u0941\u0932", "\u0935\u0930\u094d\u092e\u093e"  # Devanagari: the vowel signs are no letters to Python
+LIGHT = "\u092a\u094d\u0930\u0915\u093e\u0936"  # "Prakash", a name and the word for light
+IN_A_LINE = f"{LIGHT} \u0938\u0940\u0927\u0940 \u0930\u0947\u0916\u093e \u092e\u0947\u0902 \u091a\u0932\u0924\u093e \u0939\u0948"  # light travels in a straight line
+
+
+@pytest.mark.parametrize("name, text, left", [
+    (f"{RAHUL} {VERMA}", f"{RAHUL} {VERMA}\nSYN", "[name removed]\nSYN"),
+    (f"{RAHUL} {VERMA}", f"\u0928\u093e\u092e: {VERMA} {RAHUL}, SYN", "\u0928\u093e\u092e: [name removed], SYN"),
+    (f"{RAHUL} {VERMA}", f"ACK\n{RAHUL}", "ACK\n[name removed]"),
+    ("Jose\u0301 Nun\u0303ez", "Jose\u0301 Nun\u0303ez: SYN", "[name removed]: SYN"),  # accents written as signs of their own
+    (f"{LIGHT} {VERMA}", IN_A_LINE, IN_A_LINE),  # without capitals nothing tells a name in a sentence from the word
+])
+def test_a_name_in_another_script_is_taken_out_too(name, text, left):
+    assert without_identifiers(text, name=name, keep=KEEP).text == left
 
 
 @pytest.mark.parametrize("text, who", [

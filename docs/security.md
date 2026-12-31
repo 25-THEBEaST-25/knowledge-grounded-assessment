@@ -1,7 +1,8 @@
 # Security notes
 
 Result of the security hardening and dependency audit of December 2026. SNAPTIX is a prototype: a clean dependency
-audit and the measures below do **not** make it production-secure. See [Remaining risks](#remaining-risks).
+audit and the measures below do **not** make it production-secure. See [Remaining risks](#remaining-risks), the latest
+[audit](SECURITY_AUDIT.md), the [threat model](THREAT_MODEL.md) and [what to do when something goes wrong](INCIDENT_RESPONSE.md).
 
 ## Dependency versions
 
@@ -46,6 +47,7 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | PDF or DOCX built to keep a parser busy (a 64 KB DOCX froze the API for 15 s, a 2 KB PDF rendered for over 2 minutes) | Parsed in a child process without server secrets: 30 s to read text, 120 s to render (30 s for the page view), 2 GB memory on Linux and macOS, two at a time | `services/document_sandbox.py` |
 | One slow upload blocked every other request | Uploads run in worker threads. One never waits for an upload to, or an approval of, another assessment, except that scanned material is read one file at a time | `api/assessments.py`, `api/materials.py` |
 | A script, a retry loop or a stolen session could upload files or start paid AI calls without end | One account may start 600 uploads, readings and evaluations an hour (students: 30 uploads), then 429; counted before the body is read. `HEAVY_REQUESTS_PER_HOUR`, `STUDENT_UPLOADS_PER_HOUR` | `usage_limits.py`, `tests/test_usage_limits.py` |
+| A file with a virus is uploaded, and faculty download and open it | Optional: with `CLAMAV_ADDRESS` set, ClamAV scans every file of every upload before it is parsed or stored. A harmful file is refused (422), and so is one without a clear answer: scanner unreachable, too slow, cut off, or file over its limit (503). Nothing is stored, and a student can still upload. The log gets the finding and the account, never the file name. **Without the setting nothing is scanned**, and preflight says so | `malware_scan.py`, `tests/test_malware_scan.py` |
 | Stored answer sheets could be read by other accounts of the computer | New files are created for the server's account only (0600, folders 0700) | `services/storage.py` |
 | Photos of answer sheets held where, when and with which device they were taken | Removed before a JPEG, PNG or WebP is stored, also inside Word and PDF files, and again when an older sheet is served; the picture itself is copied unchanged | `services/photo_metadata.py`, `tests/test_photo_metadata.py` |
 | A failed database write put names or answers in the log | Values are left out of database errors (PostgreSQL may still name the value that broke a unique rule) | `db/session.py` |
@@ -56,7 +58,8 @@ pip install pip-audit && pip-audit                       # inside the backend vi
 | A NUL or half of an emoji (a lone surrogate) in any text caused HTTP 500, on the public sign-in too | Refused with 422 in every JSON body; other values that PostgreSQL refuses are answered with 422 | `schemas/request_body.py`, `main.py` |
 | Internal OCR errors shown to the client | Logged; generic message | `services/ingestion_service.py` |
 | Marks cached on shared computers; content sniffing | `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` on API responses | `http_limits.py` |
-| Clickjacking; unused image optimizer (target of several Next.js advisories) | `frame-ancestors 'none'` and other headers; optimizer disabled | `frontend/next.config.ts` |
+| A script that gets into a page through an answer, a name or a fault acts as the person signed in | Every page has a Content Security Policy of its own: only scripts with its random nonce or from the site's own files run, and a page may connect only to itself and the API | `frontend/proxy.ts`, `frontend/e2e/security.spec.ts` |
+| Clickjacking; unused image optimizer (target of several Next.js advisories) | `frame-ancestors 'none'` and other headers; optimizer disabled | `frontend/proxy.ts`, `frontend/next.config.ts` |
 | Development database and Qdrant reachable from the network | Published on `127.0.0.1` only | `docker-compose.yml` |
 
 Regression tests: `backend/tests/test_security_hardening.py` and `frontend/e2e/security.spec.ts`.
@@ -123,8 +126,8 @@ Audit rows and reviews are never deleted or updated by the application.
 - **No SSO or multi-factor sign-in.** Invitation and reset codes are handed over by whoever creates them, so that channel
   must be private. If a mail server is configured (`SMTP_HOST`), they are emailed too: whoever reads that mailbox can use
   them. A stolen password works until it is changed or the account is deactivated.
-- **A script injected into the frontend could act as the signed-in user.** It cannot read the HttpOnly cookie, but it
-  could send requests with it. The Content Security Policy does not restrict scripts.
+- **A script inside the frontend's own files could act as the signed-in user**, for example from a harmful npm package. It cannot read the
+  HttpOnly cookie, but it could send requests with it. A script injected into a page is stopped by the Content Security Policy; styles are not.
 - **Rate limits are per process and in memory**: a restart clears them. They cover wrong passwords and codes, and uploads,
   readings and evaluations per account. Membership changes and reading are not limited, and there is no limit for all accounts
   together. Everyone behind one address shares the address limit, so one
@@ -138,7 +141,11 @@ Audit rows and reviews are never deleted or updated by the application.
 - **Git history is public and permanent.** A file that is cleaned or deleted later stays readable in earlier commits and clones.
 - **Uploaded answer sheets are stored unencrypted** and have no retention period.
 - **An uploaded Word sheet can be downloaded by faculty as it is.** It is always sent as a download, never shown by the
-  site, but SNAPTIX does not scan it: open it in Word's protected view.
+  site. Without `CLAMAV_ADDRESS` nothing has scanned it: open it in Word's protected view.
+- **The virus scan is off by default, and finds only what ClamAV knows.** A clean result is no guarantee. Files stored before it
+  was switched on are not scanned, and neither is a stored file again when newer signatures arrive. ClamAV reports a file
+  whose contents exceed its own limits (`MaxFileSize`, `MaxScanSize`, `MaxRecursion`) as clean unless its `AlertExceedsMax` is
+  on. The connection to it is not encrypted: keep it on the same host or a private network.
 - **Answer text and reference material are sent to Google Gemini**, and pictures of answers too if
   `VISUAL_EVALUATION_ENABLED` is switched on (off by default). The student's name and roll number, labelled numbers, e-mail
   addresses and phone numbers are taken out first, and text above the first question number is never sent

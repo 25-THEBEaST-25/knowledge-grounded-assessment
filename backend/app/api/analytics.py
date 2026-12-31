@@ -2,9 +2,10 @@
 
 Faculty session accounts only, except /students/me/progress. A course plan is its owner's alone: everyone else, a grader or
 another owner of the same assessments included, gets 404 as for a plan that does not exist. Admins have no access.
-See services/course_plans.py, attainment.py, programme_attainment.py, class_results.py and report_csv.py."""
+See services/course_plans.py, attainment.py, programme_attainment.py, weak_outcomes.py, trend.py, class_results.py,
+report_csv.py and plan_report.py."""
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Annotated, Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import Field
@@ -15,7 +16,9 @@ from backend.app.api import access
 from backend.app.api.access import Caller
 from backend.app.db.session import get_db
 from backend.app.schemas.request_body import RequestBody
-from backend.app.services import attainment, class_results, course_plans as plans, programme_attainment, report_csv, terms
+from backend.app.services import (
+    attainment, class_results, course_plans as plans, plan_report, programme_attainment, report_csv, terms, trend, weak_outcomes,
+)
 
 router = APIRouter(tags=["Analytics"])
 
@@ -69,6 +72,18 @@ class RuleIn(RequestBody):
     level1_percent: float = Field(strict=True, allow_inf_nan=False)
     level2_percent: float = Field(strict=True, allow_inf_nan=False)
     level3_percent: float = Field(strict=True, allow_inf_nan=False)
+
+
+class WeightsIn(RequestBody):
+    """{assessment id: weight}; null removes one, and assessments left out are unchanged. No defaults: the weights are the
+    college's policy."""
+    weights: Dict[str, Optional[Annotated[float, Field(strict=True, allow_inf_nan=False)]]] = Field(max_length=500)
+
+
+class TargetsIn(RequestBody):
+    """Both are required; null: no target. No defaults: they are the college's policy."""
+    co_target_level: Optional[float] = Field(strict=True, allow_inf_nan=False)
+    po_target_level: Optional[float] = Field(strict=True, allow_inf_nan=False)
 
 
 class OutcomeIn(RequestBody):
@@ -147,6 +162,23 @@ def clear_rule(plan_id: str, db: Session = Depends(get_db), who: Caller = Depend
     return _change(db, plans.set_rule, plan_id, who.actor, None)
 
 
+@router.patch("/course-plans/{plan_id}/weights")
+def set_weights(plan_id: str, body: WeightsIn, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """How much each assessment counts in the CO levels."""
+    return _change(db, plans.set_weights, plan_id, who.actor, body.weights)
+
+
+@router.delete("/course-plans/{plan_id}/weights")
+def clear_weights(plan_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    return _change(db, plans.clear_weights, plan_id, who.actor)
+
+
+@router.patch("/course-plans/{plan_id}/targets")
+def set_targets(plan_id: str, body: TargetsIn, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """The level the COs, and the POs and PSOs, should reach."""
+    return _change(db, plans.set_targets, plan_id, who.actor, body.model_dump())
+
+
 @router.post("/course-plans/{plan_id}/outcomes", status_code=201)
 def add_outcome(plan_id: str, body: OutcomeIn, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     return _change(db, plans.add_outcome, plan_id, who.actor, body.code, body.description)
@@ -207,6 +239,26 @@ def get_attainment(plan_id: str, db: Session = Depends(get_db), who: Caller = De
 def get_programme_attainment(plan_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
     """The plan's POs and PSOs, with every CO that went into them."""
     return programme_attainment.of_plan(db, _wrap(plans.owned, db, plan_id, who.user.id))
+
+
+@router.get("/course-plans/{plan_id}/weak-outcomes")
+def get_weak_outcomes(plan_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """What is below the target levels faculty entered, largest gap first."""
+    return weak_outcomes.of_plan(db, _wrap(plans.owned, db, plan_id, who.user.id))
+
+
+@router.get("/course-plans/{plan_id}/trend")
+def get_trend(plan_id: str, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """The caller's own plans of the same subject, term by term."""
+    return trend.of_subject(db, _wrap(plans.owned, db, plan_id, who.user.id))
+
+
+@router.get("/course-plans/{plan_id}/report")
+def get_report(plan_id: str, students: bool = False, db: Session = Depends(get_db), who: Caller = Depends(access.faculty)):
+    """What the printable report shows. With `students` it names them, and that it was made is recorded."""
+    out = plan_report.build(db, _wrap(plans.owned, db, plan_id, who.user.id), students, who.actor, datetime.now(timezone.utc))
+    db.commit()
+    return out
 
 
 @router.get("/course-plans/{plan_id}/distribution")

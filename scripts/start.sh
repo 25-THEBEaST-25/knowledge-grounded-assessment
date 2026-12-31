@@ -30,7 +30,7 @@ command -v npm >/dev/null || { echo "npm not found: install Node.js 20 or newer.
 if [ "$DEMO" = 1 ]; then
   if [ -f .env ]; then set -a; . ./.env; set +a; fi
   . scripts/demo_env.sh
-  [ -f demo.db ] || { echo "No demo database yet. Run: scripts/demo.sh setup" >&2; exit 1; }
+  [ -f "$DEMO_DIR/demo.db" ] || { echo "No demo database in $DEMO_DIR. Run: scripts/demo.sh setup" >&2; exit 1; }
 fi
 
 mkdir -p .run
@@ -85,7 +85,7 @@ wait_for() {  # name url seconds
 }
 echo "Starting..."
 if wait_for backend http://localhost:8000/health 60 && wait_for frontend http://localhost:3000/login 120; then
-  [ "$DEMO" = 1 ] && echo "Demo database: demo.db (see docs/DEMO.md)."
+  [ "$DEMO" = 1 ] && echo "Demo database: $DEMO_DIR/demo.db (see docs/DEMO.md)."
   echo "Open http://localhost:3000/login  ·  Stop: scripts/stop.sh  ·  Logs: .run/"
 else
   scripts/stop.sh; exit 1

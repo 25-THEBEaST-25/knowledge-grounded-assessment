@@ -1,9 +1,9 @@
-"""Course plans: one faculty member's outcomes, CO-PO/PSO matrix, attainment rule and question mapping for one subject in one
-term.
+"""Course plans: one faculty member's outcomes, CO-PO/PSO matrix, attainment rule, assessment weights, target levels and
+question mapping for one subject in one term.
 
 A plan is visible to its owner only; to everyone else it does not exist. It covers the assessments of its subject and its
 term that its owner owns at this moment; a plan without a term covers those without one. That is asked at every reading, never stored: when an ownership ends, the assessment is out
-of the plan at once, although the mappings of its questions stay (and count again if the ownership comes back).
+of the plan at once, although its weight and the mappings of its questions stay (and count again if the ownership comes back).
 
 Every change first takes the plan row until commit (_hold), so simultaneous edits of one plan run one after the other and
 the audit log has the value each of them really replaced. The caller commits. What the tables themselves refuse is listed
@@ -22,6 +22,9 @@ from backend.app.services.visible_text import has_visible_text
 
 SMALLEST_PERCENT = 0.01  # below it a typing error, and rounding would let a student with no marks reach the target
 RULE_FIELDS = ("target_percent", "level1_percent", "level2_percent", "level3_percent")
+SMALLEST_WEIGHT, LARGEST_WEIGHT = 0.01, 100
+TARGET_FIELDS = ("co_target_level", "po_target_level")
+MAX_LEVEL = 3
 CODE_LIMIT, DESCRIPTION_LIMIT = 20, 2000
 
 
@@ -93,6 +96,16 @@ def rule_of(plan: m.CoursePlan) -> Optional[Dict]:
     return None if plan.target_percent is None else {f: getattr(plan, f) for f in RULE_FIELDS}
 
 
+def targets_of(plan: m.CoursePlan) -> Dict[str, Optional[float]]:
+    return {f: getattr(plan, f) for f in TARGET_FIELDS}
+
+
+def weights_of(db: Session, plan: m.CoursePlan) -> Dict[uuid.UUID, float]:
+    """{assessment: weight}, of the assessments the plan covers now."""
+    return dict(db.execute(select(m.AssessmentWeight.assessment_id, m.AssessmentWeight.weight).where(
+        m.AssessmentWeight.plan_id == plan.id, m.AssessmentWeight.assessment_id.in_(covered(plan)))).tuples().all())
+
+
 def outcomes_of(db: Session, plan: m.CoursePlan) -> List[m.CourseOutcome]:
     return sorted(db.scalars(select(m.CourseOutcome).where(m.CourseOutcome.plan_id == plan.id)),
                   key=lambda o: content_lock.natural(o.code_key))
@@ -140,6 +153,7 @@ def view(db: Session, plan: m.CoursePlan) -> Dict:
     return {
         "id": str(plan.id), "subject": _subject(db.get(m.Subject, plan.subject_id)), **terms.of(plan), "rule": rule_of(plan),
         "programme_id": plan.programme_id and str(plan.programme_id), "po_method": plan.po_method, "left_out": left_out(db, plan),
+        **targets_of(plan), "weights": _by_id(weights_of(db, plan)),
         "outcomes": [{"id": str(o.id), "code": o.code, "description": o.description, "questions": questions.get(o.id, 0)} for o in outcomes],
         "programme_outcomes": [{"id": str(o.id), "kind": o.kind, "code": o.code, "description": o.description} for o in programme],
         "mappings": [{"course_outcome_id": str(x.course_outcome_id), "programme_outcome_id": str(x.programme_outcome_id),
@@ -252,7 +266,8 @@ def delete(db: Session, plan_id, actor: Actor) -> None:
     programme_of = plan.programme_id and db.get(m.Programme, plan.programme_id).name
     _log(db, plan.id, actor, "deleted", {
         "subject": db.get(m.Subject, plan.subject_id).code, "rule": rule_of(plan),
-        **_given({**terms.of(plan), "programme": programme_of, "po_method": plan.po_method}),
+        **_given({**terms.of(plan), "programme": programme_of, "po_method": plan.po_method, **targets_of(plan),
+                  "weights": _by_id(_stored_weights(db, plan)) or None}),
         "outcomes": {o.code: o.description for o in outcomes}, "programme_outcomes": {o.code: o.description for o in programme},
         "mappings": [[code[x.course_outcome_id], code[x.programme_outcome_id], x.strength] for x in mappings_of(db, plan)],
         "questions": _mapped_questions(db, m.QuestionOutcome.plan_id == plan.id, with_outcome=True)})
@@ -285,6 +300,70 @@ def set_rule(db: Session, plan_id, actor: Actor, rule: Optional[Dict]) -> m.Cour
             setattr(plan, f, rule and rule[f])
         db.flush()
         _log(db, plan.id, actor, "rule_changed", {"from": before, "to": rule})
+    return plan
+
+
+# ---------- assessment weights and target levels ----------
+def _by_id(weights: Dict[uuid.UUID, float]) -> Dict[str, float]:
+    return {str(a): weights[a] for a in sorted(weights, key=str)}
+
+
+def _stored_weights(db: Session, plan: m.CoursePlan) -> Dict[uuid.UUID, float]:
+    """Also of assessments that are not in the plan at the moment."""
+    return dict(db.execute(select(m.AssessmentWeight.assessment_id, m.AssessmentWeight.weight)
+                           .where(m.AssessmentWeight.plan_id == plan.id)).tuples().all())
+
+
+def set_weights(db: Session, plan_id, actor: Actor, weights: Dict[str, Optional[float]]) -> m.CoursePlan:
+    """Of the assessments named, all covered by the plan; None removes one. The others stay as they are. Which weights are
+    right is the college's policy, not ours: they count in proportion, so they need not add up to anything."""
+    if any(w is not None and not SMALLEST_WEIGHT <= w <= LARGEST_WEIGHT for w in weights.values()):
+        raise PlanError(f"A weight must be from {SMALLEST_WEIGHT:g} to {LARGEST_WEIGHT:g}. Nothing was changed.")
+    new = {_id(assessment_id, "Assessment"): w for assessment_id, w in weights.items()}
+    if len(new) != len(weights):
+        raise PlanError("An assessment is named twice. Nothing was changed.")
+    plan = _hold(db, plan_id, actor)
+    if set(new) - set(db.scalars(covered(plan))):
+        raise NotFound("Assessment not found")
+    return _keep_weights(db, plan, actor, new)
+
+
+def clear_weights(db: Session, plan_id, actor: Actor) -> m.CoursePlan:
+    """All of them, also those of assessments that have left the plan: none comes back later unasked."""
+    plan = _hold(db, plan_id, actor)
+    return _keep_weights(db, plan, actor, dict.fromkeys(_stored_weights(db, plan)))
+
+
+def _keep_weights(db: Session, plan: m.CoursePlan, actor: Actor, new: Dict[uuid.UUID, Optional[float]]) -> m.CoursePlan:
+    rows = {x.assessment_id: x for x in db.scalars(select(m.AssessmentWeight).where(m.AssessmentWeight.plan_id == plan.id))}
+    before = {a: x.weight for a, x in rows.items()}
+    after = {a: w for a, w in {**before, **new}.items() if w is not None}
+    if after == before:
+        return plan
+    for a, weight in new.items():
+        if a not in rows and weight is not None:
+            db.add(m.AssessmentWeight(plan_id=plan.id, assessment_id=a, weight=weight))
+        elif a in rows and weight is None:
+            db.delete(rows[a])
+        elif a in rows:
+            rows[a].weight = weight
+    db.flush()
+    _log(db, plan.id, actor, "weights_changed", {"from": _by_id(before), "to": _by_id(after)})
+    return plan
+
+
+def set_targets(db: Session, plan_id, actor: Actor, targets: Dict[str, Optional[float]]) -> m.CoursePlan:
+    """The level COs, and POs and PSOs, should reach; None: no target, and then nothing is judged. Not the target mark of a
+    student, which is in the rule."""
+    if any(t is not None and not 0 < t <= MAX_LEVEL for t in targets.values()):
+        raise PlanError(f"A target level must be above 0 and at most {MAX_LEVEL}. Nothing was changed.")
+    plan = _hold(db, plan_id, actor)
+    before = targets_of(plan)
+    if targets != before:
+        for f in TARGET_FIELDS:
+            setattr(plan, f, targets[f])
+        db.flush()
+        _log(db, plan.id, actor, "targets_changed", {"from": before, "to": targets})
     return plan
 
 

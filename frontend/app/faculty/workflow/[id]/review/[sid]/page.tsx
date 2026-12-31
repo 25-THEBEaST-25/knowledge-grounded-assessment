@@ -32,6 +32,10 @@ const failureReason = (r: ResponseView) =>
   r.plan?.status === "FAILED"
     ? r.plan.tasks.find((t) => t.status === "FAILED" && t.error)?.error ?? "The AI evaluation failed."
     : null;
+// "Blocked: ANSWER_NOT_FOUND, ...": something needed was missing, so the AI was never asked (orchestrator._plan_evaluation).
+const BLOCKED = "Blocked: ";
+const inWords = (failure: string) =>
+  failure.startsWith(BLOCKED) ? `${failure.slice(BLOCKED.length).split(", ").map(reasonLabel).join(". ")}.` : failure;
 
 const RUNNING: Record<string, string> = {
   PROCESSING: "The answer sheet is being processed. This page updates when it finishes.",
@@ -192,6 +196,7 @@ function ResponsePanel({
 
   const canAccept = hasProposal(r) && !r.model_answer_empty && r.ai_outdated.length === 0;
   const failed = failureReason(r);
+  const notAsked = !!failed?.startsWith(BLOCKED);
 
   async function send(action: string) {
     if (action !== "ACCEPT" && !marks.trim()) {
@@ -344,6 +349,15 @@ function ResponsePanel({
               </div>
             )}
 
+            {r.sums_that_differ.length > 0 && (
+              <div data-testid="sums-that-differ" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+                <p>Calculated again by fixed rules, this does not add up as it was read. Check on the sheet whether the student or the reading is wrong. It changes no marks.</p>
+                <ul className="mt-1 list-disc pl-5 font-mono">
+                  {r.sums_that_differ.map((sum) => <li key={sum} className="break-words">{sum}</li>)}
+                </ul>
+              </div>
+            )}
+
             {r.readings_differ.length > 0 ? (
               <>
                 <p data-testid="readings-differ" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
@@ -374,7 +388,7 @@ function ResponsePanel({
                       </td>
                       <td className="py-3 pr-3 text-sm leading-6 text-slate-900">
                         {c.evidence ? (
-                          <JudgedEvidence evidence={c.evidence} testId={c.code} />
+                          <JudgedEvidence evidence={c.evidence} testId={c.code} byRules={r.by_rules} />
                         ) : (
                           <span className="font-medium text-slate-800">
                             No evidence available
@@ -413,11 +427,11 @@ function ResponsePanel({
             <div className="mt-4 rounded-lg border border-slate-300 bg-slate-50 p-3">
               {r.ai_marks !== null ? (
                 <p className="text-base font-semibold text-slate-950">
-                  AI-proposed marks: {r.ai_marks}/{r.max_marks}
+                  {r.by_rules ? "Marks proposed by fixed rules, without the AI" : "AI-proposed marks"}: {r.ai_marks}/{r.max_marks}
                 </p>
               ) : (
                 <p className="text-base font-semibold text-slate-950" data-testid="no-ai-marks">
-                  No AI marks{failed ? ": the AI evaluation failed" : r.no_evaluator ? ": there is no AI evaluator for this type of answer" : r.readings_differ.length > 0 ? ": the two AI readings differ" : " yet"} (out of {r.max_marks})
+                  No AI marks{notAsked ? ": the AI was not asked" : failed ? ": the AI evaluation failed" : r.review_reasons.includes("OPTION_UNCLEAR") ? ": the chosen option could not be read with certainty" : r.no_evaluator ? ": there is no AI evaluator for this type of answer" : r.readings_differ.length > 0 ? ": the two AI readings differ" : " yet"} (out of {r.max_marks})
                 </p>
               )}
               {r.ai_marks_before_limit !== null && (
@@ -460,7 +474,7 @@ function ResponsePanel({
               )}
               {failed && (
                 <p data-testid="ai-failure-reason" className="mt-1 text-sm leading-6 text-rose-900">
-                  {failed} Evaluate again, or decide the marks yourself with Modify or Reject and a comment.
+                  {inWords(failed)} {notAsked ? "Correct that and evaluate again" : "Evaluate again"}, or decide the marks yourself with Modify or Reject and a comment.
                 </p>
               )}
               {r.reviewed && (
@@ -477,9 +491,9 @@ function ResponsePanel({
             title="Retrieved approved sources"
             action={
               <Badge
-                variant={r.retrieval?.status === "USED" ? "live" : "danger"}
+                variant={r.by_rules ? "neutral" : r.retrieval?.status === "USED" ? "live" : "danger"}
               >
-                {r.retrieval?.status ?? "NOT RUN"}
+                {r.by_rules ? "NOT NEEDED" : r.retrieval?.status ?? "NOT RUN"}
               </Badge>
             }
           />
@@ -512,7 +526,8 @@ function ResponsePanel({
               </ul>
             ) : (
               <p className="text-sm leading-6 text-slate-800">
-                No retrieved source details are available for this evaluation.
+                {r.by_rules ? "A choice question is compared with its model answer only."
+                  : "No retrieved source details are available for this evaluation."}
               </p>
             )}
 
@@ -526,7 +541,7 @@ function ResponsePanel({
                   {r.plan.tasks
                     .map(
                       (task) =>
-                        `${task.evaluator}: ${task.status}${task.error ? ` (${task.error})` : ""
+                        `${task.evaluator}: ${task.status}${task.error ? ` (${inWords(task.error)})` : ""
                         }`,
                     )
                     .join(", ")}
@@ -613,6 +628,8 @@ function ResponsePanel({
                   ? "These AI marks cannot be accepted: they were made before the change above."
                   : r.no_evaluator
                   ? "There are no AI marks to accept: decide the marks yourself with Modify or Reject and a comment."
+                  : notAsked
+                  ? "There are no AI marks to accept: the AI was not asked. That is never 0 marks."
                   : failed
                   ? "There are no AI marks to accept: the AI evaluation failed. A failure is never 0 marks."
                   : "There are no AI marks to accept until this answer\u2019s current text has been evaluated."}
@@ -635,7 +652,7 @@ function ResponsePanel({
                 </summary>
                 {r.provenance && (
                   <p className="mt-2 text-xs leading-5 text-slate-700">
-                    Current run: model <code>{r.provenance.model}</code>, prompt <code>{r.provenance.prompt_version}</code>,
+                    Current run: {r.by_rules ? "no AI" : <>model <code>{r.provenance.model}</code></>}, {r.by_rules ? "rules" : "prompt"} <code>{r.provenance.prompt_version}</code>,
                     retrieval {r.provenance.retrieval.status}{r.provenance.retrieval.refs.length ? ` (${r.provenance.retrieval.refs.join(", ")})` : ""},
                     at {new Date(r.provenance.evaluated_at).toLocaleString()}. Answer fingerprint <code>{r.provenance.answer_sha256.slice(0, 12)}</code>.
                   </p>
@@ -646,7 +663,7 @@ function ResponsePanel({
                       <b>{h.status}</b>{h.current ? " (current)" : " (superseded)"} · {new Date(h.at).toLocaleString()}
                       {h.model && <> · {h.model}</>}{h.prompt_version && <> · {h.prompt_version}</>}
                       {h.readings_differ.length > 0 && <> · readings differed on {h.readings_differ.join(", ")}: no AI marks</>}
-                      {h.errors.map((e, i) => <p key={i} className="text-rose-800">{e}</p>)}
+                      {h.errors.map((e, i) => <p key={i} className="text-rose-800">{inWords(e)}</p>)}
                       {h.workflow && (
                         <details className="mt-1">
                           <summary className="cursor-pointer font-semibold">Steps of this run ({h.workflow.steps.length})</summary>

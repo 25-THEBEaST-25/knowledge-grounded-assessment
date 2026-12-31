@@ -56,6 +56,11 @@ def page_max_unread_ink() -> float:
     return _f("PAGE_MAX_UNREAD_INK", 0.3)
 
 
+def page_sideways_share() -> float:
+    """The share of the text boxes that are clearly taller than wide, from which a page counts as lying on its side."""
+    return _f("PAGE_SIDEWAYS_SHARE", 0.7)
+
+
 def page_min_sharpness() -> float:
     """Steepest brightness step between neighbouring pixels, as a share of the contrast: below this the page is blurred."""
     return _f("PAGE_MIN_SHARPNESS", 0.15)
@@ -80,6 +85,12 @@ def visual_evaluation_enabled() -> bool:
     """Whether pictures of a student's answer may be sent to the AI provider. The opposite of the setting above: only a clear
     "on" turns this on, so a typo or an empty value sends nothing."""
     return os.getenv("VISUAL_EVALUATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def working_evaluation_enabled() -> bool:
+    """Whether the AI may judge mathematical working and program code from the text that was read. Off unless clearly on, like
+    pictures, but for another reason: nobody has measured how well it does, and formulas are what OCR reads worst."""
+    return os.getenv("WORKING_EVALUATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 @dataclass
