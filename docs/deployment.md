@@ -141,6 +141,40 @@ Older reviews and audit rows keep the reviewer names they were recorded with; th
 Answers whose final 0 came from accepting a failed AI evaluation (allowed before `0006`) are flagged on the review
 page: have their owner decide those marks with Modify and a comment.
 
+## Moving an existing SQLite database to PostgreSQL
+
+If data was collected on the development SQLite database and the server runs on PostgreSQL, move the rows with
+`backend/scripts/migrate_sqlite_to_postgres.py`. It copies **table rows only**: it does not create the schema, and it
+does not move Qdrant vectors or the uploaded files on disk (those are separate — re-embed materials, and copy the
+storage folder as in [Restoring](#restoring)).
+
+**Back up the SQLite database first** ([below](#backups)). Then, with the backend stopped (`scripts/stop.sh`):
+
+1. Create the target PostgreSQL database and bring it to the current schema, with **no data yet**:
+   `DATABASE_URL=postgresql+psycopg://user:pw@host:5432/db alembic -c backend/alembic.ini upgrade head`.
+2. Dry-run the copy (writes nothing — it only validates and prints the plan and row counts):
+
+   ```bash
+   python -m backend.scripts.migrate_sqlite_to_postgres \
+       --source sqlite:////absolute/path/to/database.sqlite3 \
+       --target postgresql+psycopg://user:pw@host:5432/db \
+       --dry-run
+   ```
+3. If the plan looks right, run it for real by adding `--yes`.
+
+What the tool guarantees:
+
+- The SQLite source is only read; it is never written.
+- The PostgreSQL target must already be at the head revision and have **every table empty**. If any table holds a row,
+  the tool refuses and writes nothing, so it cannot overwrite or merge into a live database.
+- All inserts run in one transaction. On any error — a bad row, a constraint, or the final per-table row-count check —
+  the target rolls back to empty. Source and target are left exactly as they were.
+
+**Not yet verified.** The tool is covered by tests that copy a dataset into a disposable PostgreSQL 16 and check every
+row and value round-trips (`backend/tests/test_migrate_sqlite_to_postgres.py`). It has **not** been run against a real
+production database or at production scale, and moving uploaded files and re-embedding Qdrant are still manual steps.
+Rehearse on a copy of the real data and compare row counts before trusting a live move.
+
 ## Backups
 
 `scripts/backup.sh` backs up the database and the uploaded files together, then proves the backup restores:
