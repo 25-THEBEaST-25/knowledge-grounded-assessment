@@ -58,7 +58,7 @@ names files in `backend/tests/` without `test_` and `.py`, or browser tests in `
 | NFR5 | Security | Every route has a tested rule for who may use it; passwords and codes are stored as hashes only | Checked (`route_policies`, `passwords`). No outside security review: [security.md](security.md#remaining-risks) |
 | NFR6 | Privacy | The student's name and number are taken out before text goes to the AI provider | Checked (`personal_data`), with [known gaps](ai-workflow.md#what-the-ai-provider-is-told-about-the-student) |
 | NFR7 | Speed | Pages do not ask the database once per student or question | Checked (`query_counts`); times on one computer are in [performance.md](performance.md). No load test on a server |
-| NFR8 | Portability | Runs on SQLite and PostgreSQL 16 with the same rules | Checked in CI on both |
+| NFR8 | Portability | Runs on SQLite and PostgreSQL 16 and 17 with the same rules | Checked in CI on all three |
 | NFR9 | Maintainability | Documents that can go out of date are compared with the code | The API, the tables, the graph and the demonstration are (`api_reference`, `schema_reference`, `workflow_diagram`, `demonstration`) |
 | NFR10 | Usability | Pages work with the keyboard and on a narrow screen; errors say what to do next | Partly checked in the browser (`usability.spec.ts`). **Not tried with a screen reader or with real users** |
 | NFR11 | Accuracy of reading and judging | Handwriting is read, and answers are judged, well enough to help | **Not measured**: [the method exists](handwriting-validation.md), labelled sheets do not |

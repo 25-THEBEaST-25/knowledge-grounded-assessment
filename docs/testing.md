@@ -9,11 +9,15 @@ What the automated tests cover, how to run them, and what they do not show.
 | A whole class by hand | `test_attainment_reference_class` | the API and the CSV files | nothing: compared with [figures worked out on paper](obe-attainment.md#8-a-whole-class-by-hand) |
 | Every dashboard figure | `test_dashboard_against_database` | the API and the CSV files, for classes made at random | nothing: compared with a second calculation, straight from the tables in SQL and exact fractions |
 | A killed process | `test_evaluation_graph` | LangGraph, and `SIGKILL` during an evaluation | Gemini, OCR, embeddings |
-| PostgreSQL | the same tests, `-k postgres` | PostgreSQL 16, row locks | the same |
+| PostgreSQL | the same tests, `-k postgres` | PostgreSQL 16 and 17, row locks | the same |
 | Concurrency | `test_evaluation_concurrency_postgres`, `test_upload_concurrency` | several real connections at once | the same |
 | Documents that describe the code | `test_workflow_diagram`, `test_api_reference`, `test_schema_reference`, `test_demonstration` | the documents and the code | – |
 | Migrations | `test_migrations`, CI job `migrations` | upgrade, downgrade, upgrade, `alembic check` | – |
 | Browser | `frontend/e2e` | production frontend build, the real API, Chromium | Gemini, OCR, embeddings |
+| Barriers for people with disabilities | `frontend/e2e/accessibility.spec.ts`, axe on every page | the pages; axe finds only what a program can find, and replaces no screen reader | the same |
+| Scripts and connections a page may not have | every browser test: it fails if the Content-Security-Policy stops something | the pages | the same |
+| Insecure calls, secrets in the history | CI job `static`: ruff, gitleaks | the code and all commits | – |
+| Services, backups, documents, release | `scripts/check.sh`, by hand or on a schedule ([guide](HERMES_AUTOMATION.md)) | what is there | – |
 | Real PaddleOCR | workflow `real-services.yml`; here with `SNAPTIX_RUN_PADDLE_TESTS=1`, `-k real` | the OCR engine, on printed text | Gemini, embeddings |
 | Real Qdrant server | workflow `real-services.yml`; here with `SNAPTIX_TEST_QDRANT_URL` | Qdrant 1.20.4, several approvals at once | embeddings (word counts) |
 | Real ClamAV | workflow `real-services.yml`; here with `SNAPTIX_TEST_CLAMAV_ADDRESS` | ClamAV 1.4.7 with its signatures, the upload routes | everywhere else a stand-in that speaks clamd's protocol on a socket |
@@ -22,6 +26,7 @@ What the automated tests cover, how to run them, and what they do not show.
 | Speed | `backend/scripts/benchmark.py`, by hand ([results](performance.md)); the number of queries: `test_query_counts` | the API, SQLite, a web server on the same computer | Gemini, OCR; no search index |
 | Demonstration | `test_demonstration` | the class of [DEMO.md](DEMO.md) up to PO attainment | Gemini, OCR, embeddings |
 | Demonstration, in the browser | `scripts/demo.sh rehearse`, by hand ([guide](DEMO.md#a-rehearsal-by-one-command)) | the pages, PaddleOCR, LangGraph, SQLite; Gemini unless `--without-ai` | nothing |
+| Error rate on print | `backend/benchmarks/handwriting/printed.py`, by hand ([result](handwriting-validation.md#printed-text-measured)) | PaddleOCR, on made-up printed sheets | – |
 | Handwriting accuracy | `backend/benchmarks/handwriting`, by hand ([guide](handwriting-validation.md)) | PaddleOCR on sheets you provide | – |
 
 ## Running them

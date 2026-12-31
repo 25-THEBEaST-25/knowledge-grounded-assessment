@@ -479,11 +479,14 @@ The complete results, with the commit they belong to, are in the [test and secur
 | T14 | No rule, no question for a CO, no published result, a maximum of 0 | The reason instead of a figure, never level 0 | passed | `test_attainment`, `test_attainment_audit` |
 | T15 | Random classes: every figure of the dashboard | The same as a second calculation from the database | passed | `test_dashboard_against_database` |
 | T16 | The whole demonstration in a browser, with the real OCR, AI and index | The figures of the guide; proposals written beside its marks | passed; 7 of 7 proposals as the guide, 2 answers without one | `scripts/demo.sh rehearse` |
+| T17 | A script and an event handler are put into a page; the page calls another site | None runs, and the call is stopped | passed; on the version before, all three went through | `security.spec.ts` |
+| T18 | A page of the sheet lies on its side | The text is flagged with the reason | passed | `test_sideways_pages` |
 
-What was **not** measured:
+What was measured, and what was **not**:
 
 | Question | State |
 | --- | --- |
+| How well is **print** read? | [Measured](handwriting-validation.md#printed-text-measured) on made-up sheets: 0 to 2 % wrong characters, except badly blurred pages and pages on their side |
 | How well is handwriting read? | The [method](handwriting-validation.md) exists; a labelled set of sheets does not |
 | How good are the proposals, compared with faculty? | Only made-up answers were tried, by one or two models ([record](gemini-verification.md)) |
 | How much time does it save? | Nobody has compared it with marking by hand |

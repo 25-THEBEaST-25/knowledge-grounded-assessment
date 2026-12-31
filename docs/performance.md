@@ -68,6 +68,20 @@ Sheets of 1.9 MB from 20 new students into one assessment, first one after the o
 Uploads into one assessment wait for each other, by design, so five at once take five times as long each, and none is refused. A PDF or
 a Word file takes longer: it is checked in a process of its own. A virus scan, if switched on, is not in these figures.
 
+## Many people at once
+
+Everybody asks for 40 pages, one after the other without a pause. Nine in ten are students reading their own pages, one in ten is a teacher's window. Real people read before
+they click, so 40 people here load the server like many more. 31 December 2026, the same computer, SQLite, one worker, a class of 120.
+
+| People | Median | 95th percentile | Requests a second | Refused |
+| --- | --- | --- | --- | --- |
+| 10 | 29 ms | 76 ms | 169 | 0 |
+| 40 | 168 ms | 338 ms | 135 | 0 |
+| 100 | 553 ms | 1.6 s | 64 | 0 |
+
+The people run in the same process as the server and take part of its time, so a server of its own would do better. The one worker is the limit: with more people everybody waits
+longer, and nobody is turned away.
+
 ## What was changed
 
 Measured before and after that change alone. These pages asked the database again for every student, question or result. Now the number of queries stays the same:
@@ -100,7 +114,7 @@ page is slow there.
 - **Reading and evaluating an answer sheet**, which take most of the time in real use: seconds for each page and each call to Gemini.
 - **PostgreSQL.** Everything above is SQLite. The script can measure PostgreSQL; nobody has yet.
 - **A network, a browser, HTTPS, the reverse proxy**, or a server with less memory than this computer.
-- **Many people at the same time.** Pages were read one after the other; only uploads were sent at once.
+- **Many people uploading and evaluating while others read.** The crowd above only reads.
 - Years of data: the database held one class and three assessments.
 
 ## Repeating it
@@ -109,6 +123,7 @@ page is slow there.
 python -m backend.scripts.benchmark                                   # 30 and 120 students, about 3 minutes
 python -m backend.scripts.benchmark --students 5 --questions 20 --uploads 0
 python -m backend.scripts.benchmark --json result.json                # the figures as a file too
+python -m backend.scripts.benchmark --students 120 --repeat 10 --uploads 0 --people 10 40 100   # many people at once
 python -m backend.scripts.benchmark --postgres-url postgresql+psycopg://user:password@localhost:5432/empty_database
 ```
 

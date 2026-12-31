@@ -1,6 +1,7 @@
 # Project completion report
 
-State of SNAPTIX on 30 December 2026, for the team and the project guide.
+State of SNAPTIX on 30 December 2026, for the team and the project guide. The audit of 31 December, with every part classified, is the
+[final report](FINAL_PROJECT_COMPLETION_REPORT.md).
 
 **Verdict: ready for the demonstration and the submission. Not ready for real students' marks.** Everything in the scope is built and tested with made-up data. How well it reads
 handwriting and how well its proposals agree with faculty has not been measured.

@@ -8,7 +8,7 @@ A green CI run is a condition, not a proof: [testing.md](testing.md#what-passing
 ## 1. Before the review
 
 - [ ] The release branch is chosen, and its exact commit is written in the release pull request. After a new commit, start again here.
-- [ ] CI is green **on that commit**: `backend`, `migrations`, `frontend`, `e2e`. The PostgreSQL steps check how many tests ran.
+- [ ] CI is green **on that commit**: `static`, `backend`, `backend-postgres (16)`, `backend-postgres (17)`, `migrations`, `frontend`, `e2e` (`scripts/check.sh ci release`). The PostgreSQL steps check how many tests ran.
 - [ ] `Known vulnerabilities` and `Real services` are green on it, or each exception is explained.
 - [ ] The branch contains all of `main` and merges without a conflict:
   `git merge-base --is-ancestor origin/main origin/<branch> && echo contains main`
@@ -20,7 +20,7 @@ A green CI run is a condition, not a proof: [testing.md](testing.md#what-passing
 GitHub → Settings → Branches (or Rules) → `main`:
 
 - [ ] Require a pull request with one approving review; dismiss it when new commits are pushed.
-- [ ] Require the checks `backend`, `migrations`, `frontend` and `e2e`.
+- [ ] Require the checks `static`, `backend`, `backend-postgres (16)`, `backend-postgres (17)`, `migrations`, `frontend` and `e2e`.
 - [ ] No force pushes, no deletion, and no exception for administrators.
 
 ## 3. The review (somebody who did not write the code)

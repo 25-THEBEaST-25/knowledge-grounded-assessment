@@ -14,8 +14,8 @@ What SNAPTIX cannot do or has not shown, what that means in use, and what would 
 | **The default model** `gemini-3.6-flash` | It judged two answers and was overloaded for two others. The full demonstration ran with `gemini-3.5-flash-lite` | The [six steps](gemini-verification.md#steps), with a key that has billing |
 | **Drawings, calculations and code** | Off by default; a person marks them. Four drawings were tried by hand, calculations and code never | Marked examples of each kind, then a decision whether to switch them on |
 | **Confidence limits 0.90 and 0.75** | Engineering values. "High candidate" does not mean "probably right" | Calibration against marks given by faculty |
-| **Many users at once** | Measured on one computer only ([performance.md](performance.md)) | A load test on the server that will be used |
-| **Screen readers** | Keyboard use and narrow screens are tested, a screen reader is not | A test with people who use one |
+| **Many users at once** | 100 people reading at once on one computer: slower, nobody refused ([performance.md](performance.md#many-people-at-once)). Never on a server or over a network | A load test on the server that will be used |
+| **Screen readers** | Keyboard use, narrow screens and what axe can find are tested, a screen reader is not | A test with people who use one |
 
 ## Not built
 
@@ -36,7 +36,6 @@ What SNAPTIX cannot do or has not shown, what that means in use, and what would 
 | One server process, jobs inside it | A restart ends running work. It can be started again, and finished answers stay | A job queue, and an owner for each claim |
 | Files are not encrypted and have no end date | Anyone with access to the server's disk can read them | Disk encryption, and a retention rule by the college |
 | Never run on a public server | `deploy/` was tried on one computer | A trial by the [checklist](deployment.md#production-readiness-checklist) |
-| CI tests PostgreSQL 16, `deploy/compose.yml` starts 17 | Migrations and row locks are not tested on 17 | A CI run on 17, or 16 in both |
 | No outside security review | All checks were made by the project itself | A review by somebody independent |
 | Answers go to an outside service | Name and number are taken out by rules, which can miss a nickname or a badly read name | A contract and consent, or a model on the own server |
 

@@ -165,8 +165,11 @@ assessment, upload the three text files, approve, upload `choice_answer_sheet.pn
 
 ## If something goes wrong
 
+First `scripts/check.sh health`: it says whether the API, its database, its storage and the pages answer. The logs are in `.run/`.
+
 | Symptom | Do |
 | --- | --- |
+| The page does not open | `scripts/check.sh health`, then `scripts/stop.sh` and `scripts/start.sh --demo`. "Port in use": another SNAPTIX still runs |
 | "Not signed in" | The session ended (2 hours idle, 12 at most) or was signed out elsewhere: sign in again |
 | Sign-in refused for a while | Too many wrong passwords from this computer: wait the time shown |
 | Invitation refused | It expired, was revoked, was used already, or is bound to another email: create a new one |
@@ -177,5 +180,9 @@ assessment, upload the three text files, approve, upload `choice_answer_sheet.pn
 
 ## Starting again
 
-Run `scripts/stop.sh`, then delete `demo.db` and `demo_storage/`. Both hold demo data only; `scripts/demo.sh setup`
-creates them again.
+```bash
+scripts/stop.sh
+scripts/demo.sh reset        # moves the old demonstration to demo_old/<time>/ and prepares a new, empty one
+```
+
+Nothing is deleted, and no other database is touched. It refuses while SNAPTIX runs. Afterwards create the administrator again (`scripts/demo.sh admin`).

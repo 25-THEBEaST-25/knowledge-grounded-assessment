@@ -343,9 +343,12 @@ The browser tests drive the production frontend build against the real FastAPI a
 folder created in a temp directory for each run; your `.env`, database and storage are never used. OCR, Gemini and
 embeddings are faked (`backend/tests/e2e_server.py`), so they verify the application, **not** PaddleOCR or Gemini quality.
 
-CI (`.github/workflows/ci.yml`) runs the backend tests on Python 3.13, applies the migrations to a real
-PostgreSQL 16 service (upgrade, downgrade, upgrade), and runs frontend lint, the frontend build and the browser tests
-on every push and pull request to `main`.
+CI (`.github/workflows/ci.yml`) runs on every push and pull request to `main`: the linter and a search for secrets, the backend tests on
+Python 3.13 with SQLite and with PostgreSQL 16 and 17, the migrations (upgrade, downgrade, upgrade), frontend lint, the frontend build and the
+browser tests.
+
+`scripts/check.sh` looks at the running services, the backups, known vulnerabilities, the documents and the release, and changes nothing
+([docs/HERMES_AUTOMATION.md](docs/HERMES_AUTOMATION.md)).
 
 ---
 
@@ -410,6 +413,7 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [docs/architecture.md](docs/architecture.md) | Technical architecture and diagrams |
 | [docs/ai-workflow.md](docs/ai-workflow.md) | The LangGraph workflow: steps, conditions, state, retries, what a person decides |
 | [docs/project-report.md](docs/project-report.md) | **The academic report**: every chapter from abstract to references, with use-case, activity, data-flow, class and sequence diagrams |
+| [docs/FINAL_PROJECT_COMPLETION_REPORT.md](docs/FINAL_PROJECT_COMPLETION_REPORT.md) | The latest audit: every part classified from verified to blocked, with its proof |
 | [docs/completion-report.md](docs/completion-report.md) | What is finished, what is not, and what the owner has to decide |
 | [docs/requirements.md](docs/requirements.md) | Functional and non-functional requirements, where each is built and what checks it |
 | [docs/technology-report.md](docs/technology-report.md) | The technologies, why each was chosen, versions |
@@ -423,6 +427,7 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [docs/testing.md](docs/testing.md) | How to run every test suite, and what no test covers |
 | [docs/gemini-verification.md](docs/gemini-verification.md) | What to run before calling a Gemini model verified; the default one is not |
 | [docs/obe-attainment.md](docs/obe-attainment.md) | How CO, PO and PSO attainment is calculated, with a worked example and its limits |
+| [docs/OBE_VALIDATION.md](docs/OBE_VALIDATION.md) | Whether those figures are calculated correctly: formulas, assumptions, evidence |
 | [docs/assessment-workflow.md](docs/assessment-workflow.md) | The 12-step workflow, failure handling, technical debt |
 | [docs/proposed-system.md](docs/proposed-system.md) | Proposed system: workflow, who decides what, advantages and limitations |
 | [docs/literature-survey.md](docs/literature-survey.md) | Literature survey (draft; sources to be checked by the team): related research, comparison and the gap SNAPTIX addresses |
@@ -435,8 +440,14 @@ docker-compose.yml    PostgreSQL + Qdrant for local development
 | [docs/release-checklist.md](docs/release-checklist.md) | From pull requests to `main`: review, protection, merge order, upgrade, going back |
 | [docs/review-guide.md](docs/review-guide.md) | For the independent reviewer: what to read, what to try to break, how to decide |
 | [docs/deployment.md](docs/deployment.md) | Configuration, HTTPS, moving older data, backups and restores, production checklist |
+| [docs/DATABASE_RECOVERY.md](docs/DATABASE_RECOVERY.md) | What to do when data is lost or damaged, and how often that was tried |
 | [docs/performance.md](docs/performance.md) | Measured times and database queries, how to repeat it, and what it does not show |
 | [docs/security.md](docs/security.md) | Security measures, accounts, remaining risks |
+| [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) | The latest security checks and their findings, by severity |
+| [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Who could do harm, how, what stops them, what is left |
+| [docs/INCIDENT_RESPONSE.md](docs/INCIDENT_RESPONSE.md) | What to do when an account, a key or data is lost |
+| [docs/HERMES_AUTOMATION.md](docs/HERMES_AUTOMATION.md) | Regular checks with `scripts/check.sh`, and what an AI agent may do |
+| [docs/AUTONOMOUS_COMPLETION_BASELINE.md](docs/AUTONOMOUS_COMPLETION_BASELINE.md), [log](docs/AUTONOMOUS_EXECUTION_LOG.md) | State before the completion round of 31 December 2026, and what was done in it |
 | [docs/accounts-roadmap.md](docs/accounts-roadmap.md) | How individual accounts were introduced, and remaining debt |
 | [docs/MONDAY_DEMO.md](docs/MONDAY_DEMO.md) | Earlier demo runbook (historical), with a talk track and answers to likely questions |
 | `/roadmap` in the running app | Implemented vs. planned features |

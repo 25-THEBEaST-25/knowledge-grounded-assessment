@@ -19,7 +19,7 @@ more diagrams are in [architecture.md](architecture.md).
 | API | Checks the session, the role and the membership, then calls a service. 101 operations, listed in [api.md](api.md) | `backend/app/api/` |
 | Services | The rules: reading files, evaluating, reviewing, publishing, attainment, reports | `backend/app/services/` |
 | Evaluation graph | 15 steps for one answer, run by LangGraph ([ai-workflow.md](ai-workflow.md)) | `evaluation_graph.py`, `orchestrator.py` |
-| Database | 33 tables with accounts, questions, answers, proposals, decisions and the audit log ([database.md](database.md)) | `backend/app/db/`, `backend/alembic/` |
+| Database | 34 tables with accounts, questions, answers, proposals, decisions and the audit log ([database.md](database.md)) | `backend/app/db/`, `backend/alembic/` |
 | Search index | Vectors of the approved passages. It can be built again from the database | Qdrant |
 | File storage | The uploaded files, readable for the server's account only | `STORAGE_DIR` |
 | Outside service | Google Gemini gets text without the student's name and number, and returns evidence | `evaluation_service.py`, `rag_service.py` |
@@ -62,7 +62,7 @@ From `backend/requirements.lock` and `frontend/package.json` on 30 December 2026
 | [SQLAlchemy](https://www.sqlalchemy.org) | 2.0.54 | Tailwind CSS | 4 |
 | Alembic | 1.20.0 | Node.js | 20.9 or later (CI: 22) |
 | [LangGraph](https://langchain-ai.github.io/langgraph/) | 1.3.6 | [Playwright](https://playwright.dev) | 1.66 |
-| [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), PaddlePaddle | 3.7.0, 3.3.1 | PostgreSQL | 16 (tested); 17 in `deploy/compose.yml` (not in CI) |
+| [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), PaddlePaddle | 3.7.0, 3.3.1 | PostgreSQL | 16 and 17 (both in CI) |
 | google-genai | 2.20.0 | [Qdrant](https://qdrant.tech) server, client | 1.20.4, 1.19.1 |
 | pypdf, pypdfium2, python-docx, Pillow | 7.2.0, 5.16.1, 1.2.0, 13.0.0 | ClamAV (optional) | 1.4.7 |
 

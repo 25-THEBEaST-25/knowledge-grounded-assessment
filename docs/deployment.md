@@ -13,7 +13,7 @@ restores, logging, and the checklist that must be complete first.
 | --- | --- | --- |
 | API | `uvicorn backend.app.main:app --port 8000`, **one worker** | Login limits, background evaluation and the OCR cache are per process |
 | Frontend | `cd frontend && npm ci && npm run build && npm run start` | `NEXT_PUBLIC_API_URL` is fixed at build time |
-| Database | PostgreSQL 16 | SQLite is for development and demonstrations only |
+| Database | PostgreSQL 16 or 17 | SQLite is for development and demonstrations only |
 | Files | `STORAGE_DIR` on local disk | Uploaded materials and answer sheets |
 | Vectors | Qdrant (optional) | Rebuilt from approved material by approving again |
 | Virus scan | ClamAV (optional) | [Off unless configured](#virus-scan) |
@@ -185,6 +185,8 @@ Backups contain names, answers and marks: restrict them, encrypt them when they 
 to keep them.
 
 ## Restoring
+
+Which case needs a restore, and what to look at afterwards: [DATABASE_RECOVERY.md](DATABASE_RECOVERY.md).
 
 1. Run `scripts/backup.sh verify <folder>` first: it must pass.
 2. Restore to a **new** place, never over the live one:

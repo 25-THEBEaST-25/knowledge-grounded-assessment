@@ -343,7 +343,7 @@ flowchart TB
 development only. Foreign keys are enforced on SQLite via `PRAGMA foreign_keys=ON` so behaviour
 matches PostgreSQL. The schema is managed by Alembic (`backend/alembic/versions/0001` to `0017`).
 
-All tables share a UUID primary key and a `created_at` timestamp. There are 33 tables:
+All tables share a UUID primary key and a `created_at` timestamp. The tables, with every column in [database.md](database.md):
 
 | Group | Tables |
 | --- | --- |

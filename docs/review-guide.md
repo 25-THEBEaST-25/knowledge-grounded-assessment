@@ -13,7 +13,7 @@ python3 -m venv backend/.venv && backend/.venv/bin/pip install -r backend/requir
 (cd frontend && npm ci)
 ```
 
-On GitHub, open the CI jobs **of that commit** (`backend`, `migrations`, `frontend`, `e2e`) and look at the numbers: a run of an earlier commit says nothing about this one.
+On GitHub, open the CI jobs **of that commit** (`static`, `backend`, `backend-postgres` for 16 and 17, `migrations`, `frontend`, `e2e`) and look at the numbers: a run of an earlier commit says nothing about this one.
 
 ## 2. The rules that protect students (2 hours)
 

@@ -207,7 +207,7 @@ slip through.
 
 ## 10. Testing
 
-**67. How did you test?** Unit and workflow tests with a scripted AI, the same on PostgreSQL, a browser that clicks through the pages, and separate runs with the real Qdrant, PaddleOCR and ClamAV. Numbers are in the
+**67. How did you test?** Unit and workflow tests with a scripted AI, the same on PostgreSQL, a browser that clicks through the pages, and separate runs with the real Qdrant, PaddleOCR and ClamAV. A linter, a search for secrets and an accessibility check run too. Numbers are in the
 [test report](test-report.md).
 
 **68. If the AI is scripted, what do the tests prove?** That our program treats every kind of reply correctly: good, wrong, broken, late or hostile. They prove nothing about how well Gemini judges.
