@@ -69,11 +69,11 @@ finish, it is 29 of 33 (88 %). This counts parts of very different size, and is 
 
 ## Tests
 
-Commit `24e68a3d97dba7f081f613bdadcef05e18d9b866`, 31 December 2026. It is the last one that changes code; the commit after it changes only documents, and GitHub tests it again in full.
+Commit `b13c77444528cdbefe74a17b02a528faaf8fafbd`, the tip of `feat/completion`, 31 December 2026, tested again in full by GitHub. After the completion round at `24e68a3`, pull requests #86, #87 and #89 added tests, a fresh-checkout guard and a migration tool, and #88 changed only documents; the figures below are from `b13c774`. At `24e68a3` the backend on SQLite was 2,744 passed and 1,259 skipped.
 
 | Suite | Passed | Failed | Skipped | Services | Where |
 | --- | --- | --- | --- | --- | --- |
-| Backend on SQLite | 2,744 | 0 | 1,259 | AI, OCR and embeddings scripted | GitHub Actions, and the development computer |
+| Backend on SQLite | 2,751 | 0 | 1,268 | AI, OCR and embeddings scripted | GitHub Actions, and the development computer |
 | Backend, PostgreSQL 16 cases | 1,217 (47 + 1,170) | 0 | 3 | real PostgreSQL, the rest scripted | GitHub Actions |
 | Backend, PostgreSQL 17 cases | 1,217 (47 + 1,170) | 0 | 3 | real PostgreSQL, the rest scripted | GitHub Actions |
 | Migrations on PostgreSQL 17: up, down, up, `alembic check` | all | 0 | 0 | real PostgreSQL | GitHub Actions |

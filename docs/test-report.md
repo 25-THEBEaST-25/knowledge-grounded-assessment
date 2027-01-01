@@ -11,11 +11,11 @@ What was tested, on which commit, with which result, and what no test covers. Ho
 
 ## Results
 
-Commit `24e68a3d97dba7f081f613bdadcef05e18d9b866`, 31 December 2026. It is the last one that changes code; the commit after it changes only documents, and GitHub tests it again in full.
+Commit `b13c77444528cdbefe74a17b02a528faaf8fafbd`, the tip of `feat/completion`, 31 December 2026, tested again in full by GitHub. After the completion round at `24e68a3`, pull requests #86, #87 and #89 added tests, a fresh-checkout guard and a migration tool, and #88 changed only documents; the figures below are from `b13c774`. At `24e68a3` the backend on SQLite was 2,744 passed and 1,259 skipped.
 
 | Suite | Passed | Failed | Skipped | Services | Where |
 | --- | --- | --- | --- | --- | --- |
-| Backend on SQLite | 2,744 | 0 | 1,259 | AI, OCR and embeddings scripted | GitHub Actions, and the development computer |
+| Backend on SQLite | 2,751 | 0 | 1,268 | AI, OCR and embeddings scripted | GitHub Actions, and the development computer |
 | Backend, PostgreSQL 16 cases | 1,217 (47 + 1,170) | 0 | 3 | real PostgreSQL, the rest scripted | GitHub Actions |
 | Backend, PostgreSQL 17 cases | 1,217 (47 + 1,170) | 0 | 3 | real PostgreSQL, the rest scripted | GitHub Actions |
 | Migrations on PostgreSQL 17: up, down, up, `alembic check` | all | 0 | 0 | real PostgreSQL | GitHub Actions |
@@ -26,7 +26,7 @@ Commit `24e68a3d97dba7f081f613bdadcef05e18d9b866`, 31 December 2026. It is the l
 | TypeScript, ESLint, `next build`, ruff, gitleaks | no error | – | – | – | GitHub Actions |
 | Known vulnerabilities (`pip-audit`, `npm audit`) | none but one, accepted | – | – | public databases | GitHub Actions |
 
-Runs: CI 52839461098, Real services 52839460879, Known vulnerabilities 52839461051. All twelve jobs passed at the first attempt. Environment: Ubuntu with Python 3.13 on GitHub; an Apple M5
+Runs on `b13c774`: CI 53015149423, Real services 53015149457, Known vulnerabilities 53015149413. All twelve jobs passed at the first attempt. Environment: Ubuntu with Python 3.13 on GitHub; an Apple M5
 with 16 GB, macOS and Python 3.13 here. The commands are in [testing.md](testing.md#running-them).
 
 **Skipped:** on SQLite the cases for PostgreSQL and for real services, which the other rows run. The 3 on PostgreSQL and the 2 of PaddleOCR are cases that need two real services at once; no job runs them.
